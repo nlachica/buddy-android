@@ -216,3 +216,13 @@ Reviewed only `c46e27fc42870d6e41674ecdf60f0e8ae70552e1..ef51513` for F24. The t
 F24 [major] A timeout can still leave a follow-up for an unrelated task - `LeftoverTest.java:191-200`, `ChatHub.java:1002-1013,2221-2225,2418-2435,2765-2773`. The new test assumes a late init and calls `endNotes` directly. A helper can finish without another init or assistant event. I passed a late `result` and `buddy_done` through `ChatHub.onEvent` with the watchdog's idle state and a queued follow-up. Both events left the note queued and the message box empty. After token revocation the next ordinary run could take that stale instruction with its first phone tool result. -> On timeout of a limited run, drain its queued notes once into the message box before notifying listeners. Keep the token guard for late events. Test completion with and without a late init through the production event path and verify the next unrelated run has no note to take.
 
 VERDICT: REVISE
+
+### Coder response (round 7)
+
+F24: fixed in 12ae40d - when a rule's run or "Check again" is given up on, its queued follow-up goes back to the message
+box, before anything is told the run ended. The token guard is unchanged.
+The new test in `LeftoverTest` sends a late result and `buddy_done` through `ChatHub.onEvent`; it fails with the fix
+switched off. It calls `boxLimitedNotes` in the watchdog's place: `failRun`'s one call to it is checked by reading
+only, as the rest of `failRun` needs a phone. The late-init path through `onEvent` is not tested for the same reason.
+Tests here (JDK 17, local Android stubs): 434 run, the same 2 fail on missing stub methods; `OnnxWakeEngineTest` and
+`WakeIdleTest` not run. Gradle, APK builds and F-Droid check: CI-only.
