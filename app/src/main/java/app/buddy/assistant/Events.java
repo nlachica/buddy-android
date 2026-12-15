@@ -318,6 +318,12 @@ final class Events {
         prefs(c).edit().putInt(chat + ".day", day()).putInt(chat + ".count", runsToday(c, chat) + 1).apply();
     }
 
+    /** The run an event started was refused as busy and waits again (fork 027): today's count takes it back, never below 0. */
+    static void undo(Context c, String chat) {
+        int n = runsToday(c, chat);
+        if (n > 0) prefs(c).edit().putInt(chat + ".count", n - 1).apply();
+    }
+
     static void forget(Context c, String chat) {
         prefs(c).edit().remove(chat + ".day").remove(chat + ".count").remove(chat + ".last").remove("unlock_day_" + chat).apply();
     }

@@ -20,6 +20,7 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -122,6 +123,12 @@ public final class Schedules extends BroadcastReceiver {
             p.btName = btName;
             p.cap = cap;
             return p;
+        }
+
+        /** fork 027: the same message at the same times and events, so a run already waiting for the old plan is still due. */
+        boolean sameRun(Plan o) {
+            return o != null && text.equals(o.text) && days == o.days && java.util.Arrays.equals(minutes, o.minutes)
+                    && timed == o.timed && events.equals(o.events) && wifi.equals(o.wifi) && bt.equals(o.bt) && cap == o.cap;
         }
 
         JSONObject toJson() {
@@ -342,6 +349,7 @@ public final class Schedules extends BroadcastReceiver {
         c.getSystemService(AlarmManager.class).cancel(alarm(c, id, 0));
         waiting.remove(id);
         because.remove(id);
+        keep(c, id);
         clearNotice(c, id);
     }
 
@@ -409,6 +417,7 @@ public final class Schedules extends BroadcastReceiver {
         // an earlier time of this chat may still wait (several times a day): one run does for both, and it gets
         // this time's full hour before it is given up
         waiting.put(id, SystemClock.elapsedRealtime() + WAIT_MS);
+        keep(c, id);
         listen(c);
         pump();
     }
@@ -418,6 +427,7 @@ public final class Schedules extends BroadcastReceiver {
         if (s.schedule == null || waiting.containsKey(s.id)) return;
         app = c.getApplicationContext();
         waiting.put(s.id, SystemClock.elapsedRealtime() + WAIT_MS);
+        keep(c, s.id);
         listen(c);
         pump();
     }
@@ -432,6 +442,7 @@ public final class Schedules extends BroadcastReceiver {
         Events.tried(c, s.id);
         because.put(s.id, english);
         waiting.put(s.id, SystemClock.elapsedRealtime() + WAIT_MS);
+        keep(c, s.id);
         listen(c);
         pump();
         return true; // (taken: it runs, or waits its turn)
@@ -470,6 +481,7 @@ public final class Schedules extends BroadcastReceiver {
     }
 
     private static final Runnable look = Schedules::pump;
+    private static final Runnable lookLater = () -> main.post(look);
 
     /** Starts what waits, skips what can't run, gives up on what waited too long. */
     private static void pump() {
@@ -486,31 +498,134 @@ public final class Schedules extends BroadcastReceiver {
                 if (until == null || s == null || (slash < 0 ? s.schedule == null : l == null)) {
                     waiting.remove(key);
                     because.remove(key);
+                    keep(app, key);
                     continue;
                 }
                 BuddyService svc = BuddyService.get();
                 String skip = svc == null ? app.getString(R.string.rules_log_no_service) // its server is how the agent works
                         : !SetupState.signedIn(app, s.backend) ? app.getString(R.string.rules_log_not_signed_in, s.brainName())
-                        : s.running && l == null ? app.getString(R.string.schedule_skip_running) : null;
-                if (skip == null && busy(hub, svc)) { // the agent's own message waits for its chat to finish, too
-                    if (now < until) continue;
-                    skip = app.getString(R.string.schedule_skip_busy);
+                        : null;
+                if (skip == null) { // fork 027: see due()
+                    boolean own = s.running || Team.working(hub, s) || s.carrySoonUntil > now;
+                    Due d = due(waiting, key, own, svc.paused(), svc.controlRevoked() != null, online(), now);
+                    if (d == Due.WAIT) continue;
+                    if (d == Due.GIVE_UP) skip = app.getString(R.string.schedule_skip_busy);
                 }
                 waiting.remove(key);
                 String event = because.remove(key);
+                keep(app, key);
                 if (l != null) {
-                    s.later.remove(l); // sent once, whatever happens now
+                    s.later.remove(l); // sent once, whatever happens now (put back if the helper refuses it, see busy)
                     hub.sessions.save(s);
-                    hub.changed();
                 }
                 if (skip != null) notice(app, s, app.getString(R.string.schedule_skipped_title, s.label()), skip);
                 else start(s, l, event);
+                // after start has claimed the chat: a listener may start a run of its own at once (a bound rule's)
+                if (l != null) hub.changed();
             }
             main.removeCallbacks(look);
             if (!waiting.isEmpty()) main.postDelayed(look, LOOK_MS);
         } finally {
             pumping = false;
         }
+    }
+
+    /** fork 027: what one look at a due task does (see due). */
+    enum Due { START, WAIT, GIVE_UP }
+
+    /**
+     * fork 027: one look at a due task (key in waiting). own: its own chat is at work: the chat runs, a member of its
+     * team works or its leader is about to carry on. Then the task waits for it, however long, and its hour starts
+     * again, so it is never dropped for that, and no due message starts in the 1.5 s before the leader's next turn and
+     * takes the members' answers into it. A pause, Stop's minute or no internet make it wait, an hour at most, and then
+     * it is given up. Other chats at work (and cards waiting for the user) don't hold it up: they did, and on pipeline
+     * days the morning's tasks were dropped. START and GIVE_UP take the key out of waiting.
+     */
+    static Due due(Map<String, Long> waiting, String key, boolean own, boolean paused, boolean stopped, boolean online,
+                   long now) {
+        if (own) {
+            waiting.put(key, now + WAIT_MS);
+            return Due.WAIT;
+        }
+        boolean held = paused || stopped || !online;
+        Long until = waiting.get(key);
+        if (held && until != null && now < until) return Due.WAIT;
+        waiting.remove(key);
+        return held ? Due.GIVE_UP : Due.START;
+    }
+
+    /**
+     * fork 027: the stored entries of waiting Schedules once id's key in waiting changed: "id" (a timed run) or
+     * "id|event" (started by an event, which the run's prompt names). Per chat, not the whole map: a boot-time cancel
+     * of another chat's schedule, before restore, must leave a stored run alone.
+     */
+    static Set<String> kept(Set<String> stored, Map<String, Long> waiting, Map<String, String> because, String id) {
+        Set<String> out = new HashSet<>();
+        for (String e : stored) if (!e.equals(id) && !e.startsWith(id + "|")) out.add(e);
+        if (waiting.containsKey(id)) out.add(because.containsKey(id) ? id + "|" + because.get(id) : id);
+        return out;
+    }
+
+    /** fork 027: Buddy started again: the Schedules stored as waiting wait again, with their hour and their event (see keep). */
+    static void restore(Map<String, Long> waiting, Map<String, String> because, Set<String> held, long now) {
+        for (String e : held) {
+            int bar = e.indexOf('|');
+            String id = bar < 0 ? e : e.substring(0, bar);
+            waiting.putIfAbsent(id, now + WAIT_MS);
+            if (bar >= 0) because.putIfAbsent(id, e.substring(bar + 1));
+        }
+    }
+
+    /** fork 027: a Schedule's wait survives a restart of Buddy; an agent's own message does, in its chat's later. */
+    private static void keep(Context c, String id) {
+        if (id.indexOf('/') >= 0) return;
+        Set<String> stored = Prefs.heldSchedules(c), now = kept(stored, waiting, because, id);
+        if (!now.equals(stored)) Prefs.setHeldSchedules(c, now);
+    }
+
+    /**
+     * fork 027: the key to wait under again after the helper refused a scheduled run (BUSY: an earlier run of this
+     * chat, from before Buddy restarted, is still going), or null if that run is no longer wanted. l: the agent's own
+     * message that was sent, or null for the Schedule, then plan is the copy sent: still wanted if the chat's Schedule is
+     * there, not paused and unchanged in what it sends (an edit or a pause ended its wait).
+     */
+    static String retryKey(Sessions.Session s, Later l, Plan plan) {
+        if (l != null) return s.id + "/" + l.id;
+        return s.schedule != null && !s.schedule.paused && s.schedule.sameRun(plan) ? s.id : null;
+    }
+
+    /**
+     * fork 027: the helper refused the run sent for (s, l, plan) (see retryKey): it waits again and starts once the
+     * earlier run ends. event: what started it, put back, and its count for today given back (it counts when it starts).
+     */
+    private static void busy(Sessions.Session s, Later l, Plan plan, String event) {
+        if (event != null) Events.undo(app, s.id);
+        ChatHub hub = ChatHub.get(app);
+        String key = retryKey(s, l, plan);
+        if (key == null || hub.sessions.find(s.id) != s) return; // changed or deleted meanwhile
+        if (l != null) { // taken out of its chat's later when sent
+            s.later.add(l);
+            hub.sessions.save(s);
+        }
+        if (event != null) because.put(key, event);
+        waiting.put(key, SystemClock.elapsedRealtime() + WAIT_MS);
+        keep(app, key);
+        main.post(look);
+    }
+
+    /** fork 027: editing a chat's Schedule ends the run of the old one that waits (before the new one is armed). */
+    static void supersede(Context c, String id) {
+        waiting.remove(id);
+        because.remove(id);
+        keep(c, id);
+    }
+
+    /** fork 027: the chat a waiting key is for: "chat" (its Schedule) or "chat/message" (the agent's own message). */
+    static Sessions.Session chat(List<Sessions.Session> all, String key) {
+        int slash = key.indexOf('/');
+        String id = slash < 0 ? key : key.substring(0, slash);
+        for (Sessions.Session s : all) if (s.id.equals(id)) return s;
+        return null;
     }
 
     /**
@@ -554,7 +669,8 @@ public final class Schedules extends BroadcastReceiver {
                     .append("a problem, or something for them to do.\n");
         }
         prompt.append('\n').append(text);
-        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString());
+        Plan sent = l == null ? s.schedule.copy() : null;
+        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString(), () -> busy(s, l, sent, event));
         if (err != null) {
             notice(app, s, app.getString(R.string.schedule_skipped_title, s.label()), err);
             return;
@@ -595,7 +711,13 @@ public final class Schedules extends BroadcastReceiver {
                     WakeActivity.close();
                 }
             }
-            if (!waiting.isEmpty()) pump();
+            // fork 027: after the other listeners saw this run end (the watch's, a notification rule's), not before:
+            // else a waiting task starts in the chat while they still count it as the old run's. Two posts, so
+            // after the end check the watch posts in this same notification, whichever listener came first
+            if (!waiting.isEmpty()) {
+                main.removeCallbacks(lookLater);
+                main.post(lookLater);
+            }
         }
 
         @Override
@@ -612,7 +734,9 @@ public final class Schedules extends BroadcastReceiver {
     /** The service started (after boot, an update, or being switched on): alarms are set again (main thread). */
     static void serviceStarted(Context c) {
         listen(c);
+        restore(waiting, because, Prefs.heldSchedules(c), SystemClock.elapsedRealtime()); // fork 027
         sync(c);
+        pump();
     }
 
     // --------------------------------------------------- the screen while locked
