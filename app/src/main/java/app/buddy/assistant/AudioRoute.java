@@ -389,6 +389,11 @@ final class AudioRoute {
         return saved;
     }
 
+    /** AudioRoute picks the input itself while listening (Android 12+): HeadsetMic then stays out of its way. */
+    static boolean picksInput(Context c) {
+        return Build.VERSION.SDK_INT >= 31 && !want(c).isEmpty();
+    }
+
     @TargetApi(31)
     private static String want(Context c) {
         AudioManager am = c.getSystemService(AudioManager.class);

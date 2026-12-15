@@ -28,7 +28,7 @@ final class VoiceBar extends LinearLayout {
         void stop();
     }
 
-    private final TextView heard, status;
+    private final TextView heard, status, device;
     private final android.widget.ScrollView heardBox;
     private final Wave wave;
     /** The buttons, and what shows instead while the mic is held (not in a live call). */
@@ -96,6 +96,25 @@ final class VoiceBar extends LinearLayout {
         heardBox.setVisibility(GONE);
         addView(heardBox, full());
 
+        // the audio device in use: a tap moves to the next one (the bubble has no Activity for a menu)
+        device = monoText(c, "", 12, TEXT);
+        device.setSingleLine(true);
+        device.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        device.setMaxWidth(dp(c, 88));
+        device.setGravity(Gravity.CENTER);
+        device.setMinHeight(dp(c, 34));
+        device.setPaddingRelative(dp(c, 10), 0, dp(c, 10), 0);
+        device.setBackground(rounded(c, CARD2, 10));
+        device.setOnClickListener(v -> {
+            String[][] ch = AudioRoute.choices(c);
+            Prefs.setAudioDevice(c, ch[(Math.max(AudioRoute.indexOf(ch, Prefs.audioDevice(c)), 0) + 1) % ch.length][0]);
+            AudioRoute.use(c);
+            showDevice();
+        });
+        LayoutParams dvp = new LayoutParams(LayoutParams.WRAP_CONTENT, dp(c, 34));
+        dvp.setMarginStart(dp(c, 8));
+        showDevice();
+
         if (!live) { // Like WhatsApp's: the time and the waves, then Delete, Stop and Send
             LinearLayout main = row(c);
             main.setGravity(Gravity.CENTER_VERTICAL);
@@ -115,6 +134,7 @@ final class VoiceBar extends LinearLayout {
             LayoutParams wp = new LayoutParams(0, dp(c, 28), 1);
             wp.setMarginStart(dp(c, 12));
             top.addView(wave, wp);
+            top.addView(device, dvp);
             LayoutParams tp = full();
             tp.bottomMargin = dp(c, 7); // The time and waves (and the bar's top) a little higher
             left.addView(top, tp);
@@ -233,6 +253,7 @@ final class VoiceBar extends LinearLayout {
         status = monoText(c, "", 12, MUTED);
         status.setSingleLine(true);
         row.addView(status, wrap());
+        row.addView(device, dvp);
         if (live) {
             android.widget.Button end = button(c, c.getString(R.string.live_end), false);
             end.setTextColor(ERR);
@@ -263,7 +284,18 @@ final class VoiceBar extends LinearLayout {
         heardBox.setVisibility(GONE);
         hold(false);
         wave.reset();
+        showDevice();
         tick();
+    }
+
+    /** The device in effect: the saved one if it's connected, otherwise Auto. Hidden when there's only Auto. */
+    private void showDevice() {
+        Context c = getContext();
+        String[][] ch = AudioRoute.choices(c);
+        String label = ch[Math.max(AudioRoute.indexOf(ch, Prefs.audioDevice(c)), 0)][1];
+        device.setVisibility(ch.length > 1 ? VISIBLE : GONE);
+        device.setText(label);
+        device.setContentDescription(c.getString(R.string.voice_audio_device, label));
     }
 
     /** The timer counts from this moment (System.currentTimeMillis), e.g. when a live call started. */
@@ -895,7 +927,9 @@ final class VoiceBar extends LinearLayout {
         @Override
         public void run() {
             if (getVisibility() == VISIBLE) {
-                if (pausedAt == 0 && (controls == null || ++ticks % 2 == 0)) wave.push(); // A bar every 140 ms (live calls as before)
+                ticks++;
+                if (pausedAt == 0 && (controls == null || ticks % 2 == 0)) wave.push(); // A bar every 140 ms (live calls as before)
+                if (ticks % 14 == 0) showDevice(); // a device lost or back mid-call, within a second
                 tick();
             }
             postDelayed(this, 70);

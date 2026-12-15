@@ -129,6 +129,7 @@ final class ClaudeDictation {
         j.headSince = System.currentTimeMillis();
         new Thread(() -> {
             try {
+                if (j.done) return; // cancelled while it waited: no microphone for it
                 MicServer.start(j.app, null); // before voice mode: Claude Code tests the microphone when it turns on
                 ensureSession(j.app, j.code);
                 main.post(() -> startHolding(j));
@@ -249,7 +250,7 @@ final class ClaudeDictation {
                     boolean tell = !j.discard;
                     over(j);
                     if (!tell) return;
-                    if (t.isEmpty()) j.l.onEnd(BuddyApp.str(R.string.dictation_no_speech));
+                    if (t.isEmpty()) j.l.onNothing(BuddyApp.str(R.string.dictation_no_speech));
                     else j.l.onFinal(t);
                     return;
                 }
@@ -348,7 +349,6 @@ final class ClaudeDictation {
         // stderr off the screen: the sound library's complaints would otherwise be read back as the words
         session = TermSession.startHidden(c, 200, 200, // Was 30x100, its box overflowed at ~950 characters
                 "cd " + DIR + " && exec claude 2>>/tmp/dictation.err");
-        sessionLang = lang;
         // wait for the prompt, then switch voice mode on (hold to talk)
         long until = System.currentTimeMillis() + 30_000;
         while (System.currentTimeMillis() < until && !session.exited && !session.emulator.screenText().contains("❯")) {
@@ -357,7 +357,13 @@ final class ClaudeDictation {
         if (session.exited || !session.emulator.screenText().contains("❯")) throw new Exception(c.getString(R.string.dictation_claude_code_no_start));
         Thread.sleep(400);
         session.write("/voice hold\r");
-        Thread.sleep(1500);
+        // voice mode takes 3-4 s to come on; holding space before that types spaces instead
+        until = System.currentTimeMillis() + 15_000;
+        while (System.currentTimeMillis() < until && !session.exited && !session.emulator.screenText().contains("Hold space to record")) {
+            Thread.sleep(200);
+        }
+        if (session.exited || !session.emulator.screenText().contains("Hold space to record")) throw new Exception(c.getString(R.string.dictation_claude_code_no_start));
+        sessionLang = lang; // last: a session that never got voice mode on is not reusable
         clearPrompt();
     }
 

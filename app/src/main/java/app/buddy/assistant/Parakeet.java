@@ -535,7 +535,7 @@ final class Parakeet {
                 MicServer.levels = null;
                 MicServer.endCapture();
                 touch();
-                if (text.isEmpty()) l.onEnd(app.getString(R.string.dictation_no_speech));
+                if (text.isEmpty()) l.onNothing(app.getString(R.string.dictation_no_speech));
                 else l.onFinal(text);
             });
         } catch (Failed e) {

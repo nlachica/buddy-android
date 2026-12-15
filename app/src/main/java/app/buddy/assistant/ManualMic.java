@@ -1001,7 +1001,7 @@ final class ManualMic {
         if (am == null) return false;
         int m = am.getMode();
         return m == android.media.AudioManager.MODE_RINGTONE || m == android.media.AudioManager.MODE_IN_CALL
-                || (m == android.media.AudioManager.MODE_IN_COMMUNICATION && !startedInCommunication);
+                || (m == android.media.AudioManager.MODE_IN_COMMUNICATION && !startedInCommunication && !AudioRoute.ownsMode());
     }
 
     /** (a voice app already in a call when the recording began doesn't count as a new call) */

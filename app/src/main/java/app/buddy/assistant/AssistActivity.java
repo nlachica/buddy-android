@@ -36,7 +36,7 @@ public final class AssistActivity extends Activity {
             return;
         }
         BuddyService svc = BuddyService.get();
-        if (button && svc != null) HeadsetMic.start(this); // (before it listens: the headset's microphone, not the phone's)
+        if (button && svc != null && !AudioRoute.picksInput(this)) HeadsetMic.start(this); // (before it listens: the headset's microphone, not the phone's)
         Bubble bubble = svc == null ? null : svc.bubble();
         if (bubble != null) bubble.assist(); // hidden or not: assist() opens the chat when it is
         else startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
