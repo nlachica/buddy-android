@@ -153,3 +153,17 @@ F18: fixed in 4726101 - the card's check compares the computer's id or the routi
 F19: fixed in 61fe412 - a pinned engine's failure leaves the routed reading waiting for the default engine
 (`SpeechEngineTest`). The test covers what becomes of the waiting reading; the engine restart itself needs a phone.
 F20: fixed in 0a87e72 - the guide lists what a rule's run has with the switch on and off.
+
+## Round 5 - Code Reviewer (gpt-6.3-astra)
+
+Reviewed `main...db2c5bc`, the fork changes against `v2.9.0` and the fixes for F14–F20. Java paths are relative to the app's `app/buddy/assistant` package.
+
+F21 [major] An ordinary follow-up can inherit a rule's shell access - `ChatHub.java:2184-2186,2473-2484,2523-2526,2548-2575`, `linux/buddy-run:431-440,814,864-888`. After Claude returns a result with a background job pending, the next user turn goes through `say` into the same process. I reproduced `dev=false`, `outsideRun=true`, `liveInput=true` after a recheck result. A Claude stand-in launched with `rulefiles` received both messages before `buddy_done`, with Bash allowed and the Linux-on prompt for both. The resume tests start a new process each time. -> Keep post-result user turns and undelivered notes out of the live rule or recheck process, including its tool-result queue. Deliver them once through an ordinary launch using the chat's own mode. Test both switch positions with a pending background job and preserve live delivery for ordinary runs.
+
+F22 [minor] Selecting an ElevenLabs voice by ID can keep the wrong voice or clear it - `SettingsTool.java:605-640,1879-1882,2015-2024`. The tool compares and writes by display name after resolving the ID. With two voices named Alex, requesting the second ID returned “Already” and kept the first. Requesting the ID of a voice named `default` cleared the selection. The screen compares IDs in `SetupActivity.java:2130-2136`. -> Use the ID for equality and stale checks, keep the name for display, and distinguish an explicit reset from a resolved voice. Test both cases.
+
+F23 [minor] The folder test misses the planned return to an existing chat folder - `SettingsCoverageTest.java:716-747`, `ChatHub.java:1956-1974`. The test never adds a message. Its fake always sets `wantsOwn` and clears the path, so it passes even if returning to the original `madeFolder` breaks. -> Add a chat with messages and a known own folder. Exercise the production folder transition to a project and back, and assert the original path is reused and the conversation is reseeded.
+
+CI run 49656135644 passed on `db2c5bc`, including both APK builds, phone and wear unit tests and F-Droid reproducibility. Locally, 166 helper cases and 252 targeted JUnit tests passed on JDK 17 with Android and watch stubs. Verified upstream ancestry, version 2.9.0-fork.1 (497), no conflict markers, the overlap decisions, wake battery gate and fork update source. Phone and watch hardware were not exercised.
+
+VERDICT: REVISE
