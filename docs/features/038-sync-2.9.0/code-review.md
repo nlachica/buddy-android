@@ -66,3 +66,33 @@ F13 [major] The pending rule tests will also fail after F1 is fixed - working tr
 Rechecked v2.9.0 ancestry, version 2.9.0-fork.1 (497), conflict markers, the wake battery gate and the fork update URL. The Android build and phone checks remain unverified.
 
 VERDICT: REVISE
+
+## Round 3 - Code Reviewer (gpt-6.3-astra)
+
+Reviewed `main...71dd785`, the commit tested by CI run 49633402026. Only review notes changed since `cb252a4`. F1–F10 remain open on HEAD. F13 concerns the uncommitted tests only. Java paths are relative to `app/src/main/java/app/buddy/assistant/`.
+
+F1 [blocker] Helper tests still block the APK build - `linux/test/run.sh:142,240-246`, `.github/workflows/build.yml:19-26`. A clean archive of HEAD on JDK 17 reproduced CI's 25 failures in 96 cases. The last `finish` deletes `$H/.local`. The next fixture cannot create Claude, and the same missing directory breaks the OpenCode, Pi and Muse fixtures. -> Run `mkdir -p "$H/.local/bin"` after `run_case claude_legacy`, then rerun the suite and CI.
+
+F2 [major] Phone playback skips ElevenLabs on GitHub builds - `Voice.java:703-704,725-733`, `WatchVoice.java:91-93`, `ReadQueue.java:218-224,242-244`. Even with no watch paired, the link class loads. The queue treats ElevenLabs as Android TTS and skips `Voice.here`. -> Preserve the provider when routing to the phone. Test speaker, headset and failure fallback.
+
+F3 [major] The speech engine picker can keep using the previous engine - `Voice.java:753-763,1045-1055`, `SetupActivity.java:2165-2181`. A ready engine goes straight to `submitRouted`, bypassing the check for a changed pin. Even the picker sample uses the old engine. -> Check the requested engine before reusing the routed instance. Test changing and clearing a pin after playback.
+
+F4 [major] Dictation mistakes terminal output for speech - `ClaudePrompt.java:25-55`, `ClaudeDictation.java:233-254,409-410`. The 58 current voice cases passed, but replaying the 14 deleted `ClaudeDictationTest` cases against `ClaudePrompt.text` failed five. Recording status, the voice command, its echo and an incomplete box can reach `onFinal`. -> Restore those cases and reject the artifacts while keeping scrolled dictation and level meter support.
+
+F5 [major] Auto can start the next agent without a queued correction - `ChatHub.java:2313-2335,2392-2407,2502-2528`, `linux/buddy-run:431-438`. A failed result clears the notes into an asynchronous `say`. If its failure returns after `buddy_done`, Auto has already prepared the original prompt without the correction. -> Keep notes queued on failed Auto turns until the handoff decision. Test a delayed failure and assert the next agent gets the correction exactly once in its first prompt.
+
+F6 [major] Committed notification rules still have no file or command access - `ChatHub.java:848-852`, `linux/buddy-run:766-778,991-995`. HEAD always selects phone-only mode. The default-on switch and helper changes are still in the working tree. -> Finish and commit both modes and prompts. Test every backend, including Lite, the phone token and chat, browser and extra server exclusions, and the next ordinary turn's unchanged permissions.
+
+F7 [major] Per-chat Claude runs still lose workspace context - `linux/buddy-run:668-675,783-789`. HEAD sets only thinking summaries. The plan's subfolder experiments showed that Claude loses workspace imports, hooks and shared memory there. -> Finish and commit the workspace settings, shared memory and prompt handling. Check chat and project folders, including L1 exclusion and restoration across ordinary, phone-only rule and ordinary turns in one chat.
+
+F8 [major] The settings tool still exposes the old controls - `SettingsTool.java:235-236,367-370,427-430,1591-1596`. The file is unchanged from main. It rejects the new agents, Parakeet, ElevenLabs and its key file, and lacks folder, Auto, team and Lite controls. -> Complete section I's screen inventory and mappings. Test reads, approvals, denials, immediate effects and secret redaction.
+
+F9 [major] Check again bypasses phone-side rule restrictions - `Triggers.java:427,740-762,807-808`, `Tools.java:794-802`. The recheck uses rule mode in the helper but never enters the active job map. Phone dispatch therefore permits settings and installer calls even when the prompt says installs are off. -> Track rechecks for these restrictions through completion and failure, without granting notification reply or countdown privileges. Test both switch positions and cleanup.
+
+F10 [major] Working team members can call settings - `Tools.java:625-632,794-797,1097-1105`. Working helpers check only `WORKER_NO`, which omits `buddy_settings`. They can list settings and request changes. -> Deny the tool in both helper paths and test dispatch for each helper type and the leader.
+
+F13 [major] The pending rule tests fail independently of F1 - working tree only, `linux/test/run.sh:479,485-486,504-507,520-529`. I reproduced jq rejecting `-p` and the phone-only assertion counting the explicitly denied `Bash` as allowed. The folder goes in argument 11 instead of 12. The Lite check reads the wrong server path and its final positive grep also runs after the negative grep succeeds. Resetting Claude's session and switching Lite chat IDs misses stale prompts. -> Put `--` before the captured arguments, stop the allowed list at the next flag, pass the folder in argument 12, check `.config.mcp.servers.phone`, and use explicit marker branches. Keep one chat per sequence.
+
+Verified v2.9.0 ancestry, version 2.9.0-fork.1 (497), no conflict markers, the overlap decisions, wake battery gate and fork update URL. All 73 limit checks and 25 Auto switch checks passed on JDK 17. The Android build and device behavior remain unverified.
+
+VERDICT: REVISE
