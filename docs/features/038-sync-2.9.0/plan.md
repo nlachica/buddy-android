@@ -120,6 +120,12 @@ Upstream's class is the base (event triggers, `because`, `runNow`, `fireEvent`).
 skip-when-busy rule. `keep`, `restore`, `supersede` and the retry after a refused start come over. `keep()` is called
 from all three ways a schedule starts. `sameRun` also compares the new trigger fields.
 
+- **A chat's own team counts as that chat at work.** `due()` waits, and its hour starts again, while the chat runs, a
+  member of its team works (`Team.working`), or its leader is about to carry on (`carrySoonUntil`). Otherwise a due
+  message could start in the 1.5 s before the leader's next turn and take the members' answers into the scheduled task.
+  Only the due chat's own team is asked, so upstream's `aboutToCarryOn`, which looks at every chat, isn't used here, and
+  unrelated busy chats still don't hold a schedule up. Not `Team.moreToCome`: it stays true for answers the leader won't
+  pick up by itself (after Stop on everything), and the schedule would then wait forever.
 - **The event survives a restart.** The stored entry becomes `<chat id>|<event>`, split at the first `|`. An entry with
   only an ID (today's format) is a timed run. `restore` fills both `waiting` and `because`.
 - **One count per run that went out.** Upstream counts as soon as the send returns. When the helper then refuses it as
@@ -129,7 +135,7 @@ from all three ways a schedule starts. `sameRun` also compares the new trigger f
 ### F. Notification-rule agents
 **The brief's premise is off.** Fork 2.3.19 already denies rule runs Bash, Write, Edit and the web
 (`linux/buddy-run:466`). Claude could only still read workspace files, which 2.6.1 closes. So this gives rule agents
-new access rather than keeping it (see Questions).
+new access rather than keeping it. Nicholas confirmed it on 2026-12-15 (brief, Clarifications).
 
 - Keep all of upstream's code: outside text marked as content, no posing as Buddy, no Bypass, and the tools it refuses
   in a rule's run.
@@ -169,7 +175,7 @@ Checked on this phone: `bwrap` fails, `mount` inside `unshare` reports success a
 can be read from their command lines, and `~/.claude.json` holds a Buddy token. The run's own token stays bound to its
 chat, but the agent could pick up another. A real boundary would need a separate Linux for rules, which is a feature of
 its own. What Claude Code does enforce is file tools without a shell, limited to one folder: tested, reads and writes
-outside it were refused. That is the second option in Question 1. **The rule parts of steps 7 and 11 wait for his answer.**
+outside it were refused. Nicholas accepted the risk and chose files and commands, on by default, with the switch.
 
 - Rejected: passing plain `1` (it would also hand Buddy's MCP servers, such as mail, to a stranger's message).
 - Rejected: a per-rule setting (more UI than the brief asks for).
@@ -181,11 +187,25 @@ Take upstream's folders. Tested from `chats/x` below a workspace like ours: Clau
 workspace's memory.
 
 Fix, in `run_claude` only, when the run's folder isn't the workspace:
-- Append the files `$W/CLAUDE.md` imports to the system prompt. Tested: both arrive.
+- Append the files `$W/CLAUDE.md` imports to the system prompt. Tested: both arrive. L1 has its own rule, below.
 - Pass one `--settings` JSON: the workspace's `settings.json` merged with upstream's `showThinkingSummaries`. Tested: its hooks run.
 
 In every Claude run, that JSON also sets `autoMemoryDirectory` to `~/.claude/projects/-root--buddy-work/memory`
 (computed from `$W`). Tested: the same memory loads from both folders.
+
+**A phone-only rule run (`rule`) gets no L1 from Claude's prompt either.** Leaving it out of the appended text isn't
+enough. In the workspace, where a new rule's chat runs, Claude loads L1 by itself. And a resumed conversation repeats its
+first system prompt and ignores the new one (Claude Code 2.1.347). So, in `run_claude`:
+- **L1 comes only from the appended text, in every folder.** Each run's `--settings` lists the files `CLAUDE.md` imports,
+  except `AGENTS.md`, in `claudeMdExcludes`. Ordinary and `rulefiles` runs append L1, in the workspace too; `rule` runs
+  don't. `AGENTS.md` still goes to all of them.
+- **`rule` runs also pass `--system-prompt-snapshot off`,** so they send their own prompt. Leave the flag out if
+  `claude --help` doesn't list it, because an older version would refuse to start.
+
+Tested with the real Claude Code against a stand-in server, in the workspace and a project folder: the ordinary turn's
+request held L1, the resumed rule run's didn't, and the next ordinary turn's did again; also with the rule run first.
+Two limits: a chat that already loaded L1 in the workspace before this update keeps it in its history until Claude
+compacts it, and Claude's own sub-agents in the workspace no longer get L1, as in any other folder.
 
 Other agents get what they lack through upstream's existing block that adds `AGENTS.md` to Buddy's system text:
 - **`AGENTS.md`:** add Grok to the list, in the workspace itself too. Upstream's own comment says Grok never read the
@@ -194,7 +214,8 @@ Other agents get what they lack through upstream's existing block that adds `AGE
   it in its global file. Not in a phone-only rule run.
 - **Lite chats:** their prompt is a file of its own (`lite-prompt.md`), so the block above doesn't reach them. L1 goes at
   the end of that file, with the same words for every chat, so chats keep sharing one prompt file and the phone's engine
-  keeps its saved start. The warm-up uses the same file. `AGENTS.md` isn't added: OpenCode reads it itself in Lite too
+  keeps its saved start. The warm-up uses the same file. A `rule` run leaves L1 out, so it gets a second shared file,
+  named by its content like the first. `AGENTS.md` isn't added: OpenCode reads it itself in Lite too
   (tested with OpenCode 2.5.1: from a chat folder, a git project and the workspace), and a copy would send it twice.
 
 - Rejected: approving imports per folder in `~/.claude.json` (a write to a shared file for every new chat).
@@ -273,7 +294,7 @@ One commit each. Docs a step changes (`docs/GUIDE.md`, `linux/AGENTS.md`) go in 
    `BuddyApp.java`, `BuddyService.java`; delete `ApkStagingTest`, trim `InstallCheckTest`.
 6. **Schedules:** `Schedules.java`, `Events.java`; `SchedulesWaitTest` plus event cases.
 7. **Runner, folders and rule mode in the helper:** `linux/buddy-run`, `linux/test/run.sh`. The rule mode is its own
-   commit, after Question 1 is answered.
+   commit.
 8. **Chat hub, approvals, chat screen:** `ChatHub.java`, `Tools.java`, `BrowserTools.java`, `ChatActivity.java`,
    `Sessions.java`; delete `HelpersBoxTest`. **The app compiles from here.**
 9. **First full check.** Compile, unit tests and `linux/test/run.sh`; fix only what the merge broke. If only CI can
@@ -281,7 +302,7 @@ One commit each. Docs a step changes (`docs/GUIDE.md`, `linux/AGENTS.md`) go in 
 10. **Review the 14 files git merged by itself:** `AndroidManifest.xml`, `app/build.gradle.kts`, `browser.js`,
     `CodexLive`, `FilesProvider`, `HiddenNotice`, `Linux.java`, `PhoneTools`, `Ui`, `CONTRIBUTING.md`, `README.md`,
     `docs/PRIVACY.md`, `linux/AGENTS.md`, `third_party/README.md`.
-11. **Rule switch** (after Question 1 is answered): `Prefs.java`, `ChatHub.java`, `Triggers.java`,
+11. **Rule switch:** `Prefs.java`, `ChatHub.java`, `Triggers.java`,
     `RulesActivity.java`, `strings.xml`; a small unit test for the mode and the prompts.
 12. **Settings coverage:** `SettingsTool.java`; `SettingsCoverageTest`, `SettingsFamiliesTest`, `SettingsKeysTest`.
     Two commits are fine: single settings, then per-chat, schedules and lists.
@@ -300,10 +321,10 @@ release check, tag, install.
 | Rule agents' tools and switch | `run.sh`, one stand-in per rule-capable agent (all but Antigravity), reading its arguments and generated config: `rulefiles` has shell and files, the phone server with the run's own token and chat, and none of Buddy's MCP servers or browser; `rule` has the phone only. Antigravity refuses both. OpenCode Lite on a model other than Qwen4, one chat: `rulefiles` lists `bash`, `read`, `write`, `edit` and the phone tools; `rule`, then an ordinary turn, list what upstream lists. Unit: the mode and both prompts follow the switch, and the chat's Linux setting is unchanged afterwards. Phone: with the new switch never touched and "Linux tools in new chats" off, an unbound rule writes a file; then a reused chat, a bound chat, and the switch off; then an ordinary turn in that chat still has its own setting |
 | Hey buddy and its gate | `WakeLoopTest`, `WakeWordTest`, `MicServerTest` (adopt, feed after the end, release, no second recorder; after `unfed()`, which every fallback goes through, nothing is adopted and the recorder is closed; a recorder that stays open ends the turn; the next wake adopts only if `ownAudio` says yes). The outcome of each recognizer error as a pure function: no match and timeout are "nothing", or the kept words; others end the turn. Parakeet's last step (transcript to listener) as a small static method: empty text gives `onNothing` and the second window, text gives `onFinal`, a failure gives `onEnd` and no second window. Phone: hey buddy with each voice engine, locked, and screen off on battery (nothing records); "hey buddy" alone, then a request in the second window, with the phone recognizer and with Parakeet |
 | Voice fixes | `ClaudeDictationTest`'s recorded screens run against `ClaudePrompt`; `AudioRouteTest`; new case: own communication mode isn't a call. Phone: dictate and go live with the speaker, a headset and the watch; hold the mic with a headset on |
-| Schedules | `SchedulesWaitTest`: waits while its own chat runs, catches up once; a queued charger event keeps its reason over a restart; an old ID-only entry restores as a timed run; busy, then started, at a cap of 1 delivers the reason and ends with a count of 1. Phone: one timed and one charger-triggered schedule |
+| Schedules | `SchedulesWaitTest`: waits while its own chat runs, catches up once; a charger event falls due after a member answers: it waits while the continuation is pending and during the leader's turn, then runs once with its reason; another chat that is busy, or whose team is, doesn't hold it up; a queued charger event keeps its reason over a restart; an old ID-only entry restores as a timed run; busy, then started, at a cap of 1 delivers the reason and ends with a count of 1. Phone: one timed and one charger-triggered schedule |
 | Update source | `UpstreamNoteTest`; `REPO`/`API` in `Updates`. Phone: `update_buddy` shows the fork's release |
 | Settings coverage | The table in section I, checked by step 12's screen walk first. One `SettingsCoverageTest` case per key: read, approved change (with its immediate effect), denied change (nothing written). `voice_output` and `phone_speech_engine`: changing one leaves the other, and `default` clears the pin. `folder`: a chat with messages goes from its own folder to a project and back to the same folder; `own` before the first message; `workspace`; refused while the agent works. `SettingsKeysTest` for `elevenlabs/key`: never shown, refused in `value`, removed with `""` |
-| Chat folders | `run.sh`, with one marker in `AGENTS.md` and another in L1, from `chats/x` and from a project folder: Claude's arguments hold both, plus the merged settings and the memory folder; Grok's, Copilot's, Vibe's and Muse's text holds both; OpenCode's and Pi's holds L1 (they read `AGENTS.md` themselves); Lite's final prompt file holds L1 and not `AGENTS.md`, and both folders get the same file; Codex's holds `AGENTS.md`. Phone: Claude and Codex each repeat both from a new chat; a memory Claude saves in one chat is known in another |
+| Chat folders | `run.sh`, with one marker in `AGENTS.md` and another in L1, from `chats/x` and from a project folder: Claude's arguments hold both, plus the merged settings and the memory folder; Grok's, Copilot's, Vibe's and Muse's text holds both; OpenCode's and Pi's holds L1 (they read `AGENTS.md` themselves); Lite's final prompt file holds L1 and not `AGENTS.md`, and both folders get the same file; Codex's holds `AGENTS.md`. Switch off, in one project chat and in one workspace chat, for Claude and for Lite: an ordinary turn, a `rule` run, an ordinary turn. The L1 marker is in Claude's final arguments and in the instruction file Lite's config selects for both ordinary turns, and in neither for the `rule` run; Claude's `claudeMdExcludes` names L1 every time, and only the `rule` run has `--system-prompt-snapshot off`. Once by hand, the same three turns with the real Claude Code against a stand-in server, reading the requests. Phone: Claude and Codex each repeat both from a new chat; a memory Claude saves in one chat is known in another |
 
 Also run upstream's own `tools/*-test.sh` scripts once. CI doesn't run them.
 
@@ -326,13 +347,3 @@ Also run upstream's own `tools/*-test.sh` scripts once. CI doesn't run them.
 9. **Lite chats get slower when L1 changes.** L1 is 3 KB, roughly 800 tokens. The phone's engine reads it once and then
    starts from its saved state, until L1 is edited. By upstream's own figure (9,000 tokens take over 15 minutes) that is
    over a minute each time.
-
-## Questions for Nicholas
-1. Agents started by a notification rule can't run commands or write files today, so the sync would give them
-   something new. Should they get it?
-   - **Files and commands, on by default, with a switch (recommended):** it's what your brief asks for, and this plan
-     assumes it. The catch: if a stranger's message tricks the agent, it can use any file and login in Buddy's Linux,
-     GitHub included, and the phone has no way to wall it in.
-   - **Files only, no commands:** the agent can read and write in one folder for rules and nowhere else, and Claude Code
-     enforces that. It can save and look things up, but not run scripts. Claude only; rules on other agents stay phone-only.
-   - **Files and commands, but off until you turn it on:** rules keep working as they do now.

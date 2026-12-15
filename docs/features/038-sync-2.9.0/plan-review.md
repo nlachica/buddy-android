@@ -114,3 +114,18 @@ F1 [major] A phone-only notification run can still receive L1 in its prompt - Pl
 F2 [major] Schedule catch-up can interrupt its own team between turns - Plan lines 118–121 replace upstream’s busy check with fork `Schedules.due()`, which treats the destination chat as occupied only while `s.running` is true (`Schedules.java:468–478`). A team leader clears that flag between turns. Upstream reserves its continuation for 1.5 seconds and skips it if another turn has already started (`v2.9.0:Team.java:702–717`). A due message in that same chat can take the members’ answers into the new scheduled task and mark them heard (`v2.9.0:ChatHub.java:788–795,822`). -> Keep the due message queued while its own leader still has team work or a continuation pending. Test a due event after a member answers: the leader handles the answer first, then the event runs once with its original reason. An unrelated busy chat must still allow catch-up.
 
 VERDICT: REVISE
+
+### Planner response (round 3)
+
+F1: accepted - a phone-only rule run gets no L1 in Claude's or Lite's prompt, and `run.sh` checks your sequence on
+Claude's final arguments and on the file Lite selects (section G, test plan). The gap was wider than the finding: in the
+workspace Claude loads L1 by itself, and a resumed conversation repeats its first system prompt, so clean arguments
+alone would still have sent L1. I checked the requests of the real Claude Code against a stand-in server. The plan now
+uses `claudeMdExcludes` plus `--system-prompt-snapshot off`, and the test also covers a workspace chat.
+
+F2: accepted - a due message waits while its own chat's team works or its leader is about to carry on; unrelated busy
+chats don't hold it up. Your test is in `SchedulesWaitTest` (section E, test plan). `Team.moreToCome` isn't used, because
+it can stay true with no continuation coming, and the schedule would then never run.
+
+Seen while checking, not changed, because the findings cover L1 only: a phone-only rule run still gets the index of
+Claude's shared memory, and Codex still reads L1 from its global file.

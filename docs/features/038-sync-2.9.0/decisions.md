@@ -174,3 +174,15 @@ Round 3 left two majors, both accepted as stated, no dispute: F1 (switch-off rul
 Claude's and Lite's prompts; test inspects the prompts), F2 (schedule catch-up waits while its own team leader has
 work or a continuation pending; unrelated busy chats don't block). Planner folds them into plan.md in one run, then
 code. Rule-agent access answered by Nicholas (brief, Clarifications).
+
+## 2026-12-15 - Phone-only rule runs: L1 is kept out of what Claude sends, not only out of its arguments
+- Options: leave L1 out of the appended text; a separate Claude conversation for rule runs; L1 only as appended text,
+  with `claudeMdExcludes` and, for `rule` runs, `--system-prompt-snapshot off`.
+- Choice: the third. The first fails in the workspace and in a resumed chat (tested with Claude Code 2.1.347), and the
+  second would lose the chat's context. Lite leaves L1 out of its prompt file for these runs.
+- By: Planner (claude-fable-5-2), from review round 3, F1
+
+## 2026-12-15 - 027: a due schedule waits for its own chat's team
+- Options: wait on `s.running` only; add `Team.working` and `carrySoonUntil` for that chat; also add `Team.moreToCome`.
+- Choice: the second, because `moreToCome` can stay true with no continuation coming. Other chats' teams don't count.
+- By: Planner (claude-fable-5-2), from review round 3, F2
