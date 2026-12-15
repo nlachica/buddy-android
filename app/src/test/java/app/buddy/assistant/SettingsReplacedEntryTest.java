@@ -22,7 +22,7 @@ public class SettingsReplacedEntryTest {
             } catch (Exception e) {
                 throw new AssertionError(e);
             }
-            return null; // approved
+            return "APPROVED by the user.";
         }, Runnable::run);
     }
 
