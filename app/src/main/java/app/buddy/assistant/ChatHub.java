@@ -1421,7 +1421,7 @@ final class ChatHub {
     private String autoLaunch(final Sessions.Session ses, String forAgent, boolean fresh, boolean hold) {
         final int[] run = {-1};
         try {
-            Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code), HELPER_GONE_MS),
+            Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, null), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, devArg(ses), forAgent, model(ses),
                     android.text.TextUtils.join(",", ses.autoFiles), ses.effort, fresh ? "fresh" : "",
                     Lite.on(ses) ? "lite" : "", ses.folder);
