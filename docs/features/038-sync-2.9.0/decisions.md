@@ -270,3 +270,10 @@ Round 7: the security part of F24 holds (a late rule helper can't take live inpu
 green). Left: after a rule run's watchdog timeout, a queued follow-up can stay stuck (not delivered, box empty).
 One more targeted coder run: a follow-up queued when the watchdog idles a rule run goes back to the box or starts
 its own run; test through ChatHub.onEvent with a late result and buddy_done. Then a focused review.
+
+## 2026-12-15 - A follow-up to a timed-out rule run goes back to the message box (review F24, round 7)
+- Options: back to the box; start a run of its own.
+- Choice: the box. A timeout doesn't stop the helper, so buddy-run could refuse a new run as busy. No line of its own
+  under the error (the one there says "You stopped it", and a new string needs every language).
+- Only rule runs and "Check again". An ordinary run that times out keeps its queued note as before.
+- By: Coder (claude-sonnet-5-5)

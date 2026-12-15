@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -183,7 +184,6 @@ public class LeftoverTest {
     @Test public void aRuleRunThatAnswersLateStillGetsNothingOfTheUsers() {
         String token = McpServer.grant("late", true);
         Sessions.Session x = new Sessions.Session("late", "claude");
-        x.notes.add("follow-up");
         x.running = false; // the watchdog's failRun; the rule's and recheck's own markers are gone with it
         x.outcome = "failed";
         assertTrue(Triggers.outsideRun("late"));
@@ -191,6 +191,7 @@ public class LeftoverTest {
         x.running = true; // a late init: startRun
         x.outcome = null;
         ChatHub.trackTurn(x, "system", "init");
+        x.notes.add("follow-up"); // typed while the chat shows as working again
         assertFalse(ChatHub.takesNotes(x, "late")); // a late tool result
         ChatHub.trackTurn(x, "result", "success"); // and the turn's
         assertFalse(ChatHub.liveInput(x));
@@ -200,6 +201,49 @@ public class LeftoverTest {
         assertEquals("follow-up", ChatHub.endNotes(x, false));
         McpServer.revoke(token); // the helper has ended
         assertFalse(Triggers.outsideRun("late"));
+    }
+
+    /** 038 (F24): a follow-up queued when the watchdog gives up doesn't stay queued, whatever the helper says later. */
+    @Test public void aFollowUpToATimedOutRuleRunGoesBackToTheBox() throws Exception {
+        String token = McpServer.grant("timedOut", true);
+        Sessions.Session x = new Sessions.Session("timedOut", "claude");
+        x.running = true;
+        x.notes.add("follow-up");
+        ChatHub hub = hub(x);
+
+        x.running = false; // the watchdog's failRun (the rest of it needs a phone)
+        x.outcome = "failed";
+        ChatHub.boxLimitedNotes(x);
+        hub.onEvent(new JSONObject().put("buddy_session", "timedOut").put("type", "result").put("subtype", "success"));
+        hub.onEvent(new JSONObject().put("buddy_session", "timedOut").put("type", "buddy_done"));
+        assertEquals("follow-up", hub.takeUnsent(x));
+
+        McpServer.revoke(token); // the helper has ended
+        x.running = true; // the next, unrelated run
+        assertFalse(hub.hasNotes("timedOut"));
+    }
+
+    /** A hub with this one chat and nothing of the phone's, which its constructor needs. */
+    private static ChatHub hub(Sessions.Session ses) throws Exception {
+        ChatHub hub = bare(ChatHub.class);
+        Sessions sessions = bare(Sessions.class);
+        set(sessions, "all", new ArrayList<>(java.util.Collections.singletonList(ses)));
+        set(hub, "sessions", sessions);
+        set(hub, "listeners", new ArrayList<>());
+        return hub;
+    }
+
+    private static <T> T bare(Class<T> type) throws Exception {
+        java.lang.reflect.Field f = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+        f.setAccessible(true);
+        Object unsafe = f.get(null);
+        return type.cast(unsafe.getClass().getMethod("allocateInstance", Class.class).invoke(unsafe, type));
+    }
+
+    private static void set(Object o, String field, Object value) throws Exception {
+        java.lang.reflect.Field f = o.getClass().getDeclaredField(field);
+        f.setAccessible(true);
+        f.set(o, value);
     }
 
     /** 038 (F24): the same for a rule's helper that outlived Buddy, until a newer run's agent shows it is gone. */

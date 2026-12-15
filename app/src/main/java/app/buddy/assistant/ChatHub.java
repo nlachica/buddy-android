@@ -1004,6 +1004,7 @@ final class ChatHub {
         ses.running = false;
         ses.status = "";
         if (!sessions.all.contains(ses)) return; // deleted meanwhile: a message would bring the chat back
+        boxLimitedNotes(ses); // fork 038 (F24)
         String err = lastError(ses);
         addRunError(ses, why + (err.isEmpty() ? "" : "\n\n" + ses.brainName() + ": " + err));
         if (ses.outcome == null) ses.outcome = "failed";
@@ -2562,6 +2563,16 @@ final class ChatHub {
         }
         ses.autoPrompt += "\n\n(The user added this while the other agent was working; if it asks something, answer it:) " + left;
         return null;
+    }
+
+    /**
+     * fork 038 (F24): a rule's run or "Check again" given up on: its helper may still live (a timeout doesn't stop it),
+     * so what the user added can't start a run yet, and no end of this one may come: back to the message box.
+     */
+    static void boxLimitedNotes(Sessions.Session ses) {
+        if (!Triggers.outsideRun(ses.id)) return;
+        String left = endNotes(ses, false);
+        if (left != null) ses.unsent = ses.unsent == null ? left : ses.unsent + "\n" + left;
     }
 
     /** At a turn's end: the notes the agent never took, joined and cleared, if they can go live; else null. */
