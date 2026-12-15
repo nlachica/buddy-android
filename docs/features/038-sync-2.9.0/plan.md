@@ -77,8 +77,10 @@ Base: upstream's `Voice`, `MicServer`, `ClaudeDictation`, `VoiceBar`, `ManualMic
   recorder is still open after its 300 ms, the turn ends with an error and the recognizer doesn't start.
 - **`Listener.onNothing`:** keep, passed through upstream's `endpoint()` and `holdingScreen()` wrappers. It is called
   when an engine heard nothing: an empty result, and Android's `ERROR_NO_MATCH` and `ERROR_SPEECH_TIMEOUT`, which is how
-  ordinary silence arrives. Upstream's kept partial words (`keepHeard`) still win and go to `onFinal`. Every other error
-  stays `onEnd`. The wake word needs the difference: `onNothing` opens the second window, `onEnd` ends the turn.
+  ordinary silence arrives. Claude's and ChatGPT's dictation already do this in the fork. `Parakeet.work` sends an empty
+  transcript to `onEnd`, so that one line changes; its failures and cancels stay on `end()`. Upstream's kept partial
+  words (`keepHeard`) still win and go to `onFinal`. Every other error stays `onEnd`. The wake word needs the
+  difference: `onNothing` opens the second window, `onEnd` ends the turn.
 - **`Voice.capturing()` (031):** redefined over upstream's jobs: true only while a microphone is really taking words.
 - **`Voice.listen`:** `WakeWord.release()` and `AudioRoute.use()` stay around upstream's body.
 - **Speaking:** upstream's `speak` (engine choice, ElevenLabs, not while listening), with the fork's watch route,
@@ -140,6 +142,10 @@ new access rather than keeping it (see Questions).
   switch. With it on they say to use them only for what the rule asks.
 - **In `buddy-run`,** `rulefiles` becomes `DEV=1` plus `RULE=1`. `RULE=1` does three things in shared code:
   `mcp_extra` returns none of Buddy's MCP servers, the background browser stays off, and Antigravity still refuses.
+- **OpenCode Lite** has a tool list of its own that ignores the mode: upstream gives only Qwen4 on the phone a shell
+  there (`BUILD`). With `rulefiles`, any Lite run takes that path too, so it gets `bash`, `read`, `write` and `edit` next
+  to the phone tools, and upstream's short text on files and commands without its lines on building Android apps. With
+  `rule`, and in ordinary turns, the list stays exactly upstream's.
 
 What each agent then has is its normal Linux mode in 2.9.0, always with the phone server:
 
@@ -148,6 +154,7 @@ What each agent then has is its normal Linux mode in 2.9.0, always with the phon
 | Claude | yes | yes | no (`--strict-mcp-config`) |
 | Codex | yes (full access) | yes | yes, and its ChatGPT apps, as in upstream's phone-only rule run |
 | OpenCode | yes | yes | yes |
+| OpenCode Lite | yes | no | no |
 | Grok, Pi, Vibe, Muse | yes | as each agent has them | no (a config per run) |
 | Copilot | yes (`--allow-all`) | yes | yes |
 
@@ -184,7 +191,11 @@ Other agents get what they lack through upstream's existing block that adds `AGE
 - **`AGENTS.md`:** add Grok to the list, in the workspace itself too. Upstream's own comment says Grok never read the
   file, and Grok takes the system text on every run (`--rules`). OpenCode and Pi read it themselves.
 - **L1** (whatever else `CLAUDE.md` imports): added for every agent except Claude and Codex, in every folder. Codex has
-  it in its global file. Not in a phone-only rule run or a Lite chat, whose prompts are kept small.
+  it in its global file. Not in a phone-only rule run.
+- **Lite chats:** their prompt is a file of its own (`lite-prompt.md`), so the block above doesn't reach them. L1 goes at
+  the end of that file, with the same words for every chat, so chats keep sharing one prompt file and the phone's engine
+  keeps its saved start. The warm-up uses the same file. `AGENTS.md` isn't added: OpenCode reads it itself in Lite too
+  (tested with OpenCode 2.5.1: from a chat folder, a git project and the workspace), and a copy would send it twice.
 
 - Rejected: approving imports per folder in `~/.claude.json` (a write to a shared file for every new chat).
 - Rejected: the memory setting in the user's global settings (it would redirect pipeline and repo sessions too).
@@ -216,18 +227,25 @@ has and 2.3.19 doesn't:
 | Restart after reboot | `background_restart` | `Background.setRestart` |
 | Other devices, web screens | `other_devices`, `web_screens` | `WebDevices.setOn`; `setWebScreens`, then `WebDevices.changed` |
 | Routines hidden, files hidden | `routines_hidden`, `files_hidden` | their setters |
-| Speech engine | `voice_output` (new value `elevenlabs`) | `setTtsEngine`, then `stopSpeaking` |
+| Who reads aloud | `voice_output` (new value `elevenlabs`, refused until ElevenLabs has a key, as on the chat's sheet) | `setSpeechEngine`, as today, then `stopSpeaking` |
+| The phone's speech engine | `phone_speech_engine`: `default`, or the package of an installed engine (`Voice.engines`) | `setTtsEngine` (`""` for `default`), then `stopSpeaking` |
 | ElevenLabs voice | `elevenlabs/voice` | `setElevenVoice` |
 | ElevenLabs key | `elevenlabs/key` | `ElevenLabs.saveKey`, `signOut` |
 | Auto order | `auto_order` | `hub.setAutoOrder` |
 | Files in rule runs (fork) | `rule_files` | its setter |
-| Per chat | `chat/<id>/folder`, `keep_files`, `auto`, `auto_agents`, `team`, `lite` | `hub.setFolder`, `setKeepFiles`, `setAuto`, `setAutoRoute`, `setTeam`, `setLite` |
+| Chat folder | `chat/<id>/folder`: `own`, `workspace`, or `work/<path>` | `own`: `hub.setOwnFolder`; `workspace`: `hub.setFolder("")`; `work/<path>`: `hub.setFolder(path)` |
+| Per chat | `chat/<id>/keep_files`, `auto`, `auto_agents`, `team`, `lite` | `hub.setKeepFiles`, `setAuto`, `setAutoRoute`, `setTeam`, `setLite` |
 | Per-chat shell approval | `chat/<id>/shell_ask`, read-only like `phone_commands_ask` | none |
 
 - **`elevenlabs/key`** uses the existing key path (`KeySetting`): from `key_file` only, shown as "set" or "none", `""`
   removes it, always a card. `call()`'s name check and the tool's description gain the name.
 - **`lite`** was already missing at 2.3.19. It is one line, so it comes along.
-- **New values for existing keys:** `voice_input` (Parakeet), `live_agent` (Copilot, Pi, Vibe, Muse).
+- **`folder`** reads `own` when the chat has its own folder or will get one with its first message. The `work/` prefix
+  keeps a project named "own" apart. The folder must exist in the workspace. Both hub calls refuse while the chat's
+  agent is working, and the tool passes that message on, so an agent can't move the chat it is running in.
+- **New values for existing keys:** `voice_input`: Parakeet (`Parakeet.stopLater` when leaving it, as the screen does).
+  `live_agent`: Copilot and Pi only, like its picker. `default_agent`: Copilot, Pi, Vibe and Muse (its picker lists every
+  agent).
 - **Schedules:** event triggers and limits in `chat/<id>/schedule`. **Lists:** computers, paired devices and routines
   (list and remove).
 - **Left out:** "OpenCode free only" and "heat limit", which an earlier draft listed. Neither has a control in 2.9.0:
@@ -248,7 +266,8 @@ One commit each. Docs a step changes (`docs/GUIDE.md`, `linux/AGENTS.md`) go in 
    - `BuildInfo`: `2.9.0-fork.1`, code 497. The message lists each conflict and its resolution.
 2. **Microphone:** `MicServer.java`, `WakeLoop.java`, `WakeService.java`, `WakeWord.java`; `MicServerTest`, `WakeLoopTest`.
 3. **Voice engines:** `Voice.java`, `ClaudeDictation.java`, `CodexDictation.java`, `VoiceBar.java`, `ManualMic.java`,
-   `HeadsetMic.java` or its caller; `VoiceWindowTest`, `ClaudeDictationTest`, `CodexDictationTest`, `AudioRouteTest`.
+   `Parakeet.java`, `HeadsetMic.java` or its caller; `VoiceWindowTest`, `ClaudeDictationTest`, `CodexDictationTest`,
+   `AudioRouteTest`.
 4. **Wake turns in the bubble:** `Bubble.java`, `AssistActivity.java`, and the talk part of `ChatHub.java`.
 5. **Updates, installer, accessibility:** `Updates.java`, the install part of `Tools.java`, `A11yWatch.java`,
    `BuddyApp.java`, `BuddyService.java`; delete `ApkStagingTest`, trim `InstallCheckTest`.
@@ -278,13 +297,13 @@ release check, tag, install.
 | Ancestor, markers, version | `git merge-base --is-ancestor v2.9.0 HEAD`; `git grep -nE '^(<{7}\|>{7}) '` is empty; `BuildInfo` |
 | CI green, fork tests kept | CI on the PR; every deleted or trimmed test is named in `decisions.md` |
 | Verdict per feature | `decisions.md`, checked against the brief's list |
-| Rule agents' tools and switch | `run.sh`, one stand-in per rule-capable agent (all but Antigravity), reading its arguments and generated config: `rulefiles` has shell and files, the phone server with the run's own token and chat, and none of Buddy's MCP servers or browser; `rule` has the phone only. Antigravity refuses both. Unit: the mode and both prompts follow the switch, and the chat's Linux setting is unchanged afterwards. Phone: with the new switch never touched and "Linux tools in new chats" off, an unbound rule writes a file; then a reused chat, a bound chat, and the switch off; then an ordinary turn in that chat still has its own setting |
-| Hey buddy and its gate | `WakeLoopTest`, `WakeWordTest`, `MicServerTest` (adopt, feed after the end, release, no second recorder; after `unfed()`, which every fallback goes through, nothing is adopted and the recorder is closed; a recorder that stays open ends the turn; the next wake adopts only if `ownAudio` says yes). The outcome of each recognizer error as a pure function: no match and timeout are "nothing", or the kept words; others end the turn. Phone: hey buddy with each voice engine, locked, and screen off on battery (nothing records); "hey buddy" alone, then a request in the second window |
+| Rule agents' tools and switch | `run.sh`, one stand-in per rule-capable agent (all but Antigravity), reading its arguments and generated config: `rulefiles` has shell and files, the phone server with the run's own token and chat, and none of Buddy's MCP servers or browser; `rule` has the phone only. Antigravity refuses both. OpenCode Lite on a model other than Qwen4, one chat: `rulefiles` lists `bash`, `read`, `write`, `edit` and the phone tools; `rule`, then an ordinary turn, list what upstream lists. Unit: the mode and both prompts follow the switch, and the chat's Linux setting is unchanged afterwards. Phone: with the new switch never touched and "Linux tools in new chats" off, an unbound rule writes a file; then a reused chat, a bound chat, and the switch off; then an ordinary turn in that chat still has its own setting |
+| Hey buddy and its gate | `WakeLoopTest`, `WakeWordTest`, `MicServerTest` (adopt, feed after the end, release, no second recorder; after `unfed()`, which every fallback goes through, nothing is adopted and the recorder is closed; a recorder that stays open ends the turn; the next wake adopts only if `ownAudio` says yes). The outcome of each recognizer error as a pure function: no match and timeout are "nothing", or the kept words; others end the turn. Parakeet's last step (transcript to listener) as a small static method: empty text gives `onNothing` and the second window, text gives `onFinal`, a failure gives `onEnd` and no second window. Phone: hey buddy with each voice engine, locked, and screen off on battery (nothing records); "hey buddy" alone, then a request in the second window, with the phone recognizer and with Parakeet |
 | Voice fixes | `ClaudeDictationTest`'s recorded screens run against `ClaudePrompt`; `AudioRouteTest`; new case: own communication mode isn't a call. Phone: dictate and go live with the speaker, a headset and the watch; hold the mic with a headset on |
 | Schedules | `SchedulesWaitTest`: waits while its own chat runs, catches up once; a queued charger event keeps its reason over a restart; an old ID-only entry restores as a timed run; busy, then started, at a cap of 1 delivers the reason and ends with a count of 1. Phone: one timed and one charger-triggered schedule |
 | Update source | `UpstreamNoteTest`; `REPO`/`API` in `Updates`. Phone: `update_buddy` shows the fork's release |
-| Settings coverage | The table in section I, checked by step 12's screen walk first. One `SettingsCoverageTest` case per key: read, approved change (with its immediate effect), denied change (nothing written). `SettingsKeysTest` for `elevenlabs/key`: never shown, refused in `value`, removed with `""` |
-| Chat folders | `run.sh`, with one marker in `AGENTS.md` and another in L1, from `chats/x` and from a project folder: Claude's arguments hold both, plus the merged settings and the memory folder; Grok's, Copilot's, Vibe's and Muse's text holds both; OpenCode's and Pi's holds L1 (they read `AGENTS.md` themselves); Codex's holds `AGENTS.md`. Phone: Claude and Codex each repeat both from a new chat; a memory Claude saves in one chat is known in another |
+| Settings coverage | The table in section I, checked by step 12's screen walk first. One `SettingsCoverageTest` case per key: read, approved change (with its immediate effect), denied change (nothing written). `voice_output` and `phone_speech_engine`: changing one leaves the other, and `default` clears the pin. `folder`: a chat with messages goes from its own folder to a project and back to the same folder; `own` before the first message; `workspace`; refused while the agent works. `SettingsKeysTest` for `elevenlabs/key`: never shown, refused in `value`, removed with `""` |
+| Chat folders | `run.sh`, with one marker in `AGENTS.md` and another in L1, from `chats/x` and from a project folder: Claude's arguments hold both, plus the merged settings and the memory folder; Grok's, Copilot's, Vibe's and Muse's text holds both; OpenCode's and Pi's holds L1 (they read `AGENTS.md` themselves); Lite's final prompt file holds L1 and not `AGENTS.md`, and both folders get the same file; Codex's holds `AGENTS.md`. Phone: Claude and Codex each repeat both from a new chat; a memory Claude saves in one chat is known in another |
 
 Also run upstream's own `tools/*-test.sh` scripts once. CI doesn't run them.
 
@@ -304,6 +323,9 @@ Also run upstream's own `tools/*-test.sh` scripts once. CI doesn't run them.
 7. **Going back.** Android won't install a lower version code, so undoing a bad release means a new one.
 8. **L1 goes to more agents.** Free models in OpenCode and the other new agents now get Nicholas's personal notes file
    in their instructions, as the brief's "every chat" asks. Their providers see it.
+9. **Lite chats get slower when L1 changes.** L1 is 3 KB, roughly 800 tokens. The phone's engine reads it once and then
+   starts from its saved state, until L1 is edited. By upstream's own figure (9,000 tokens take over 15 minutes) that is
+   over a minute each time.
 
 ## Questions for Nicholas
 1. Agents started by a notification rule can't run commands or write files today, so the sync would give them

@@ -142,3 +142,29 @@
 - Choice: the second. The key goes through the existing `key_file` path with its card. "OpenCode free only" and "heat
   limit" go, because 2.9.0 has no control for them.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-15 - Rule agents: OpenCode Lite gets the file and command tools too
+- Options: leave Lite phone-only and say so; turn Lite off for rule runs; use upstream's shell path in Lite for `rulefiles`.
+- Choice: the third, because upstream already has that path for Qwen4 and only the condition changes. Turning Lite off
+  would give a small model the full prompt.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-15 - Corrects the `buddy_settings` entries: speech provider, speech engine, chat folder, live agent
+- Options: one key per control on the screens; the earlier table, which wrote `voice_output` to the wrong setting.
+- Choice: the first. `voice_output` stays on `setSpeechEngine`, and `phone_speech_engine` is new for the pinned Android
+  engine. `chat/<id>/folder` takes `own`, `workspace` or `work/<path>`. `live_agent` gains only Copilot and Pi, like its
+  picker; Vibe and Muse go into `default_agent`, whose picker lists every agent.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-15 - Hey buddy: Parakeet's silence is `onNothing` too
+- Options: leave Parakeet's `onEnd`; change the one line for an empty transcript.
+- Choice: the second, because the other engines already do it and only `onNothing` opens the second window.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-15 - Lite chats get L1 as well
+- Replaces "not in a Lite chat" in the plan (review round 2, F2).
+- Options: leave Lite out, which needs Nicholas's agreement; add L1 only; add L1 and `AGENTS.md`.
+- Choice: L1 only, at the end of Lite's prompt file, because the brief says every chat. OpenCode already reads `AGENTS.md`
+  from parent folders in Lite (tested with 2.5.1 and a stand-in model), so a copy would arrive twice. The text is the
+  same for every chat, so the shared prompt file and the engine's saved start still work.
+- By: Planner (claude-fable-5-2)

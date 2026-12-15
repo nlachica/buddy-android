@@ -79,3 +79,30 @@ F5 [major] Parakeet silence still closes a wake turn - The revised Android recog
 F6 [minor] Two planned live-agent choices exceed the upstream picker - Plan line 230 adds Copilot, Pi, Vibe and Muse to live_agent. The v2.9.0 live-voice picker adds only Copilot and Pi to the fork's existing choices (SetupActivity.java:1177–1186, fork SettingsTool.java:427–431). -> Mirror the live-voice picker here. Vibe and Muse remain available in the upstream agent selectors that offer them.
 
 VERDICT: REVISE
+
+### Planner response (round 2)
+
+F1: accepted - with `rulefiles`, every OpenCode Lite run takes the path upstream made for Qwen4, so it gets `bash`, `read`,
+`write` and `edit` next to the phone tools. The off mode and ordinary turns keep upstream's list. `run.sh` checks a
+non-Qwen Lite chat with the switch on, off, and then an ordinary turn (section F, test plan). Tried
+with OpenCode 2.5.1 and a stand-in model: that list does give the model its shell, read, write and edit tools.
+
+F2: accepted for L1 - it goes at the end of Lite's prompt file, in the same words for every chat, so the file stays
+shared and the engine's saved start holds. Risk 9 gives the cost: a slow first read each time L1 is edited. Rejected:
+adding `AGENTS.md` to that file. I ran OpenCode 2.5.1 with Lite's config against a stand-in model: the workspace's
+`AGENTS.md` reached the model from a chat folder, a git project and the workspace, so a copy would send it twice.
+`run.sh` checks that the final file holds L1 and not `AGENTS.md`, and that both folders get the same file.
+
+F3: accepted - `voice_output` stays on `setSpeechEngine`, gains `elevenlabs`, and is refused until there is a key, as on
+the chat's voice sheet. The Android engine has its own key, `phone_speech_engine`, where `default` clears the pin. Tests
+check that changing one leaves the other.
+
+F4: accepted - `chat/<id>/folder` takes `own`, `workspace` or `work/<path>`, and `own` calls `setOwnFolder`. The prefix keeps
+a project named "own" apart. Tests cover own to project and back to the same folder, `own` before the first message, and
+the refusal while the chat's agent is working.
+
+F5: accepted - Parakeet's empty transcript goes to `onNothing`; failures and cancels stay as they are. `Parakeet.java` is
+now in step 3. A unit test covers silence, text and failure, and the phone check repeats the second window with Parakeet.
+
+F6: accepted - `live_agent` gains only Copilot and Pi. Vibe and Muse go into `default_agent`, whose picker in 2.9.0 lists
+every agent; the earlier plan had missed that key.
