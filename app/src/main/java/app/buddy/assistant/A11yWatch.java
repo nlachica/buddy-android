@@ -30,7 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * 025 (fork): notices when Buddy's accessibility service is off, or on but not bound (Android didn't rebind it after
+ * 025 (fork, on upstream's BuddyService.restoreAccess): notices when Buddy's accessibility service is off, or on but not bound (Android didn't rebind it after
  * the process restarted), posts one notice, and logs the events to ~/.buddy/a11y.log in Buddy's Linux.
  */
 public final class A11yWatch extends JobService {
@@ -149,6 +149,10 @@ public final class A11yWatch extends JobService {
     }
 
     private static void check(Context c) {
+        if (BuddyService.accessRestoring()) { // upstream's restoreAccess just put the service back: let it connect first
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> check(c), 6000);
+            return;
+        }
         State s = decide(BuddyService.get() != null, SetupState.accessibilityEnabled(c));
         if (s == State.CLEAR) c.getSystemService(NotificationManager.class).cancel(NOTICE_ID);
         else log(c, "check: " + (s == State.DEAD ? "enabled, not bound" : "off") + " -> " + notice(c, s));
