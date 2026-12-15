@@ -264,3 +264,9 @@ fixes it with a test; the reviewer then looks only at `git diff 6a3b4c72ad7d85b8
   starts no agent while an earlier run lives). Until then, at most 24 h, that chat stays limited.
 - Only what `outsideRun` guards lasts this long; `ruleRun`'s own (Trust, Bypass, countdown) end with the run as before.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-15 16:00 F24 follow-up (orchestrator)
+Round 7: the security part of F24 holds (a late rule helper can't take live input; token guard, tests pass, CI
+green). Left: after a rule run's watchdog timeout, a queued follow-up can stay stuck (not delivered, box empty).
+One more targeted coder run: a follow-up queued when the watchdog idles a rule run goes back to the box or starts
+its own run; test through ChatHub.onEvent with a late result and buddy_done. Then a focused review.
