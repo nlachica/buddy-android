@@ -223,3 +223,22 @@ finishes the remaining plan steps and answers Round 3 findings F1-F13.
 - Choice: the second. A recheck gets the refusals (settings, installs, phone commands, links and the rest), and none of
   a rule run's countdown, reply or note handling. The set is cleared when the chat stops working.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-15 - Restore: a backup's "rule files off" holds (review F14)
+- Options: `rule_files` as one more safety switch (this phone's value stays, the backup's is ignored); also take the
+  backup's value when it is off.
+- Choice: the second. The switch is on by default, so on a new phone "this phone's own value" is unset and a backup made
+  with it off would turn it on.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-15 - `onphone_device` follows the screen's rule, `auto` included (review F17)
+- Without a Snapdragon and without Qwen4 downloaded on Buddy's engine, the screen offers only `cpu`, so the tool now
+  refuses `auto` there too (it took it before).
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-15 - Plan steps 10 and 13 closed
+- The files git merged by itself carry the fork's pre-merge hunks line for line, compared against
+  `git diff v2.3.19 3dfe170`. Two differ on purpose: `FilesProvider` has none of them (014's per-attempt APK copies,
+  plan section D), and `linux/AGENTS.md` has step 12's ElevenLabs key note.
+- No conflict markers, `ApiKeysActivity` or `helpersClosed` left. The remaining `delegate` mentions are upstream's.
+- By: Coder (claude-sonnet-5-5)

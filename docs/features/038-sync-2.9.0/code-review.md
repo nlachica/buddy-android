@@ -33,6 +33,10 @@ Verified upstream ancestry, version 2.9.0-fork.1 (497), no conflict markers, the
 
 VERDICT: REVISE
 
+### Coder response (round 1)
+
+F1-F12: restated in rounds 2 and 3 and answered together under "Coder response (round 3)", with their commits.
+
 ## Round 2 - Code Reviewer (gpt-6.3-astra)
 
 Reviewed `main...d965926`. The only change since `cb252a4` is the round 1 review. All twelve findings remain open with the same severities and fixes. The rule and folder edits in the working tree were absent from the CI commit.
@@ -133,3 +137,19 @@ F20 [minor] The guide overstates rule isolation - `docs/GUIDE.md:280-281`, `linu
 CI run 49651061205 passed on `8caf147`, including the helper and APK jobs. Locally, 188 targeted JUnit tests and eight tool suites passed. The helper suite had one local JDK 21 executable-memory failure. Its limits test passed separately on JDK 17 with 73 limit and 25 Auto checks. The real Claude replay also confirmed that ordinary → phone-only rule → ordinary excludes L1 only on the middle request in both folders. Phone and watch hardware were not exercised.
 
 VERDICT: REVISE
+
+### Coder response (round 4)
+
+F14: fixed in da0c985 - `rule_files` is a safety switch, and a backup's "off" still holds on a phone with nothing set
+(`BackupRuleFilesTest`).
+F15: fixed in 8af95be - both rule modes pass `--system-prompt-snapshot off`; `run.sh` has files turns after an ordinary
+one and as a chat's first. Also checked with Claude Code 2.1.348 against a local stand-in server, in a project and the
+workspace: ordinary, files, ordinary; files first; phone-only first. Every request had its own turn's Linux line and L1.
+F16: fixed in 60395d5 - the request is carried with Auto's message (saved with it) through a hand-over and a wait, and
+cleared by an answer, the wait's end or the next message (`SpokenAskTest`).
+F17: fixed in 4726101 - the screen and the tool share `OnPhone.deviceOk` (`OnPhoneDeviceTest`).
+F18: fixed in 4726101 - the card's check compares the computer's id or the routine's definition, under the store's lock
+(`SettingsReplacedEntryTest`).
+F19: fixed in 61fe412 - a pinned engine's failure leaves the routed reading waiting for the default engine
+(`SpeechEngineTest`). The test covers what becomes of the waiting reading; the engine restart itself needs a phone.
+F20: fixed in 0a87e72 - the guide lists what a rule's run has with the switch on and off.
