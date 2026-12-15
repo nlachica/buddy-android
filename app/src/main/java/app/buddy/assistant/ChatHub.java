@@ -1967,9 +1967,6 @@ final class ChatHub {
             ses.wantsOwn = false;
             ses.reseed = true;
         }
-        sessions.save(ses);
-        changed();
-        return null;
     }
 
     /** How many other chats work in this folder or inside it (a chat's own team members don't count). */
@@ -2518,11 +2515,21 @@ final class ChatHub {
 
     /**
      * The agent's turn is over, its process lives on, and the user hasn't stopped it: a message can go to it live. Not
-     * after a failed turn on Auto (038): the run's end decides who takes over, and the message goes to that one.
+     * after a failed turn on Auto (038): the run's end decides who takes over, and the message goes to that one. Nor
+     * into a rule's run or its "Check again" (038), which may have the shell: it waits for the run's end.
      */
     static boolean liveInput(Sessions.Session ses) {
         return ses.running && ses.turnOver && !"stopped".equals(ses.outcome)
-                && !(ses.autoRun && "failed".equals(ses.outcome));
+                && !(ses.autoRun && "failed".equals(ses.outcome)) && !Triggers.outsideRun(ses.id);
+    }
+
+    /**
+     * Do this working chat's notes go with the calling chat's next phone tool result (chat null: a caller outside
+     * Buddy's chats)? Never a rule's run or its "Check again": what the user adds waits for a run of their own.
+     */
+    static boolean takesNotes(Sessions.Session s, String chat) {
+        // (a sub-agent's phone step must not take what the user told its parent, which waits in delegate)
+        return s.running && (chat != null ? s.id.equals(chat) : s.parent.isEmpty()) && !Triggers.outsideRun(s.id);
     }
 
     /**
@@ -2734,7 +2741,7 @@ final class ChatHub {
     /** Whether takeNotes(chat) would hand something over. */
     boolean hasNotes(String chat) {
         for (Sessions.Session s : new ArrayList<>(sessions.all)) {
-            if (!s.running || (chat != null ? !s.id.equals(chat) : !s.parent.isEmpty())) continue;
+            if (!takesNotes(s, chat)) continue;
             synchronized (s.notes) {
                 if (!s.notes.isEmpty()) return true;
             }
@@ -2744,9 +2751,7 @@ final class ChatHub {
 
     String takeNotes(String chat) {
         for (Sessions.Session s : new ArrayList<>(sessions.all)) {
-            if (!s.running) continue;
-            // (a sub-agent's phone step must not take what the user told its parent, which waits in delegate)
-            if (chat != null ? !s.id.equals(chat) : !s.parent.isEmpty()) continue;
+            if (!takesNotes(s, chat)) continue;
             String joined;
             synchronized (s.notes) {
                 if (s.notes.isEmpty()) continue;

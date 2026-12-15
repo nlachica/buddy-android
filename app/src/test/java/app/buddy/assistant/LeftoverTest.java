@@ -157,6 +157,37 @@ public class LeftoverTest {
         assertNull(ChatHub.endNotes(x, true)); // only once
     }
 
+    /** 038: a rule's "Check again" may have the shell: a follow-up never reaches its process or its tool results. */
+    @Test public void nothingOfTheUsersGoesIntoARechecksProcess() {
+        Sessions.Session x = new Sessions.Session("checked", "claude");
+        x.running = true;
+        x.runId = 1;
+        Triggers.recheckStarted("checked");
+        try {
+            x.notes.add("mid-turn");
+            assertFalse(ChatHub.takesNotes(x, "checked")); // no tool result carries it
+            assertFalse(ChatHub.takesNotes(x, null));
+            ChatHub.trackTurn(x, "result", "success"); // a background job keeps the process alive
+            assertFalse(ChatHub.liveInput(x));
+            assertNull(ChatHub.turnEndNotes(x));
+            assertEquals(ChatHub.LEFT_NOTES, ChatHub.placeLeftover(x, "later", true, 0)); // nor a late one
+        } finally {
+            Triggers.recheckEnded(chat -> false);
+        }
+        x.running = false; // buddy_done: all of it is sent once, as a run of the chat's own
+        assertEquals("mid-turn\nlater", ChatHub.endNotes(x, false));
+        assertNull(ChatHub.endNotes(x, false));
+    }
+
+    @Test public void anOrdinaryRunStillTakesThemLive() {
+        Sessions.Session x = s(true, null);
+        assertTrue(ChatHub.takesNotes(x, "a"));
+        assertTrue(ChatHub.takesNotes(x, null));
+        assertFalse(ChatHub.takesNotes(x, "b"));
+        ChatHub.trackTurn(x, "result", "success");
+        assertTrue(ChatHub.liveInput(x));
+    }
+
     @Test public void notesAreSentAsATurnWhenNobodyTakesOver() {
         Sessions.Session x = s(true, "failed");
         x.turnOver = true;
