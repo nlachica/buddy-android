@@ -92,8 +92,9 @@ final class WakeWord {
 
     private static Turn turn;
     private static boolean turnFed;
-    /** The turn's current listening window (a counter: callbacks of an earlier window are ignored) and its MicServer capture (0: unfed). */
-    private static int window, capture, turnSeq;
+    /** The turn's current listening window (a counter: callbacks of an earlier window are ignored) and its MicServer capture (null: unfed). */
+    private static int window, turnSeq;
+    private static MicServer.Capture capture;
 
     static boolean turnOn() {
         return turn != null;
@@ -105,12 +106,12 @@ final class WakeWord {
 
     /** Forgets the turn and its window, drops the adopted audio and what the loop holds; the microphone may reopen. */
     private static void clear() {
-        int c = capture;
+        MicServer.Capture c = capture;
         turn = null;
         turnFed = false;
-        capture = 0;
+        capture = null;
         window++;
-        if (c != 0) MicServer.release(c);
+        MicServer.release(c);
         WakeService s = WakeService.get();
         if (s != null && s.loop() != null) s.loop().drop();
         WakeService.poke();
@@ -131,11 +132,16 @@ final class WakeWord {
         if (t == turn) clear();
     }
 
-    /** A fed window turned out not to be (its pipe couldn't be made): the recognizer records by itself, so the turn is unfed. */
+    /**
+     * A fed window turned out not to be (its pipe couldn't be made, or the recognizer opened its own microphone): the
+     * recognizer records by itself, so the turn is unfed and the adopted capture is let go (then {@link #release} closes
+     * the detector's recorder).
+     */
     static void unfed() {
         if (turn == null) return;
         turnFed = false;
-        capture = 0;
+        MicServer.release(capture);
+        capture = null;
         WakeService s = WakeService.get();
         if (s != null && s.loop() != null) s.loop().drop();
     }
@@ -175,14 +181,14 @@ final class WakeWord {
         }
         Turn t = turn;
         int w = ++window;
-        capture = 0;
+        capture = null;
         turnFed = false;
         if (Voice.takesFeed(svc)) {
-            int c = MicServer.adopt();
-            if (c != 0 && s.loop().feedTo(c)) {
+            MicServer.Capture c = MicServer.adopt();
+            if (c != null && s.loop().feedTo(c)) {
                 capture = c;
                 turnFed = true;
-            } else if (c != 0) {
+            } else {
                 MicServer.release(c);
             }
         }

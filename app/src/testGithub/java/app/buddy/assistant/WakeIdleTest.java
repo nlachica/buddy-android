@@ -42,7 +42,7 @@ public class WakeIdleTest {
     }
 
     private WakeLoop loop() {
-        return new WakeLoop(new WakeFeatures(engine), MicServer::feed, new WakeLoop.Host() {
+        return new WakeLoop(new WakeFeatures(engine), MicServer::feedAdopted, new WakeLoop.Host() {
             @Override
             public WakeLoop.Rule rule() {
                 return rule;
@@ -102,7 +102,7 @@ public class WakeIdleTest {
         assertTrue("no wake", wakeEnd > 0);
         assertEquals(1, wakes);
         assertEquals(0, MicServer.pull(100000).length); // nothing before adopt
-        int cap = MicServer.adopt();
+        MicServer.Capture cap = MicServer.adopt();
         assertTrue(loop.feedTo(cap));
         int end = pcm.length - pcm.length % 640;
         int pre = Math.min(wakeEnd, 24000); // at most 1.5 s = 48000 bytes
@@ -113,7 +113,7 @@ public class WakeIdleTest {
             want[2 * i + 1] = (byte) (v >> 8);
         }
         assertTrue(pre * 2 <= 48000);
-        assertArrayEquals(want, MicServer.pull(cap, want.length + 100));
+        assertArrayEquals(want, MicServer.pull(want.length + 100));
     }
 
     /** G.711 mu-law, 8 bit, 16 kHz mono (the LibriSpeech clip). */

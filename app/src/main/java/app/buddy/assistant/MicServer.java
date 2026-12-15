@@ -54,6 +54,8 @@ final class MicServer {
         /** Its own loudness listener (null: {@link MicServer#levels}). */
         volatile Levels levels;
         int pullChunk, pullOff;
+        /** A wake turn's: the wake-word detector's recorder feeds it ({@link MicServer#adopt}); no recorder of its own. */
+        volatile boolean adopted;
 
         /** None (the microphone wasn't available): a recorder records live, as without a capture. */
         static Capture none() {
@@ -78,6 +80,7 @@ final class MicServer {
                 chunks.notifyAll();
             }
             if (feed == this) feed = null;
+            if (adoptedCap == this) adoptedCap = null;
         }
     }
 
@@ -89,6 +92,10 @@ final class MicServer {
     }
     /** The capture a recorder connecting now gets (Claude's queue); null: the latest. */
     static volatile Capture feed;
+    /** The wake turn's capture, while it is on (see {@link #adopt}). */
+    private static volatile Capture adoptedCap;
+    /** Audio sessions of the AudioRecords MicServer runs, so WakeWord can tell them from other apps' recordings. */
+    private static final java.util.Set<Integer> sessions = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private static ServerSocket server;
     private static Host host;
     private static String token;
@@ -147,6 +154,8 @@ final class MicServer {
 
     /** Start recording now (the user tapped the mic). False if the microphone isn't available. */
     static boolean startCapture(Context c) {
+        Capture a = adoptedCap;
+        if (a != null && a.on) return true; // a wake turn's audio is already coming in, pre-roll first: keep it
         endCapture();
         return capture(c, null) != null;
     }
@@ -156,6 +165,12 @@ final class MicServer {
      * itself); its loudness goes to lv. Null if the microphone isn't available.
      */
     static Capture capture(Context c, Levels lv) {
+        Capture a = adoptedCap;
+        if (a != null && a.on) { // a wake turn's: the detector's recorder stays open and feeds it, so no second recorder
+            a.levels = lv;
+            cur = a;
+            return a;
+        }
         if (c.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return null;
         int rate = 16000, ch = AudioFormat.CHANNEL_IN_MONO;
         int min = AudioRecord.getMinBufferSize(rate, ch, AudioFormat.ENCODING_PCM_16BIT);
@@ -170,6 +185,8 @@ final class MicServer {
         } catch (Exception e) {
             return null;
         }
+        final int session = r.getAudioSessionId();
+        sessions.add(session);
         final Capture k = new Capture();
         k.levels = lv;
         cur = k;
@@ -197,6 +214,7 @@ final class MicServer {
             } catch (Exception ignored) {
             }
             r.release();
+            sessions.remove(session);
             synchronized (k.chunks) {
                 k.chunks.notifyAll();
             }
@@ -242,6 +260,59 @@ final class MicServer {
         if (k != null) k.end();
     }
 
+    /** This audio session is one of the recordings MicServer runs (the Terminal's, a dictation's), not another app's. */
+    static boolean mine(int session) {
+        return sessions.contains(session);
+    }
+
+    /** A program in Buddy's Linux is recording through the socket now. */
+    static boolean serving() {
+        return active > 0;
+    }
+
+    /**
+     * A wake turn takes the capture: the detector's recorder stays open and feeds it (pre-roll first) instead of a
+     * recorder of ours. Null when another capture is recording on its own.
+     */
+    static synchronized Capture adopt() {
+        Capture k = cur;
+        if (k != null && k.on && k.recording && !k.adopted) return null;
+        if (k != null && k != adoptedCap) k.end();
+        k = new Capture();
+        k.adopted = true;
+        cur = adoptedCap = k;
+        return k;
+    }
+
+    /** Audio for an adopted capture. False (nothing kept) once it is over: ended, stopped, or too long. */
+    static boolean feedAdopted(Capture k, byte[] chunk) {
+        if (!k.adopted || !k.on || !k.recording) return false;
+        synchronized (k.chunks) {
+            if (!k.on) return false;
+            k.chunks.add(chunk);
+            k.chunks.notifyAll();
+        }
+        Levels own = k.levels, lvl = own != null ? own : levels;
+        if (lvl != null) lvl.onLevel(loudness(chunk, chunk.length));
+        return true;
+    }
+
+    /** The turn is over: end the capture, if it is still this one. */
+    static void release(Capture k) {
+        if (k != null) k.end();
+    }
+
+    /** A wake turn's capture is the current one and still on. */
+    static boolean adopted() {
+        Capture k = adoptedCap;
+        return k != null && k.on;
+    }
+
+    /** Whether the Terminal's recorder may be given a captured buffer: Claude's dictation is the engine listening. */
+    static boolean shares(boolean captureOn, boolean claudeListening, int rate, int channels) {
+        return captureOn && claudeListening && rate == 16000 && channels == 1;
+    }
+
     /**
      * The phone's recognizer fed from a capture (Android 13+): everything from the tap, then live,
      * and the end of the stream once the capture has stopped and all of it is written (the recognizer then finishes).
@@ -278,7 +349,7 @@ final class MicServer {
     }
 
     /** Captured audio from the start, then live; silence once it's all sent (the recorder decides when to stop). */
-    private static void streamCapture(Capture k, OutputStream out) throws IOException, InterruptedException {
+    static void streamCapture(Capture k, OutputStream out) throws IOException, InterruptedException {
         int i = 0;
         byte[] silence = new byte[1280];
         while (server != null && k.on) {
@@ -304,6 +375,7 @@ final class MicServer {
 
     private static void serve(Context c, Socket sock) {
         AudioRecord rec = null;
+        boolean counted = false; // listening(+1) was done: only then is there a -1 to pair with it
         try (Socket s = sock) {
             s.setTcpNoDelay(true);
             BufferedReader in = new BufferedReader(new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
@@ -318,7 +390,7 @@ final class MicServer {
                 return;
             }
             Capture k = feed != null ? feed : cur;
-            if (k != null && k.on && rate == 16000 && channels == 1) {
+            if (shares(k != null && k.on, ClaudeDictation.active(), rate, channels)) {
                 streamCapture(k, s.getOutputStream());
                 return;
             }
@@ -328,7 +400,9 @@ final class MicServer {
                     AudioFormat.ENCODING_PCM_16BIT, Math.max(min, rate)); // ~0.5 s of buffer
             if (rec.getState() != AudioRecord.STATE_INITIALIZED) return;
             rec.startRecording();
+            sessions.add(rec.getAudioSessionId());
             listening(+1);
+            counted = true;
             OutputStream out = s.getOutputStream();
             byte[] buf = new byte[Math.max(min, 3200)];
             while (server != null) {
@@ -347,9 +421,10 @@ final class MicServer {
                     rec.stop();
                 } catch (Exception ignored) {
                 }
+                sessions.remove(rec.getAudioSessionId());
                 rec.release();
-                listening(-1);
             }
+            if (counted) listening(-1);
         }
     }
 
@@ -366,7 +441,7 @@ final class MicServer {
         return (float) Math.max(0, Math.min(1, (db + 50) / 40));
     }
 
-    private static void listening(int d) {
+    private static synchronized void listening(int d) { // several clients can come and go at once
         boolean was = active > 0;
         active += d;
         boolean now = active > 0;

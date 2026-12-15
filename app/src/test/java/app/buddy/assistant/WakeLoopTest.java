@@ -12,9 +12,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class WakeLoopTest {
+    private static final java.util.Map<Integer, MicServer.Capture> CAPS = new java.util.HashMap<>();
+
+    private static MicServer.Capture cap(int n) {
+        return CAPS.computeIfAbsent(n, k -> new MicServer.Capture());
+    }
+
     private static final class Rig implements WakeFeatures.Engine, WakeLoop.Sink, WakeLoop.Host {
         float level; // what the classifier says
-        int accept = -1; // the capture the sink takes; -1: none
+        MicServer.Capture accept; // the capture the sink takes; null: none
         final ByteArrayOutputStream got = new ByteArrayOutputStream();
         final ByteArrayOutputStream all = new ByteArrayOutputStream(); // every sample fed to the loop, as bytes
         int wakes, expired, lastSeq;
@@ -41,8 +47,8 @@ public class WakeLoopTest {
         }
 
         @Override
-        public boolean feed(int capture, byte[] pcm) {
-            if (capture != accept) return false;
+        public boolean feed(MicServer.Capture capture, byte[] pcm) {
+            if (capture == null || capture != accept) return false;
             got.write(pcm, 0, pcm.length);
             return true;
         }
@@ -129,7 +135,7 @@ public class WakeLoopTest {
         assertEquals(WakeLoop.Mode.DETECT, r.loop.mode());
         assertEquals(0, r.wakes);
         assertEquals(0, r.got.size());
-        assertFalse(r.loop.feedTo(1)); // nothing waiting
+        assertFalse(r.loop.feedTo(cap(1))); // nothing waiting
     }
 
     @Test
@@ -141,8 +147,8 @@ public class WakeLoopTest {
         assertEquals(WakeLoop.Mode.HOLD, r.loop.mode());
         r.blocks(10, 0); // the main thread is slow: held
         assertEquals(0, r.got.size());
-        r.accept = 7;
-        assertTrue(r.loop.feedTo(7));
+        r.accept = cap(7);
+        assertTrue(r.loop.feedTo(cap(7)));
         assertEquals(WakeLoop.Mode.FEED, r.loop.mode());
         r.blocks(5, 0);
         byte[] all = r.all.toByteArray(), got = r.got.toByteArray();
@@ -156,19 +162,19 @@ public class WakeLoopTest {
     public void refusedBlockIsKeptAndDeliveredFirstToTheNextWindow() {
         Rig r = new Rig();
         r.wake(0);
-        r.accept = 1;
-        r.loop.feedTo(1);
+        r.accept = cap(1);
+        r.loop.feedTo(cap(1));
         r.blocks(3, 0);
         int before = r.got.size();
-        r.accept = -1; // the end of input was marked: the sink refuses
+        r.accept = null; // the end of input was marked: the sink refuses
         r.blocks(1, 0);
         assertEquals(WakeLoop.Mode.HOLD, r.loop.mode());
         assertEquals(before, r.got.size());
         r.blocks(750, 0); // 30 s of a slow transcript: all kept
         assertEquals(0, r.expired);
         r.got.reset();
-        r.accept = 2;
-        assertTrue(r.loop.feedTo(2));
+        r.accept = cap(2);
+        assertTrue(r.loop.feedTo(cap(2)));
         byte[] all = r.all.toByteArray(), got = r.got.toByteArray();
         assertEquals(751 * 1280, got.length); // the refused block, then the 750
         assertArrayEquals(r.tail(all, all.length - 751 * 1280, 751 * 1280), got);
@@ -179,11 +185,11 @@ public class WakeLoopTest {
         Rig r = new Rig();
         r.wake(0);
         r.blocks(5, 0);
-        r.accept = 9;
-        assertTrue(r.loop.feedTo(8)); // refused: not the sink's capture
+        r.accept = cap(9);
+        assertTrue(r.loop.feedTo(cap(8))); // refused: not the sink's capture
         assertEquals(WakeLoop.Mode.HOLD, r.loop.mode());
         assertEquals(0, r.got.size());
-        assertTrue(r.loop.feedTo(9));
+        assertTrue(r.loop.feedTo(cap(9)));
         assertEquals(WakeLoop.Mode.FEED, r.loop.mode());
         assertEquals(24000 * 2 + 5 * 1280, r.got.size());
     }
@@ -200,7 +206,7 @@ public class WakeLoopTest {
         assertEquals(1, r.expired);
         assertEquals(1, r.lastSeq);
         assertEquals(WakeLoop.Mode.DETECT, r.loop.mode());
-        assertFalse(r.loop.feedTo(1)); // nothing held any more
+        assertFalse(r.loop.feedTo(cap(1))); // nothing held any more
         r.blocks(100, 0);
         assertEquals(1, r.expired);
     }
@@ -210,8 +216,8 @@ public class WakeLoopTest {
         Rig r = new Rig();
         r.wake(0);
         r.level = 0;
-        r.accept = 1;
-        r.loop.feedTo(1);
+        r.accept = cap(1);
+        r.loop.feedTo(cap(1));
         r.blocks(2900, 0); // 116 s
         assertEquals(0, r.expired);
         r.blocks(200, 0);
