@@ -207,7 +207,6 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         LinearLayout top = row(this);
         top.setPaddingRelative(dp(this, 20), dp(this, 12), dp(this, 20), 0);
         FrameLayout tile = new FrameLayout(this);
-        tile.setBackgroundResource(R.drawable.ic_launcher_background);
         tile.setClipToOutline(true);
         tile.setOutlineProvider(new android.view.ViewOutlineProvider() {
             @Override
@@ -217,7 +216,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         });
         ImageView face = new ImageView(this);
         Face.set(face, R.drawable.bubble_face);
-        int fs = dp(this, Face.size(this, 26, 32));
+        int fs = dp(this, Face.size(this, 36, 32));
         tile.addView(face, new FrameLayout.LayoutParams(fs, fs, Gravity.CENTER));
         top.addView(tile, new LinearLayout.LayoutParams(dp(this, 36), dp(this, 36)));
         LinearLayout name = column(this);

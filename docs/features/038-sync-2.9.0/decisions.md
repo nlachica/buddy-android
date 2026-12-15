@@ -277,3 +277,13 @@ its own run; test through ChatHub.onEvent with a late result and buddy_done. The
   under the error (the one there says "You stopped it", and a new string needs every language).
 - Only rule runs and "Check again". An ordinary run that times out keeps its queued note as before.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-15 - New emblem: what changed beyond INTEGRATE.md's list, and what still shows the old look
+- Options: copy only the listed files; also fix what the round emblem breaks or what still draws the old face.
+- Choice: also changed, because each still drew the old face or assumed its shape: the watch's `bubble_face` and
+  `bubble_face_thinking`; the floating bubble's shadow outline (now a circle) and its unread dot (moved 4dp in, onto
+  the round edge) in `Bubble.java`; the comment in `Face.java`. The "fired" flash is white-silver instead of gold.
+  Not icons, so left: `docs/banner.png`, `fastlane/.../featureGraphic.png` and `phoneScreenshots/` (old face and
+  coral); the coral accent colour (the default UI theme in `Theme.java`, the watch's `Look.java`); the unread dot's
+  cream rim.
+- By: Coder (claude-sonnet-5-5)

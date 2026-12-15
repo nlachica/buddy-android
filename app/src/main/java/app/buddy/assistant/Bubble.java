@@ -264,6 +264,8 @@ final class Bubble implements ChatHub.Listener {
         badge.setBackground(circle(0xFF34C17B, 0xFFFFF8F1, 2));
         badge.setVisibility(View.GONE);
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(dp(14), dp(14), Gravity.TOP | Gravity.END);
+        blp.topMargin = dp(4); // onto the round face's edge
+        blp.setMarginEnd(dp(4));
         bubbleFrame.addView(badge, blp);
         collapsed.addView(bubbleFrame);
 
@@ -3844,12 +3846,11 @@ final class Bubble implements ChatHub.Listener {
     /** The drawing on the floating face now (thinking, paused, fired up…). */
     private int faceRes;
 
-    // the drawn face's shadow follows its rounded speech-bubble body (drawable spans 2..54 of 56 units wide, 3..42 tall)
+    // the drawn face's shadow follows the emblem's circle, which fills the drawable
     private static final android.view.ViewOutlineProvider BODY = new android.view.ViewOutlineProvider() {
         @Override
         public void getOutline(View v, android.graphics.Outline o) {
-            float u = v.getWidth() / 56f;
-            o.setRoundRect(Math.round(2 * u), Math.round(3 * u), Math.round(54 * u), Math.round(42 * u), 13 * u);
+            o.setOval(0, 0, v.getWidth(), v.getHeight());
         }
     };
 

@@ -137,8 +137,8 @@ final class Face {
     }
 
     /**
-     * The size, in dp, for Buddy's face in an avatar or tile: {@code buddy} for the drawing (it has margins of its
-     * own), {@code picture} for a picture, which is trimmed to its edges and often detailed.
+     * The size, in dp, for Buddy's face in an avatar or tile: {@code buddy} for the drawing (the emblem, which fills
+     * its box), {@code picture} for a picture, which is trimmed to its edges and often detailed.
      */
     static int size(Context c, int buddy, int picture) {
         return picture(c) != null ? picture : buddy;
