@@ -168,3 +168,9 @@
   from parent folders in Lite (tested with 2.5.1 and a stand-in model), so a copy would arrive twice. The text is the
   same for every chat, so the shared prompt file and the engine's saved start still work.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-15 Plan loop ended without APPROVE (orchestrator)
+Round 3 left two majors, both accepted as stated, no dispute: F1 (switch-off rule runs must keep L1 out of both
+Claude's and Lite's prompts; test inspects the prompts), F2 (schedule catch-up waits while its own team leader has
+work or a continuation pending; unrelated busy chats don't block). Planner folds them into plan.md in one run, then
+code. Rule-agent access answered by Nicholas (brief, Clarifications).

@@ -59,3 +59,5 @@ Per-area decisions (Nicholas, 2026-12-15):
 
 ## Clarifications
 <!-- Nicholas's later answers, dated, appended -->
+- 2026-12-15 (question card): notification-rule agents get **files + commands, on by default, with a switch to
+  turn it off**. He accepted the risk that a tricked rule agent can use logins in Buddy's Linux.
