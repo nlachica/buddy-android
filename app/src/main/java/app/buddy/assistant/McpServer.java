@@ -74,6 +74,12 @@ final class McpServer {
      */
     private static final long RUN_KEPT_MS = 24 * 3600_000L;
     private static volatile android.content.SharedPreferences kept;
+    /**
+     * The tokens of rule runs and "Check again": their chat stays limited as long as their helper lives (038), also
+     * after the chat was given up on as not answering, or Buddy restarted (RESTORED: the tokens read back then).
+     */
+    private static final java.util.Set<String> LIMITED = java.util.concurrent.ConcurrentHashMap.newKeySet(),
+            RESTORED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     static void load(android.content.Context c) {
         android.content.SharedPreferences sp = c.getApplicationContext().getSharedPreferences("runs", android.content.Context.MODE_PRIVATE);
@@ -81,32 +87,53 @@ final class McpServer {
         android.content.SharedPreferences.Editor e = sp.edit();
         long now = System.currentTimeMillis();
         for (Map.Entry<String, ?> v : sp.getAll().entrySet()) {
-            String[] chatAt = String.valueOf(v.getValue()).split("\\|", 2);
+            String[] chatAt = String.valueOf(v.getValue()).split("\\|", 3);
             long at = 0;
             try {
-                at = chatAt.length == 2 ? Long.parseLong(chatAt[1]) : 0;
+                at = chatAt.length >= 2 ? Long.parseLong(chatAt[1]) : 0;
             } catch (NumberFormatException ignored) {
             }
             if (now - at > RUN_KEPT_MS) e.remove(v.getKey());
-            else RUNS.putIfAbsent(v.getKey(), chatAt[0]);
+            else if (RUNS.putIfAbsent(v.getKey(), chatAt[0]) == null) {
+                RESTORED.add(v.getKey());
+                if (chatAt.length == 3) LIMITED.add(v.getKey());
+            }
         }
         e.apply();
     }
 
-    static String grant(String chat) {
+    static String grant(String chat, boolean limited) {
         byte[] b = new byte[24];
         new java.security.SecureRandom().nextBytes(b);
         StringBuilder t = new StringBuilder("run-");
         for (byte x : b) t.append(String.format("%02x", x));
         RUNS.put(t.toString(), chat);
-        if (kept != null) kept.edit().putString(t.toString(), chat + "|" + System.currentTimeMillis()).apply();
+        if (limited) LIMITED.add(t.toString());
+        if (kept != null) kept.edit().putString(t.toString(), chat + "|" + System.currentTimeMillis() + (limited ? "|rule" : "")).apply();
         return t.toString();
     }
 
     static void revoke(String runToken) {
         if (runToken == null) return;
         RUNS.remove(runToken);
+        LIMITED.remove(runToken);
         if (kept != null) kept.edit().remove(runToken).apply();
+    }
+
+    /** Whether a helper of a rule's run or "Check again" may still be alive for this chat. */
+    static boolean limited(String chat) {
+        for (String t : LIMITED) if (chat.equals(RUNS.get(t))) return true;
+        return false;
+    }
+
+    /**
+     * A run's agent has connected. One started by this process got past buddy-run's "still working" check, so a run
+     * of its chat from before Buddy restarted is over (killed with Buddy, it was never revoked).
+     */
+    static void agentStarted(String runToken) {
+        String chat = RUNS.get(runToken);
+        if (chat == null || RESTORED.contains(runToken)) return;
+        for (String t : LIMITED) if (RESTORED.contains(t) && chat.equals(RUNS.get(t))) revoke(t);
     }
 
     /**
@@ -359,6 +386,7 @@ final class McpServer {
             String shown = auth0 != null && auth0.startsWith("Bearer ") ? auth0.substring(7) : xKey;
             chat = shown == null ? null : RUNS.get(shown);
             if (chat != null) known = true;
+            if (chat != null && "/mcp".equals(path)) agentStarted(shown);
             CALLER_CHAT.set(chat);
             // the hidden screen a call works on: its chat's, or, for a session outside Buddy, the outside sessions'
             CALLER_KEY.set(chat != null ? chat : Background.OUTSIDE);

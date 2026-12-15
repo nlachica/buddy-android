@@ -87,7 +87,8 @@ final class Helper {
         final String[] cmd = new String[args.length + 3];
         cmd[0] = "/bin/bash";
         cmd[1] = "/root/bin/buddy-run";
-        final String runToken = chat == null ? null : McpServer.grant(chat);
+        // (args[3] is an ask's mode: "rule" or "rulefiles" for what other people wrote, see ChatHub.ruleMode)
+        final String runToken = chat == null ? null : McpServer.grant(chat, args.length > 3 && args[3].startsWith("rule"));
         Untrusted.arm(app, chat); // (the code of the chat's "the user added this" mark: see Untrusted)
         cmd[2] = runToken != null ? runToken : Prefs.token(app);
         System.arraycopy(args, 0, cmd, 3, args.length);

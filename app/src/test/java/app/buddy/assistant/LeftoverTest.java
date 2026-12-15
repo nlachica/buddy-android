@@ -179,6 +179,49 @@ public class LeftoverTest {
         assertNull(ChatHub.endNotes(x, false));
     }
 
+    /** 038 (F24): given up on as not answering, a rule's helper lives on: its late events get nothing of the user's. */
+    @Test public void aRuleRunThatAnswersLateStillGetsNothingOfTheUsers() {
+        String token = McpServer.grant("late", true);
+        Sessions.Session x = new Sessions.Session("late", "claude");
+        x.notes.add("follow-up");
+        x.running = false; // the watchdog's failRun; the rule's and recheck's own markers are gone with it
+        x.outcome = "failed";
+        assertTrue(Triggers.outsideRun("late"));
+
+        x.running = true; // a late init: startRun
+        x.outcome = null;
+        ChatHub.trackTurn(x, "system", "init");
+        assertFalse(ChatHub.takesNotes(x, "late")); // a late tool result
+        ChatHub.trackTurn(x, "result", "success"); // and the turn's
+        assertFalse(ChatHub.liveInput(x));
+        assertNull(ChatHub.turnEndNotes(x));
+
+        x.running = false; // its buddy_done: sent once, as a run of the chat's own
+        assertEquals("follow-up", ChatHub.endNotes(x, false));
+        McpServer.revoke(token); // the helper has ended
+        assertFalse(Triggers.outsideRun("late"));
+    }
+
+    /** 038 (F24): the same for a rule's helper that outlived Buddy, until a newer run's agent shows it is gone. */
+    @Test public void aRuleRunThatOutlivedBuddyIsStillLimited() {
+        android.content.Context before = FakePrefs.context(), after = FakePrefs.context();
+        McpServer.load(before);
+        String old = McpServer.grant("restored", true);
+        String saved = before.getSharedPreferences("runs", 0).getString(old, null);
+        McpServer.revoke(old); // (the process ends: only what was saved stays)
+        after.getSharedPreferences("runs", 0).edit().putString("run-old", saved).apply();
+        McpServer.load(after);
+        assertTrue(Triggers.outsideRun("restored"));
+        McpServer.agentStarted("run-old"); // the old run's own calls
+        assertTrue(Triggers.outsideRun("restored"));
+
+        String fresh = McpServer.grant("restored", false);
+        assertTrue(Triggers.outsideRun("restored")); // only granted: buddy-run may still refuse it as busy
+        McpServer.agentStarted(fresh);
+        assertFalse(Triggers.outsideRun("restored"));
+        McpServer.revoke(fresh);
+    }
+
     @Test public void anOrdinaryRunStillTakesThemLive() {
         Sessions.Session x = s(true, null);
         assertTrue(ChatHub.takesNotes(x, "a"));

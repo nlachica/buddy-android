@@ -844,7 +844,7 @@ final class Triggers implements ChatHub.Listener {
      * computers, teams, schedules, links and the like are off. (Countdown, reply and Trust stay ruleRun's.)
      */
     static boolean outsideRun(String chat) {
-        return ruleRun(chat) || chat != null && rechecks.contains(chat);
+        return ruleRun(chat) || chat != null && (rechecks.contains(chat) || McpServer.limited(chat));
     }
 
     /**
