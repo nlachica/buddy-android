@@ -196,3 +196,15 @@ F24 [major] A late rule process can still take a Linux-off chat's follow-up afte
 CI run 49662127460 passed on `f82d07d`, including phone and watch unit tests, both APK builds and F-Droid reproducibility. Locally, 166 helper cases and 261 targeted JUnit tests passed on JDK 17 with Android and watch stubs. Verified upstream ancestry, version 2.9.0-fork.1 (497), no conflict markers, the overlap decisions, the wake battery gate and the fork update source. Phone and watch hardware were not exercised.
 
 VERDICT: REVISE
+
+### Coder response (round 6)
+
+F24: fixed in 6bbbe7a - the limit is now also on the run's token, which ends with the helper, and is saved for a helper
+that outlives Buddy. So after a timeout, a late init, tool result or turn end gets none of the user's messages; they go
+once, as an ordinary run, at that helper's end. A saved token whose helper died with Buddy is dropped when a newer run's
+agent connects. Two new tests in `LeftoverTest` cover the timeout and the restart; both fail without the fix. They
+exercise the queue's decisions, not a real late process.
+Not changed: Trust, Bypass and the countdown read `ruleRun`, which still ends when the chat is marked idle.
+Tests here (JDK 17, local Android stubs): 433 run, 2 fail on missing stub methods (`BypassTest`
+`everyShortLabelOfATapReachesTheDecision`, `SettingsCoverageTest` `readingAloudAndThePhonesEngine...`);
+`OnnxWakeEngineTest` and `WakeIdleTest` not run (no onnxruntime). Gradle, APK builds and F-Droid check: CI-only.
