@@ -103,3 +103,42 @@
   Code loads the parent `CLAUDE.md`, skills and agents, but not its imports, the workspace's `.claude/settings.json`
   (hooks) or the workspace's memory.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-15 - Rule agents: the switch alone decides, and `rulefiles` is the agent's normal Linux mode
+- Replaces the details of "a separate `rulefiles` mode" above (review round 1, F1 and F3).
+- Options: also require the chat's own Linux switch; the rule switch alone. Block sub-agents and web tools per agent;
+  leave them as in a normal Linux chat.
+- Choice: the rule switch alone, because new chats have Linux off by default and a rule would then never get files. The
+  mode is passed per run, so the chat's own setting doesn't change. Sub-agents and web tools stay, because a shell can
+  do the same. Buddy's MCP servers and browser are off for every agent, in shared code.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-15 - Rule agents: no sandbox around the shell; Nicholas decides on the trade-off first
+- Options: build a separate Linux for rule runs; file tools without a shell; full access with the limit stated.
+- Choice: the last as the recommendation, because the brief asks for commands too, with file tools only as the second
+  option in Question 1. `bwrap` and `mount` don't work in Buddy's Linux (checked), and a separate Linux is a feature of
+  its own. Claude Code does keep file tools inside one folder when it has no shell (checked).
+- By: Planner (claude-fable-5-2); open until Nicholas answers Question 1
+
+## 2026-12-15 - 027: the event is stored with the waiting run, and a refused run gives its count back
+- Options: count only the first attempt; count when the run starts and undo it if the helper refuses.
+- Choice: the second, because the count is already stored, so it holds across a restart without another flag.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-15 - Hey buddy: silence is `onNothing`, and a fallback frees the microphone first
+- Options: upstream's `onEnd` for every recognizer error; the fork's split between silence and real errors.
+- Choice: the second, because only `onNothing` opens the second window. Before the recognizer uses its own microphone,
+  the fork's `WakeWord.unfed()` and `release()` run, at one point in `startPhone`.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-15 - `AGENTS.md` and L1 also reach the agents that don't read them
+- Options: Claude only, trusting upstream for the rest; add what each agent lacks to Buddy's system text.
+- Choice: the second, through upstream's existing block. Grok gets `AGENTS.md`; every agent except Claude and Codex gets
+  L1. The catch: the providers of the free models then see L1.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-15 - `buddy_settings`: ElevenLabs key and Lite added, two keys dropped
+- Options: the earlier draft's list; a list taken from 2.9.0's setters and switches.
+- Choice: the second. The key goes through the existing `key_file` path with its card. "OpenCode free only" and "heat
+  limit" go, because 2.9.0 has no control for them.
+- By: Planner (claude-fable-5-2)
