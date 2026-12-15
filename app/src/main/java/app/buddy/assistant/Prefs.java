@@ -520,6 +520,15 @@ final class Prefs {
         sp(c).edit().putString("assist_mode", mode).apply();
     }
 
+    /** Fork 038: a notification rule's agent has shell and files (default on); off: the phone's tools only, as upstream. */
+    static boolean ruleFiles(Context c) {
+        return sp(c).getBoolean("rule_files", true);
+    }
+
+    static void setRuleFiles(Context c, boolean on) {
+        sp(c).edit().putBoolean("rule_files", on).apply();
+    }
+
     /** The assistant gesture does nothing while the phone is locked (issue #80: power held in a pocket or on standby). */
     static boolean assistUnlockedOnly(Context c) {
         return sp(c).getBoolean("assist_unlocked_only", false);

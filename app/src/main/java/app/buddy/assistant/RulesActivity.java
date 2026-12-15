@@ -144,6 +144,10 @@ public class RulesActivity extends Screen {
                 Prefs.rulesOn(this), on -> Prefs.setRulesOn(this, on));
         sw.setPaddingRelative(0, dp(this, 14), 0, dp(this, 14));
         body.addView(sw, gap(8));
+        LinearLayout files = switchRow(this, getString(R.string.rules_files), getString(R.string.rules_files_info),
+                Prefs.ruleFiles(this), on -> Prefs.setRuleFiles(this, on));
+        files.setPaddingRelative(0, dp(this, 14), 0, dp(this, 14));
+        body.addView(files, gap(0));
 
         body.addView(label(getString(R.string.rules_section)), gap(12));
         List<Rules.Rule> rules = Rules.all(this);

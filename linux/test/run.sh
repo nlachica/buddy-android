@@ -465,6 +465,70 @@ muse_model() { # muse_model <case> <models Muse lists, one a line> <the chat's m
 muse_model muse-default $'muse-spark-1.3\nmuse-spark-1.3-contributor\n' '' muse-spark-1.3
 muse_model muse-default-gone $'muse-spark-2.0\nmuse-spark-2.0-contributor\n' '' -
 muse_model muse-picked $'muse-spark-1.3\nmuse-wonder-1.0\n' muse-wonder-1.0 muse-wonder-1.0
+# Rule mode and folders (038): what Claude Code is handed for an ordinary run, a notification rule's run with files and
+# commands (`rulefiles`) and a phone-only one (`rule`), from the workspace and from a project folder, with one marker in
+# the workspace's AGENTS.md and another in the L1 file its CLAUDE.md imports.
+WK=$H/.buddy/work
+mkdir -p "$WK/vault" "$WK/.claude" "$WK/proj"
+printf '@AGENTS.md\n@vault/L1.md\n' > "$WK/CLAUDE.md"
+echo AGENTSMARK > "$WK/AGENTS.md"; echo L1MARK > "$WK/vault/L1.md"
+echo '{"hooks":{"PreCompact":[]}}' > "$WK/.claude/settings.json"
+cat > "$H/.local/bin/claude" <<EOF
+#!$H/bin/bash
+case \${1:-} in --help) echo '--system-prompt-snapshot <on|off>'; exit 0 ;; esac
+jq -cn '\$ARGS.positional' --args "\$@" > "$H/claude-args"
+echo '{"type":"system","session_id":"abc"}'
+EOF
+chmod +x "$H/.local/bin/claude"
+carg() { jq -r --arg f "$1" '. as $a | (index($f) // empty) as $i | $a[$i + 1]' "$H/claude-args"; }
+claude_rule() { # claude_rule <case> <folder> <dev> <jq test on the args array, true when right>
+  rm -f "$H/claude-args"; rm -rf "$H/.buddy/sessions/runrule"
+  HOME=$H BUDDY_TEST_EVENTS="$H/events-$1" bash ../buddy-run test ask runrule claude "$3" hi "" "" "" "" "$2" >/dev/null 2>&1
+  n=$((n + 1))
+  if [ "$(jq -r "$4" "$H/claude-args" 2>/dev/null)" = true ]; then echo "ok   run $1"
+  else echo "FAIL run $1: $(cat "$H/claude-args" 2>/dev/null)"; failed=$((failed + 1)); fi
+}
+mem=$(printf '%s' "$WK" | tr '/.' '--')
+claude_rule rule-ordinary-workspace '' 0 \
+  '(.[index("--append-system-prompt") + 1] | contains("L1MARK") and (contains("AGENTSMARK") | not))
+   and (.[index("--settings") + 1] | fromjson | .showThinkingSummaries and (.claudeMdExcludes == ["'"$WK"'/vault/L1.md"])
+        and (.autoMemoryDirectory == "'"$H"'/.claude/projects/'"$mem"'/memory") and (has("hooks") | not))
+   and (index("--system-prompt-snapshot") == null)'
+claude_rule rule-ordinary-project proj 0 \
+  '(.[index("--append-system-prompt") + 1] | contains("L1MARK") and contains("AGENTSMARK"))
+   and (.[index("--settings") + 1] | fromjson | has("hooks") and .showThinkingSummaries)'
+claude_rule rule-rulefiles proj rulefiles \
+  '(.[index("--append-system-prompt") + 1] | contains("L1MARK"))
+   and (.[index("--allowedTools") + 1:] | any(. == "Bash"))
+   and (index("--system-prompt-snapshot") == null)'
+claude_rule rule-phone-only proj rule \
+  '(.[index("--append-system-prompt") + 1] | (contains("L1MARK") | not) and contains("AGENTSMARK"))
+   and (.[index("--system-prompt-snapshot") + 1] == "off")
+   and (.[index("--allowedTools") + 1:] | any(. == "Bash") | not)'
+# the user's own MCP servers stay out of any rule run
+echo '[{"name":"mail","tools":[],"sigs":""}]' > "$H/.buddy/mcp-servers.json"
+claude_rule rule-mcp-ordinary '' 0 '(.[index("--mcp-config") + 1] | fromjson | .mcpServers | has("mail"))'
+claude_rule rule-mcp-rulefiles '' rulefiles '(.[index("--mcp-config") + 1] | fromjson | .mcpServers | has("mail") | not)'
+rm -f "$H/.buddy/mcp-servers.json"
+# Lite on OpenCode: with files and commands a rule's run lists bash, read, write and edit (no app-building lines)
+oc_lite() { # oc_lite <chat> <dev>: the stand-in's config and the prompt file it names
+  : > "$H/oc-log"
+  HOME=$H BUDDY_TEST_EVENTS="$H/events-oc" bash ../buddy-run test ask "$1" opencode "$2" hi "" "" "" "" lite >/dev/null 2>&1
+  cat "$H/oc-log"
+}
+echo 'LITEPROMPT' > "$H/.buddy/lite-prompt.md"
+for c in "ocr-files rulefiles" "ocr-phone rule" "ocr-plain 0"; do
+  set -- $c
+  line=$(oc_lite "$1" "$2"); sysf=$(jq -r '.config.instructions[0]' <<<"$line")
+  n=$((n + 1))
+  case "$2" in
+    rulefiles) want='(.config.tools.bash and .config.tools.write and .config.tools.edit and .config.tools.read and .config.tools["phone_*"]) and (.config.mcp | has("phone"))'; marks=yes ;;
+    *) want='(.config.tools.bash // false | not)'; marks=no ;;
+  esac
+  if [ "$(jq -r "$want" <<<"$line")" = true ] && { [ "$marks" = no ] || ! grep -q 'android-app' "$sysf"; } \
+     && { [ "$2" = rule ] && ! grep -q L1MARK "$sysf" || [ "$2" != rule ] && grep -q L1MARK "$sysf"; }; then echo "ok   run $1"
+  else echo "FAIL run $1: $line"; failed=$((failed + 1)); fi
+done
 n=$((n + 1))
 if command -v javac >/dev/null && command -v java >/dev/null; then bash ../../tools/limits-test.sh || failed=$((failed + 1))
 else echo "skip limits-test (no JDK)"; fi

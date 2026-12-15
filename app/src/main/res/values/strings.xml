@@ -2022,6 +2022,8 @@
     <!-- Name of Buddy's entry in Android's notification access settings. -->
     <string name="rules_service_label">Buddy notification rules</string>
     <string name="rules_title">Notification rules</string>
+    <string name="rules_files">Shell and files in a rule\'s run</string>
+    <string name="rules_files_info">A rule\'s agent may run commands and use files in Buddy\'s Linux, for what the rule asks. Notification text still comes marked as other people\'s words, but nothing confines an agent that has a shell: leave this off if you don\'t want that.</string>
     <string name="rules_intro">When a notification you pick arrives, Buddy gives your instruction to an agent, like a message you\'d type. Notifications that no rule matches are ignored.</string>
     <string name="rules_access_off_title">Notification access is off</string>
     <string name="rules_access_off_text">Buddy needs it to see the notifications your rules watch.</string>

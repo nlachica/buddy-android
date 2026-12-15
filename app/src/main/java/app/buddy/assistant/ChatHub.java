@@ -845,9 +845,10 @@ final class ChatHub {
         if (!sendingOwn) ses.carriedOn = 0; // (the user's word: the leader may carry on by itself again)
         final int[] run = {-1}; // this run's id, once it has started
         try {
-            // a rule's run works for someone else's message: no shell, files or web, even with Linux tools on
+            // a rule's run works for someone else's message: with the rules screen's switch off, no shell, files or web, even with
+            // Linux tools on; with it on (fork 038) shell and files, whatever this chat's own Linux setting says
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, busy), HELPER_GONE_MS),
-                    "ask", ses.id, ses.backend, rule ? "rule" : devArg(ses), forAgent,
+                    "ask", ses.id, ses.backend, rule ? ruleMode(Prefs.ruleFiles(app)) : devArg(ses), forAgent,
                     model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort, fresh ? "fresh" : "",
                     lite ? "lite" : "", ses.folder);
         } catch (Exception e) {
@@ -2478,6 +2479,11 @@ final class ChatHub {
      * connected providers Buddy uses Big Pickle, which answers in seconds.
      */
     /** The helper's mode for a chat's run: "1" with Linux tools, "0" without. */
+    /** What the helper is told for a notification rule's run: the rules screen's switch decides, not the chat's setting. */
+    static String ruleMode(boolean files) {
+        return files ? "rulefiles" : "rule";
+    }
+
     private static String devArg(Sessions.Session ses) {
         return ses.dev ? "1" : "0";
     }

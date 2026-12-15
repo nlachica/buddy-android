@@ -522,6 +522,12 @@ esac
 
 valid_sid "$SID" || exit 2
 [ -z "$MSG" ] && exit 0
+# A notification rule's run (it works for someone else's message): RULE=1. DEV=rule has the phone only (upstream);
+# DEV=rulefiles (fork, the rules screen's switch) is Linux tools on (DEV=1) plus RULE=1: no Buddy MCP servers of the
+# user's, no background browser, no Antigravity.
+RULE=0
+[ "$DEV" = rule ] && RULE=1
+[ "$DEV" = rulefiles ] && { DEV=1; RULE=1; }
 # A model of a service saved in Buddy (Settings, Agents and models) comes as @service/model. The agent is pointed at
 # the relay on Buddy, which adds the key (it never enters Linux); $D/providers/<service>.json says which kinds of
 # address the service has and its models context sizes.
@@ -667,10 +673,41 @@ esac
 # rules of the folder they start in.
 if [ "$CWD" != "$W" ] && [ -s "$W/AGENTS.md" ]; then
   case "$BACKEND" in
-    codex|agy|copilot|vibe|muse) SYSTEM="$SYSTEM
+    codex|agy|copilot|vibe|muse|grok) SYSTEM="$SYSTEM
 
 The workspace's instructions ($W/AGENTS.md; \"this folder\" in them is $W), which hold in this project too:
 $(head -c 32768 "$W/AGENTS.md")" ;;
+  esac
+elif [ "$BACKEND" = grok ] && [ -s "$W/AGENTS.md" ]; then # (fork 038: Grok never read it, in the workspace either)
+  SYSTEM="$SYSTEM
+
+The workspace's instructions ($W/AGENTS.md; \"this folder\" in them is $W):
+$(head -c 32768 "$W/AGENTS.md")"
+fi
+# fork 038: what the workspace's CLAUDE.md imports besides AGENTS.md (the user's L1 notes). Claude Code loads imports
+# only from the folder it starts in, and Codex has them in its global file; every other agent gets them with Buddy's
+# instructions, in any folder (Lite: at the end of its prompt file). Not in a phone-only rule run (someone else's
+# message). IMPORTS: their paths; L1TEXT: their text.
+IMPORTS=()
+L1TEXT=""
+if [ -s "$W/CLAUDE.md" ]; then
+  while IFS= read -r imp; do
+    imp=${imp#@}; imp=${imp%% *}
+    case "$imp" in /*) ;; *) imp=$W/$imp ;; esac
+    [ "${imp##*/}" = AGENTS.md ] && continue
+    [ -s "$imp" ] && IMPORTS+=("$imp")
+  done < <(grep '^@' "$W/CLAUDE.md" 2>/dev/null)
+  for imp in "${IMPORTS[@]}"; do
+    L1TEXT="$L1TEXT
+
+$(head -c 32768 "$imp")"
+  done
+fi
+if [ -n "$L1TEXT" ] && [ "$DEV" != rule ]; then
+  case "$BACKEND" in
+    claude|codex) ;;
+    *) SYSTEM="$SYSTEM
+$L1TEXT" ;;
   esac
 fi
 PERMS=$(cat "$D/permissions.md" 2>/dev/null)
@@ -679,7 +716,7 @@ PERMS=$(cat "$D/permissions.md" 2>/dev/null)
 $PERMS"
 # the background browser (Settings): its tools and when to use them, while it is on; never in a rule run
 BROWSER=0
-[ -e "$D/browser-on" ] && [ "$DEV" != rule ] && BROWSER=1
+[ -e "$D/browser-on" ] && [ "$RULE" = 0 ] && BROWSER=1
 [ "$BROWSER" = 1 ] && SYSTEM="$SYSTEM
 
 $(cat "$D/browser-prompt.md" 2>/dev/null)"
@@ -742,7 +779,7 @@ link_skills() {
 # each one on Buddy itself ($URL/mcpx/<name>, with Buddy's token): Buddy passes the calls on with the server's key,
 # which never enters Linux. None in a notification rule's run (it works for someone else's message).
 mcp_extra() {
-  if [ "${DEV:-}" = rule ] || [ ! -s "$D/mcp-servers.json" ]; then echo '[]'; return; fi
+  if [ "${RULE:-0}" = 1 ] || [ ! -s "$D/mcp-servers.json" ]; then echo '[]'; return; fi
   jq -c '[.[] | select((.name // "") | test("^[a-z0-9_]{1,32}$")) | select(.name != "phone")]' "$D/mcp-servers.json" 2>/dev/null || echo '[]'
 }
 # A line for the agents that list MCP tools only by file (agy, grok): the other servers and their tools.
@@ -780,11 +817,31 @@ run_claude() {
   # its thinking shows in the chat, folded (see stream_claude): the pieces of each message as they come
   # (--include-partial-messages), and thinking with its words in (showThinkingSummaries: without it Claude Code asks
   # for the thinking without them, and its blocks come empty)
+  # fork 038, from a chat's own folder or a project (not the workspace): Claude Code loads the workspace's CLAUDE.md but not
+  # what it imports, and not the workspace's settings or memory. So: the imports come with the system prompt (L1 in every
+  # folder, not in a phone-only rule run; AGENTS.md where Claude doesn't load it), one --settings is the workspace's
+  # merged with ours, and the memory is one for every folder. claudeMdExcludes keeps L1 from loading a second time in
+  # the workspace; a rule run also sends its own prompt, not the one a resumed conversation began with.
+  local sys=$SYSTEM ws='{}' excl mem settings
+  if [ "$CWD" != "$W" ]; then
+    [ -s "$W/AGENTS.md" ] && sys="$sys
+
+The workspace's instructions ($W/AGENTS.md; \"this folder\" in them is $W), which hold in this project too:
+$(head -c 32768 "$W/AGENTS.md")"
+    [ -s "$W/.claude/settings.json" ] && ws=$(jq -c . "$W/.claude/settings.json" 2>/dev/null || echo '{}')
+  fi
+  [ "$DEV" != rule ] && [ -n "$L1TEXT" ] && sys="$sys
+$L1TEXT"
+  excl=$(printf '%s\n' "${IMPORTS[@]}" | jq -R . | jq -cs 'map(select(. != ""))')
+  mem=$HOME/.claude/projects/$(printf '%s' "$W" | tr '/.' '--')/memory
+  settings=$(jq -cn --argjson ws "$ws" --arg mem "$mem" --argjson ex "$excl" \
+    '$ws + {showThinkingSummaries:true, autoMemoryDirectory:$mem, claudeMdExcludes:$ex}')
   local args=(-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
-    --settings '{"showThinkingSummaries":true}'
+    --settings "$settings"
     --mcp-config "$mcp" --strict-mcp-config
     --allowedTools "${tools[@]}" "${deny[@]}"
-    --append-system-prompt "$SYSTEM")
+    --append-system-prompt "$sys")
+  [ "$DEV" = rule ] && claude --help 2>&1 | grep -q -- '--system-prompt-snapshot' && args+=(--system-prompt-snapshot off)
   [ -s "$S/claude-session" ] && args+=(--resume "$(cat "$S/claude-session")")
   [ -n "${MODEL:-}" ] && args+=(--model "${SVCM:-$MODEL}")
   [ -n "${EFFORT:-}" ] && args+=(--effort "$EFFORT")
@@ -991,13 +1048,17 @@ run_opencode() {
   local FIXED=0 BUILD=0
   [ "${LITE:-0}" = 1 ] && [ "${SVC:-}" = onphone ] && [ "${SVCM:-}" = qwen4-35b-a3b ] && FIXED=1
   [ "$FIXED" = 1 ] && [ "$DEV" = 1 ] && BUILD=1
+  # a notification rule with files and commands on (fork): any Lite run gets the shell and file tools, not the app lines
+  [ "${LITE:-0}" = 1 ] && [ "$RULE" = 1 ] && [ "$DEV" = 1 ] && BUILD=1
   if [ "${LITE:-0}" = 1 ]; then
     { if [ "$FIXED" = 1 ]; then grep -v 'phone_more_tools' "$D/lite-prompt.md"; else cat "$D/lite-prompt.md"; fi
       [ "$BUILD" = 1 ] && printf '\n%s\n' "Files and commands:
 - bash runs a command in Buddy's Linux (not on Android); read, write and edit work on files there. Your folder is the one you start in.
-- To make an Android app, first load the android-app skill with the skill tool (its text is all of ~/.agents/skills/android-app/SKILL.md: no need to look for the file or read it again) and follow it step by step: it has the project layout and the build script. Make the app in a folder of its own inside the folder you start in. Then install the built APK with phone_install_apk and wait with phone_wait_for_install.
+$([ "$RULE" = 1 ] || printf '%s\n' "- To make an Android app, first load the android-app skill with the skill tool (its text is all of ~/.agents/skills/android-app/SKILL.md: no need to look for the file or read it again) and follow it step by step: it has the project layout and the build script. Make the app in a folder of its own inside the folder you start in. Then install the built APK with phone_install_apk and wait with phone_wait_for_install.")
 - After a command, read its output before the next step. If a build fails, fix what the error names and build again."
-      [ -n "$PERMS" ] && printf '\n%s\n' "$PERMS"; } > "$S/system.md"
+      [ -n "$PERMS" ] && printf '\n%s\n' "$PERMS"
+      # fork 038: the user's L1 notes at the end, the same for every chat (one shared prompt file); not in a phone-only rule run
+      [ "$DEV" != rule ] && [ -n "$L1TEXT" ] && printf '%s\n' "$L1TEXT"; } > "$S/system.md"
   else
   # OpenCode names MCP tools <server>_<tool>; small models otherwise call "read_screen" and give up
   printf '%s\n\n%s\n' "$SYSTEM" "In this app the phone tools are named with a phone_ prefix: phone_read_screen, phone_tap, \
@@ -2055,7 +2116,7 @@ fi
   elif [ "$BACKEND" = agy ]; then
     if ! have agy; then event buddy_error "Antigravity isn't installed yet. Install it in Buddy's Settings."; exit 0; fi
     # a rule's run must get no shell, files or web; agy's allow list can't promise that yet (see Account.runsRules)
-    if [ "$DEV" = rule ]; then event buddy_error "Antigravity can't run notification rules yet. Pick another agent for this rule."; exit 0; fi
+    if [ "$RULE" = 1 ]; then event buddy_error "Antigravity can't run notification rules yet. Pick another agent for this rule."; exit 0; fi
     # the last run's raw events stay in the session folder, for checking how agy reports its steps
     : > "$S/agy-last.jsonl"
     ended run_agy | stream_agy
