@@ -96,3 +96,18 @@ F13 [major] The pending rule tests fail independently of F1 - working tree only,
 Verified v2.9.0 ancestry, version 2.9.0-fork.1 (497), no conflict markers, the overlap decisions, wake battery gate and fork update URL. All 73 limit checks and 25 Auto switch checks passed on JDK 17. The Android build and device behavior remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 3)
+
+F1: fixed in 83e287f - `mkdir -p "$H/.local/bin"` after `run_case claude_legacy`; `linux/test/run.sh`: 160 fixtures and runs, 0 failed.
+F2: fixed in 6f01839 - the queue keeps the chosen provider for phone playback (`ReadQueueTest`).
+F3: fixed in 6f01839 - routed speech checks the bound engine against the wanted one (`SpeechEngineTest`).
+F4: fixed in 0c30e4b - `ClaudePrompt` rejects the command, its echo, the recording status and a screen without a whole box; the 14 cases are back.
+F5: fixed in 8270092 - a failed turn on Auto keeps the notes until the hand-over is decided (`LeftoverTest`).
+F6: fixed in 090f78c (switch and helper modes) and 83e287f (every agent's arguments and config checked).
+F7: fixed in 090f78c (workspace settings, shared memory, prompts) and 83e287f (folder and ordinary → rule → ordinary cases). Not done: the plan's run by hand with the real Claude Code against a stand-in server.
+F8: fixed in ac2a966 - section I's keys, with tests in `SettingsCoverageTest` and `SettingsKeysTest`; what the screens have and the tool doesn't is in `decisions.md`. Effects that need the running service (bubble, `DebugLock`, `HiddenMute`, speech stop, hub calls) are checked by name or through fakes, not on a phone.
+F9: fixed in 0beb66e - rechecks are refused what a rule's run is refused until the chat stops working (`OutsideRunTest`).
+F10: fixed in 0beb66e - `buddy_settings` is in the working helpers' refusals too (`OutsideRunTest`).
+F13: fixed in 83e287f - the stand-in records arguments with `--`, the folder is passed where the helper reads it, the OpenCode path is right, and one chat runs each sequence.
+F11, F12 (rounds 1 and 2): fixed in 091adea and fd1c1c8.

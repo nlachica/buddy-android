@@ -217,3 +217,9 @@ finishes the remaining plan steps and answers Round 3 findings F1-F13.
 - `quiet_install`, `debug_lock`, `mute_hidden` and `background_restart` turn on only once background mode is paired, and
   `web_screens` only while `other_devices` is on, as their screens show them.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-15 - "Check again" is limited on the phone like a rule's run (review F9)
+- Options: enter rechecks into the active rule jobs; a separate set that only the tool refusals read.
+- Choice: the second. A recheck gets the refusals (settings, installs, phone commands, links and the rest), and none of
+  a rule run's countdown, reply or note handling. The set is cleared when the chat stops working.
+- By: Coder (claude-sonnet-5-5)
