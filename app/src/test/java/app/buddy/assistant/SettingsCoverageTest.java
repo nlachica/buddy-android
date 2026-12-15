@@ -776,21 +776,39 @@ public class SettingsCoverageTest {
 
     @Test
     public void theElevenLabsVoiceIsPickedByNameOrIdAmongTheAccounts() throws Exception {
-        AtomicReference<String> name = new AtomicReference<>(""), id = new AtomicReference<>("");
+        AtomicReference<String[]> now = new AtomicReference<>(new String[]{"", ""});
         List<String[]> voices = Arrays.<String[]>asList(new String[]{"v1", "Rachel"}, new String[]{"v2", "Adam"});
-        SettingsTool.Setting s = SettingsTool.elevenVoice(() -> voices, name::get, (i, n) -> {
-            id.set(i);
-            name.set(n);
-        });
+        SettingsTool.Setting s = SettingsTool.elevenVoice(() -> voices, now::get, (i, n) -> now.set(new String[]{i, n}));
         edit(s, "adam", DENY);
-        assertEquals("", id.get());
-        assertEquals("Changed elevenlabs/voice: default → Adam", edit(s, "adam", APPROVE));
-        assertEquals("v2", id.get());
+        assertEquals("", now.get()[0]);
+        assertEquals("Changed elevenlabs/voice: default → Adam (v2)", edit(s, "adam", APPROVE));
+        assertEquals("v2", now.get()[0]);
+        assertEquals("Adam", now.get()[1]); // (the screen shows the name)
         edit(s, "v1", APPROVE);
-        assertEquals("Rachel", s.get());
+        assertEquals("Rachel (v1)", s.get());
         edit(s, "default", APPROVE);
-        assertEquals("", id.get());
+        assertEquals("", now.get()[0]);
         refused(s, "Nobody");
+    }
+
+    @Test
+    public void elevenLabsVoicesAreToldApartByTheirIds() throws Exception {
+        AtomicReference<String[]> now = new AtomicReference<>(new String[]{"a1", "Alex"});
+        List<String[]> voices = Arrays.<String[]>asList(new String[]{"a1", "Alex"}, new String[]{"a2", "Alex"},
+                new String[]{"d9", "default"});
+        SettingsTool.Setting s = SettingsTool.elevenVoice(() -> voices, now::get, (i, n) -> now.set(new String[]{i, n}));
+        assertEquals("Changed elevenlabs/voice: Alex (a1) → Alex (a2)", edit(s, "a2", APPROVE));
+        assertEquals("a2", now.get()[0]);
+        edit(s, "d9", APPROVE); // a voice named default, by its id: not a reset
+        assertEquals("d9", now.get()[0]);
+        edit(s, "default", APPROVE);
+        assertEquals("", now.get()[0]);
+        // another voice of the same name picked on screen while the card is open
+        assertTrue(edit(s, "a1", card -> {
+            now.set(new String[]{"a2", "Alex"});
+            return YES;
+        }).startsWith("Not changed: elevenlabs/voice changed"));
+        assertEquals("a2", now.get()[0]);
     }
 
     @Test

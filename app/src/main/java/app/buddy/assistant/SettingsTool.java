@@ -602,14 +602,22 @@ final class SettingsTool {
         return new ArrayList<>(out);
     }
 
-    /** elevenlabs/voice: a voice of the user's account by name or id, or default. voices: asks ElevenLabs (not the main thread). */
-    static Setting elevenVoice(Callable<List<String[]>> voices, Supplier<String> current, BiConsumer<String, String> set) {
+    /**
+     * elevenlabs/voice: a voice of the user's account by name or id, or default. voices: asks ElevenLabs (not the main
+     * thread); current: {id, name}. Shown as "name (id)", so two voices of one name, or one named default, stay apart.
+     */
+    static Setting elevenVoice(Callable<List<String[]>> voices, Supplier<String[]> current, BiConsumer<String, String> set) {
         return new Setting("elevenlabs/voice", "default, or the name or id of a voice in the user's ElevenLabs account") {
-            private String picked = "";
+            private String[] picked;
 
             @Override
             String get() {
-                return current.get().isEmpty() ? "default" : current.get();
+                String[] now = current.get();
+                return now[0].isEmpty() ? "default" : shown(now[0], now[1]);
+            }
+
+            private String shown(String id, String name) {
+                return name.isEmpty() ? id : name + " (" + id + ")";
             }
 
             @Override
@@ -625,8 +633,8 @@ final class SettingsTool {
                 StringBuilder names = new StringBuilder();
                 for (String[] x : all) {
                     if (x[0].equals(v) || x[1].equalsIgnoreCase(v)) {
-                        picked = x[0];
-                        return x[1];
+                        picked = x;
+                        return shown(x[0], x[1]);
                     }
                     names.append(names.length() == 0 ? "" : ", ").append(x[1]);
                 }
@@ -636,7 +644,7 @@ final class SettingsTool {
             @Override
             String set(String value) {
                 if (value.equals("default")) set.accept("", "");
-                else set.accept(picked, value);
+                else set.accept(picked[0], picked[1]);
                 return "";
             }
         };
@@ -2016,10 +2024,7 @@ final class SettingsTool {
             return elevenVoice(() -> {
                 if (!ElevenLabs.signedIn(svc)) throw new Exception("there is no key yet, set elevenlabs/key first");
                 return ElevenLabs.voices(svc);
-            }, () -> {
-                String n = Prefs.elevenVoiceName(svc);
-                return n.isEmpty() ? Prefs.elevenVoiceId(svc) : n;
-            }, (id, n) -> {
+            }, () -> new String[]{Prefs.elevenVoiceId(svc), Prefs.elevenVoiceName(svc)}, (id, n) -> {
                 Prefs.setElevenVoice(svc, id, n);
                 Voice.stopSpeaking();
             });
