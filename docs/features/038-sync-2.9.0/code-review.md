@@ -32,3 +32,37 @@ F12 [minor] Wake fallback tests stop at error classification - `VoiceWindowTest.
 Verified upstream ancestry, version 2.9.0-fork.1 (497), no conflict markers, the overlap decisions, the screen-or-charging gate and the fork update URL. All eight `tools/*-test.sh` scripts passed on JDK 17. A local JVM harness passed 370 of 371 tests. The remaining BypassTest hit an unavailable native Android logging method. The harness used Android stubs and a precompiled ControlIndicator and excluded OnnxWakeEngineTest and WakeIdleTest. The full Gradle build and phone checks remain unverified.
 
 VERDICT: REVISE
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+Reviewed `main...d965926`. The only change since `cb252a4` is the round 1 review. All twelve findings remain open with the same severities and fixes. The rule and folder edits in the working tree were absent from the CI commit.
+
+F1 [blocker] The helper suite still fails before the APK job can run - `linux/test/run.sh:142,240-246`, `.github/workflows/build.yml:19-20,25-26`. I reproduced the first failure in a clean archive of HEAD. The last `finish` deletes `$H/.local`, so the folder tests cannot create their Claude stand-in. The same missing directory breaks the later agent fixtures. CI run 49632419302 reports 25 failures in 96 cases. -> Run `mkdir -p "$H/.local/bin"` after `run_case claude_legacy`, then rerun the full helper suite and CI.
+
+F2 [major] ElevenLabs is skipped on the phone - `WatchVoice.java:91-93`, `ReadQueue.java:218-224,242-244`. The queue still treats every non-ChatGPT voice as Android TTS. -> Preserve the provider on phone playback and test speaker, headset and fallback.
+
+F3 [major] A warm Android engine ignores a new selection - `Voice.java:753-763,1045-1055`. Routed speech still submits before checking the selected engine. -> Share the rebind check and test changing and clearing the pin.
+
+F4 [major] Dictation still accepts terminal status as speech - `ClaudePrompt.java:25-55`. The parser and the five failing cases from round 1 are unchanged. -> Restore the deleted fixtures against this parser and filter command echoes, recording status and incomplete boxes.
+
+F5 [major] Auto can lose a correction during handoff - `ChatHub.java:2334-2335,2392-2407`. The failed result drains notes before Auto chooses the next agent. -> Keep them queued until Auto decides and test a delayed delivery failure.
+
+F6 [major] HEAD still disables rule files and commands - `ChatHub.java:848-852`, `linux/buddy-run:766-778`. Every rule gets phone-only mode. -> Finish and commit the default-on switch and verify both modes on every backend, including the next ordinary turn.
+
+F7 [major] Claude still loses workspace context in chat folders - `linux/buddy-run:668-675,783-789`. HEAD passes only thinking settings. -> Commit the shared memory, hooks and import handling and test the final prompts across folders and modes.
+
+F8 [major] Settings coverage is unchanged from main - `SettingsTool.java:235-236,367-370,1591-1596`. The new agents, speech options and ElevenLabs key path are missing. -> Complete section I and its approval, immediate effect and redaction tests.
+
+F9 [major] Check again still misses phone restrictions - `Triggers.java:427,740-762,807-808`, `Tools.java:794-802`. A recheck lacks the active rule marker needed to deny settings and installs. -> Track recheck scope through completion and failure, without enabling countdown or reply privileges.
+
+F10 [major] Working helpers can still call settings - `Tools.java:625-632,1097-1105`. Their separate denial list omits `buddy_settings`. -> Add it and test both helper types and the leader through dispatch.
+
+F11 [minor] Schedule tests still bypass production decisions - `SchedulesWaitTest.java:141-147,179-193`. Literal booleans cannot detect lost team checks. -> Exercise an actual pending continuation and a cap-one event refund and retry. Remove the test-only lookup.
+
+F12 [minor] Wake tests still stop at classification - `VoiceWindowTest.java:11-36`. -> Test partial words, Parakeet callbacks and recorder release on fallback, including failure to close.
+
+F13 [major] The pending rule tests will also fail after F1 is fixed - working tree only, `linux/test/run.sh:479,485-486,520-529`. I reproduced `jq: Unknown option -p` when the Claude stand-in receives the real flags. I also evaluated the Lite marker condition in Bash. It rejects both possible marker states for `rule` because the final positive grep runs even after the negative grep succeeds. The tests delete the Claude session and use different Lite chat IDs, so they cannot catch a stale prompt on resume. -> Use `jq -cn '$ARGS.positional' --args -- "$@"` and an explicit if/else for the marker. Keep one chat per ordinary → rule → ordinary sequence. Also fix argument 12 and the OpenCode 2.3 server path identified in round 1 F7.
+
+Rechecked v2.9.0 ancestry, version 2.9.0-fork.1 (497), conflict markers, the wake battery gate and the fork update URL. The Android build and phone checks remain unverified.
+
+VERDICT: REVISE
