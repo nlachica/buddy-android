@@ -192,3 +192,12 @@ The first coder run hit Claude's 5-hour usage limit partway through step 7 (rule
 fix runs failed on the same limit at once. The three review rounds therefore reviewed unfinished work, so their
 REVISE verdicts aren't a dispute to settle. The WIP is committed; the code loop runs again from the coder, which
 finishes the remaining plan steps and answers Round 3 findings F1-F13.
+
+## 2026-12-15 - 028: upstream's `ClaudePrompt` rejects the fork's artifacts; no box, no words
+- Options: keep the fork's parser; upstream's parser as it is; upstream's parser without its "no box drawn" fallback
+  and with the fork's three guards.
+- Choice: the third (review F4). Replaying the fork's 14 screens against `ClaudePrompt` failed five: the voice command,
+  its echo, `● Recording…` and a box that isn't closed could be sent as the words. The fallback read from the last `❯`
+  on a screen without a whole box; Claude Code's input box always has its two rules, and a scrolled box keeps both.
+  `ClaudeDictationTest` is restored against `ClaudePrompt.text`.
+- By: Coder (claude-sonnet-5-5), from review F4

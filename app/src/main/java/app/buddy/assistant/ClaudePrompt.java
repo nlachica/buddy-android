@@ -23,36 +23,24 @@ final class ClaudePrompt {
                 break;
             }
         }
+        // no whole box on screen: nothing to read. What is above it is the history (the "/voice hold" command and its
+        // answer), which was once sent as the words (fork 028)
+        if (top < 0) return "";
         StringBuilder sb = new StringBuilder();
-        if (top >= 0) {
-            for (int i = top + 1; i < bottom; i++) {
-                String ln = lines[i];
-                int m = ln.indexOf('❯');
-                sb.append(' ').append((m >= 0 ? ln.substring(m + 1) : ln).trim());
-            }
-        } else { // no box drawn (yet): as before, from the last ❯
-            int start = -1;
-            for (int i = lines.length - 1; i >= 0; i--) {
-                if (lines[i].contains("❯")) {
-                    start = i;
-                    break;
-                }
-            }
-            if (start < 0) return "";
-            sb.append(lines[start].substring(lines[start].indexOf('❯') + 1));
-            for (int i = start + 1; i < lines.length; i++) {
-                String ln = lines[i];
-                if (ln.trim().startsWith("─") || ln.trim().isEmpty()) break;
-                sb.append(' ').append(ln.trim());
-            }
+        for (int i = top + 1; i < bottom; i++) {
+            String ln = lines[i];
+            int m = ln.indexOf('❯');
+            sb.append(' ').append((m >= 0 ? ln.substring(m + 1) : ln).trim());
         }
         String t = sb.toString();
         if (t.contains("ALSA lib") || t.contains("keep holding")) return ""; // a status or error line, not words
         // While it records, Claude Code draws the microphone's loudness where the cursor is: one of ▁▂▃▄▅▆▇█, changing
         // many times a second. Read as a word, it ended the listening with nothing said, and with noise around it kept
         // "the words" changing, so the chosen pause never came (issue #118).
-        t = t.replaceAll("[\u2581-\u2588]", " ");
-        return t.replaceAll("\\s+", " ").trim();
+        t = t.replaceAll("[\u2581-\u2588]", " ").replaceAll("\\s+", " ").trim();
+        // our own "/voice hold" (typed, or echoed with its ⎿ answer) and Claude Code's "● Recording…" aren't words
+        if (t.equals("/voice hold") || t.startsWith("/voice hold ⎿") || t.startsWith("●")) return "";
+        return t;
     }
 
     /**
