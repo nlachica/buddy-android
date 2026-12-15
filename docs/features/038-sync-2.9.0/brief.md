@@ -61,3 +61,6 @@ Per-area decisions (Nicholas, 2026-12-15):
 <!-- Nicholas's later answers, dated, appended -->
 - 2026-12-15 (question card): notification-rule agents get **files + commands, on by default, with a switch to
   turn it off**. He accepted the risk that a tricked rule agent can use logins in Buddy's Linux.
+- 2026-12-15: New Buddy icon in this release. Nicholas approved an emblem (MegaMan.EXE emblem in Saber blue and
+  silver, drawn by gpt-6.2-astra) for the app icon and everywhere Buddy's image shows, including the floating
+  bubble with status versions. Spec: /root/.buddy/work/buddy-icon/INTEGRATE.md.
