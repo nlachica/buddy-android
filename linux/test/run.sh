@@ -238,6 +238,7 @@ live_end claude_notify
 # a run that never lists a job closes its input at its first idle; a Claude Code without the state events at its first result
 run_case claude_noinput noinput claude
 run_case claude_legacy legacy claude
+mkdir -p "$H/.local/bin" # the last finish took it: the stand-ins below go there
 
 # A chat's project folder: its agent starts there (made when it isn't there yet); a path that leaves the workspace,
 # by "..", a slash in front or a link, counts for nothing and the agent starts in the workspace.
@@ -465,70 +466,157 @@ muse_model() { # muse_model <case> <models Muse lists, one a line> <the chat's m
 muse_model muse-default $'muse-spark-1.3\nmuse-spark-1.3-contributor\n' '' muse-spark-1.3
 muse_model muse-default-gone $'muse-spark-2.0\nmuse-spark-2.0-contributor\n' '' -
 muse_model muse-picked $'muse-spark-1.3\nmuse-wonder-1.0\n' muse-wonder-1.0 muse-wonder-1.0
-# Rule mode and folders (038): what Claude Code is handed for an ordinary run, a notification rule's run with files and
-# commands (`rulefiles`) and a phone-only one (`rule`), from the workspace and from a project folder, with one marker in
-# the workspace's AGENTS.md and another in the L1 file its CLAUDE.md imports.
+# Rule mode and folders (038): what each agent is handed for an ordinary run, a notification rule's run with files and
+# commands (`rulefiles`) and a phone-only one (`rule`), with one marker in the workspace's AGENTS.md and another in the
+# L1 file its CLAUDE.md imports, one of the user's MCP servers and the background browser on.
 WK=$H/.buddy/work
-mkdir -p "$WK/vault" "$WK/.claude" "$WK/proj"
+mkdir -p "$WK/vault" "$WK/.claude" "$WK/proj" "$WK/chats/x"
+: > "$WK/chats/x/kept"
 printf '@AGENTS.md\n@vault/L1.md\n' > "$WK/CLAUDE.md"
 echo AGENTSMARK > "$WK/AGENTS.md"; echo L1MARK > "$WK/vault/L1.md"
 echo '{"hooks":{"PreCompact":[]}}' > "$WK/.claude/settings.json"
-cat > "$H/.local/bin/claude" <<EOF
+echo '[{"name":"mail","tools":["send"],"sigs":"send()"}]' > "$H/.buddy/mcp-servers.json"
+: > "$H/.buddy/browser-on"; echo BROWSERMARK > "$H/.buddy/browser-prompt.md"
+echo LITEPROMPT > "$H/.buddy/lite-prompt.md"
+# one stand-in for every agent: its arguments ($H/cap-args), and with them the text of every file they or its config name
+cat > "$H/capture" <<EOF
 #!$H/bin/bash
-case \${1:-} in --help) echo '--system-prompt-snapshot <on|off>'; exit 0 ;; esac
-jq -cn '\$ARGS.positional' --args "\$@" > "$H/claude-args"
+case \${1:-} in --help) echo '--system-prompt-snapshot <on|off>'; exit 0 ;; --version|inspect|models) exit 0 ;; esac
+jq -cn '\$ARGS.positional' --args -- "\$@" > "$H/cap-args"
+{ printf '%s\n' "\$@" "BUDDY_TOKEN=\${BUDDY_TOKEN:-}"
+  for a in "\$@"; do a=\${a#@}; [ -f "\$a" ] && cat "\$a"; done
+  for f in "\${GROK_HOME:-/nil}/config.toml" "\${VIBE_HOME:-/nil}/config.toml" "\${PI_CODING_AGENT_DIR:-/nil}/mcp.json" \\
+      "\${XDG_CONFIG_HOME:-/nil}/muse/settings.json" "\${COPILOT_CUSTOM_INSTRUCTIONS_DIRS:-/nil}/.github/instructions/buddy.instructions.md"; do
+    [ -f "\$f" ] && cat "\$f"
+  done
+  if [ -n "\${OPENCODE_CONFIG_CONTENT:-}" ]; then
+    printf '%s\n' "\$OPENCODE_CONFIG_CONTENT"
+    jq -r '.instructions[]' <<<"\$OPENCODE_CONFIG_CONTENT" | while read -r f; do cat "\$f"; done
+  fi
+} > "$H/cap-text"
+printf '%s' "\${OPENCODE_CONFIG_CONTENT:-}" > "$H/cap-oc"
 echo '{"type":"system","session_id":"abc"}'
 EOF
-chmod +x "$H/.local/bin/claude"
-carg() { jq -r --arg f "$1" '. as $a | (index($f) // empty) as $i | $a[$i + 1]' "$H/claude-args"; }
-claude_rule() { # claude_rule <case> <folder> <dev> <jq test on the args array, true when right>
-  rm -f "$H/claude-args"; rm -rf "$H/.buddy/sessions/runrule"
-  HOME=$H BUDDY_TEST_EVENTS="$H/events-$1" bash ../buddy-run test ask runrule claude "$3" hi "" "" "" "" "$2" >/dev/null 2>&1
-  n=$((n + 1))
-  if [ "$(jq -r "$4" "$H/claude-args" 2>/dev/null)" = true ]; then echo "ok   run $1"
-  else echo "FAIL run $1: $(cat "$H/claude-args" 2>/dev/null)"; failed=$((failed + 1)); fi
+chmod +x "$H/capture"
+OC=$H/.local/lib/node_modules/@opencode/cli
+mkdir -p "$OC/bin"
+echo '{"name":"@opencode/cli","version":"2.3.0"}' > "$OC/package.json"
+cp "$H/capture" "$OC/bin/opencode"; ln -sfn "$OC/bin/opencode" "$H/.local/bin/opencode"
+for a in claude codex grok agy copilot pi vibe muse; do rm -f "$H/.local/bin/$a"; cp "$H/capture" "$H/.local/bin/$a"; done
+printf '#!%s\nexit 1\n' "$H/bin/bash" > "$H/.local/bin/curl"; chmod +x "$H/.local/bin/curl" # (never the live app's port)
+for t in cp cut sha256sum cmp touch tr rmdir; do p=$(command -v "$t") && ln -sf "$p" "$H/bin/$t"; done
+
+as_agent() { # as_agent <chat> <backend> <dev> <folder> [lite]: one run on the stand-in
+  rm -f "$H/cap-args" "$H/cap-text" "$H/cap-oc"; : > "$H/events-cap"
+  HOME=$H BUDDY_TEST_EVENTS="$H/events-cap" timeout 30 bash ../buddy-run test ask "$1" "$2" "$3" hi "" "" "" "" "${5:-}" "$4" >/dev/null 2>&1
 }
-mem=$(printf '%s' "$WK" | tr '/.' '--')
-claude_rule rule-ordinary-workspace '' 0 \
-  '(.[index("--append-system-prompt") + 1] | contains("L1MARK") and (contains("AGENTSMARK") | not))
-   and (.[index("--settings") + 1] | fromjson | .showThinkingSummaries and (.claudeMdExcludes == ["'"$WK"'/vault/L1.md"])
-        and (.autoMemoryDirectory == "'"$H"'/.claude/projects/'"$mem"'/memory") and (has("hooks") | not))
-   and (index("--system-prompt-snapshot") == null)'
-claude_rule rule-ordinary-project proj 0 \
-  '(.[index("--append-system-prompt") + 1] | contains("L1MARK") and contains("AGENTSMARK"))
-   and (.[index("--settings") + 1] | fromjson | has("hooks") and .showThinkingSummaries)'
-claude_rule rule-rulefiles proj rulefiles \
-  '(.[index("--append-system-prompt") + 1] | contains("L1MARK"))
-   and (.[index("--allowedTools") + 1:] | any(. == "Bash"))
-   and (index("--system-prompt-snapshot") == null)'
-claude_rule rule-phone-only proj rule \
-  '(.[index("--append-system-prompt") + 1] | (contains("L1MARK") | not) and contains("AGENTSMARK"))
-   and (.[index("--system-prompt-snapshot") + 1] == "off")
-   and (.[index("--allowedTools") + 1:] | any(. == "Bash") | not)'
-# the user's own MCP servers stay out of any rule run
-echo '[{"name":"mail","tools":[],"sigs":""}]' > "$H/.buddy/mcp-servers.json"
-claude_rule rule-mcp-ordinary '' 0 '(.[index("--mcp-config") + 1] | fromjson | .mcpServers | has("mail"))'
-claude_rule rule-mcp-rulefiles '' rulefiles '(.[index("--mcp-config") + 1] | fromjson | .mcpServers | has("mail") | not)'
-rm -f "$H/.buddy/mcp-servers.json"
-# Lite on OpenCode: with files and commands a rule's run lists bash, read, write and edit (no app-building lines)
-oc_lite() { # oc_lite <chat> <dev>: the stand-in's config and the prompt file it names
-  : > "$H/oc-log"
-  HOME=$H BUDDY_TEST_EVENTS="$H/events-oc" bash ../buddy-run test ask "$1" opencode "$2" hi "" "" "" "" lite >/dev/null 2>&1
-  cat "$H/oc-log"
-}
-echo 'LITEPROMPT' > "$H/.buddy/lite-prompt.md"
-for c in "ocr-files rulefiles" "ocr-phone rule" "ocr-plain 0"; do
-  set -- $c
-  line=$(oc_lite "$1" "$2"); sysf=$(jq -r '.config.instructions[0]' <<<"$line")
+has() { grep -qF -- "$1" "$H/cap-text" 2>/dev/null; }
+args_are() { [ "$(jq -r "$1" "$H/cap-args" 2>/dev/null)" = true ]; } # a jq test on the argument array
+oc_is() { [ "$(jq -r "$1" "$H/cap-oc" 2>/dev/null)" = true ]; }
+expect() { # expect <case> <command...>: every test in it holds
   n=$((n + 1))
-  case "$2" in
-    rulefiles) want='(.config.tools.bash and .config.tools.write and .config.tools.edit and .config.tools.read and .config.tools["phone_*"]) and (.config.mcp | has("phone"))'; marks=yes ;;
-    *) want='(.config.tools.bash // false | not)'; marks=no ;;
-  esac
-  if [ "$(jq -r "$want" <<<"$line")" = true ] && { [ "$marks" = no ] || ! grep -q 'android-app' "$sysf"; } \
-     && { [ "$2" = rule ] && ! grep -q L1MARK "$sysf" || [ "$2" != rule ] && grep -q L1MARK "$sysf"; }; then echo "ok   run $1"
-  else echo "FAIL run $1: $line"; failed=$((failed + 1)); fi
+  if "${@:2}"; then echo "ok   run $1"
+  else echo "FAIL run $1: $(cat "$H/cap-args" "$H/events-cap" 2>/dev/null | cut -c1-600)"; failed=$((failed + 1)); fi
+}
+# the flags from --allowedTools to the next flag
+ALLOWED='(.[index("--allowedTools") + 1:] | .[: (map(startswith("--")) | index(true) // length)])'
+
+# files and commands: each agent's own Linux mode
+linux_claude() { args_are "$ALLOWED"' | contains(["Bash", "Write", "Edit", "Agent", "mcp__phone"])'; }
+linux_codex() { has danger-full-access; }
+linux_opencode() { oc_is '.permission == null and .tools == null'; }
+linux_grok() { has --always-approve && ! has --no-subagents; }
+linux_copilot() { has --allow-all; }
+linux_pi() { has 'read,bash,edit,write'; }
+linux_vibe() { has --auto-approve && has --trust; }
+linux_muse() { has --disable-sandbox && ! has --disable-shell; }
+# the phone only
+phone_claude() { args_are "$ALLOWED"' == ["mcp__phone"]' && args_are '.[index("--tools") + 1] == ""'; }
+phone_codex() { has shell_tool && ! has danger-full-access; }
+phone_opencode() { oc_is '.tools == {"*":false, "phone_*":true}'; }
+phone_grok() { args_are '.[index("--tools") + 1] == "use_tool"' && has --no-subagents && ! has --always-approve; }
+phone_copilot() { args_are '.[index("--available-tools") + 1] == "phone"' && ! has --allow-all; }
+phone_pi() { args_are '.[index("--tools") + 1] == "mcp__phone__*"' && has --no-skills; }
+phone_vibe() { has 'phone_*' && ! has --trust && ! has connector_web_search; }
+phone_muse() { has --disable-shell && args_are '.[index("--preset") + 1] == "empty"'; }
+phone_server() { has "mcp?chat=$1" && { has 'Bearer test' || has 'BUDDY_TOKEN=test'; }; } # the run's own token and chat
+rule_on() { "linux_$1" && phone_server "$2" && ! has mcpx/mail && ! has BROWSERMARK; }
+rule_off() { "phone_$1" && phone_server "$2" && ! has mcpx/mail && ! has BROWSERMARK; }
+ordinary() { phone_server "$1" && has mcpx/mail && has BROWSERMARK; }
+for a in claude codex opencode grok copilot pi vibe muse; do
+  as_agent "on$a" "$a" rulefiles proj; expect "rulefiles-$a" rule_on "$a" "on$a"
+  as_agent "off$a" "$a" rule proj; expect "rule-$a" rule_off "$a" "off$a"
+  as_agent "ord$a" "$a" 0 proj; expect "rule-ordinary-$a" ordinary "ord$a"
 done
+refused() { [ ! -e "$H/cap-args" ] && grep -q "can't run notification rules" "$H/events-cap"; }
+as_agent agyon agy rulefiles proj; expect rulefiles-agy-refused refused
+as_agent agyoff agy rule proj; expect rule-agy-refused refused
+
+# A chat's own folder and a project: every agent gets the workspace's instructions and L1, one way or another
+both() { has L1MARK && has AGENTSMARK; }
+l1_only() { has L1MARK && ! has AGENTSMARK; } # (OpenCode and Pi read AGENTS.md themselves)
+agents_only() { has AGENTSMARK && ! has L1MARK; } # (Codex has L1 in its global file)
+no_l1() { [ -e "$H/cap-args" ] && ! has L1MARK; }
+claude_workspace_files() {
+  both && args_are '.[index("--settings") + 1] | fromjson | has("hooks") and .showThinkingSummaries
+    and (.claudeMdExcludes == ["'"$WK"'/vault/L1.md"])
+    and (.autoMemoryDirectory == "'"$H"'/.claude/projects/'"$(printf '%s' "$WK" | tr '/.' '--')"'/memory")'
+}
+i=0
+for f in chats/x proj; do
+  i=$((i + 1))
+  as_agent "f${i}claude" claude 0 "$f"; expect "folder-$i-claude" claude_workspace_files
+  for a in grok copilot vibe muse; do as_agent "f$i$a" "$a" 0 "$f"; expect "folder-$i-$a" both; done
+  for a in opencode pi; do as_agent "f$i$a" "$a" 0 "$f"; expect "folder-$i-$a" l1_only; done
+  as_agent "f${i}codex" codex 0 "$f"; expect "folder-$i-codex" agents_only
+done
+as_agent wsgrok grok 0 ""; expect folder-grok-workspace both
+for a in grok copilot vibe muse opencode pi; do as_agent "l1off$a" "$a" rule proj; expect "rule-no-l1-$a" no_l1; done
+
+# Switch off, one chat: an ordinary turn, a phone-only rule run that resumes it, an ordinary turn again
+claude_turn() { # claude_turn <with L1: yes|no>
+  local want='contains("L1MARK")' snap='index("--system-prompt-snapshot") == null'
+  if [ "$1" = no ]; then
+    want='contains("L1MARK") | not' snap='.[index("--system-prompt-snapshot") + 1] == "off"'
+  fi
+  args_are '(.[index("--append-system-prompt") + 1] | '"$want"') and ('"$snap"')
+    and (.[index("--settings") + 1] | fromjson | .claudeMdExcludes == ["'"$WK"'/vault/L1.md"])'
+}
+resumed() { claude_turn "$1" && args_are '.[index("--resume") + 1] == "abc"'; }
+i=0
+for f in proj ""; do
+  i=$((i + 1))
+  as_agent "seq$i" claude 0 "$f"; expect "rule-seq-$i-claude-before" claude_turn yes
+  as_agent "seq$i" claude rule "$f"; expect "rule-seq-$i-claude-rule" resumed no
+  as_agent "seq$i" claude 0 "$f"; expect "rule-seq-$i-claude-after" resumed yes
+done
+lite_file() { jq -r '.instructions[0]' "$H/cap-oc" 2>/dev/null; }
+lite_l1() { # lite_l1 <yes|no>: the instruction file the config selects holds L1 or not, and never AGENTS.md
+  local f
+  f=$(lite_file)
+  [ -f "$f" ] && ! grep -q AGENTSMARK "$f" || return 1
+  if [ "$1" = yes ]; then grep -q L1MARK "$f"; else ! grep -q L1MARK "$f"; fi
+}
+LITE_PHONE='.tools == {"*":false, "phone_*":true}'
+LITE_LINUX='.tools == {"*":false, "phone_*":true, bash:true, read:true, write:true, edit:true}'
+lite_is() { lite_l1 "$1" && oc_is "$2"; }
+i=0
+for f in proj ""; do
+  i=$((i + 1))
+  as_agent "lseq$i" opencode 0 "$f" lite; expect "rule-seq-$i-lite-before" lite_is yes "$LITE_PHONE"
+  as_agent "lseq$i" opencode rule "$f" lite; expect "rule-seq-$i-lite-rule" lite_is no "$LITE_PHONE"
+  as_agent "lseq$i" opencode 0 "$f" lite; expect "rule-seq-$i-lite-after" lite_is yes "$LITE_PHONE"
+done
+# with files and commands, a Lite rule run has the shell and file tools, without the lines on building apps
+lite_files() { lite_is yes "$LITE_LINUX" && ! grep -q android-app "$(lite_file)" && ! has mcpx/mail; }
+as_agent liteon opencode rulefiles proj lite; expect rulefiles-lite lite_files
+# (the switch of an ordinary chat alone gives Lite no shell: upstream's list)
+as_agent litedev opencode 1 proj lite; expect lite-linux-chat lite_is yes "$LITE_PHONE"
+as_agent l1a opencode 0 chats/x lite; one=$(lite_file)
+as_agent l1b opencode 0 proj lite; two=$(lite_file)
+same_file() { [ -n "$one" ] && [ "$one" = "$two" ]; }
+expect folder-lite-one-file same_file
+rm -rf "$H/.local/bin/curl" "$H/.local/bin/opencode" "$H/.local/lib" "$H/.buddy/mcp-servers.json" "$H/.buddy/browser-on" "$H/capture"
 n=$((n + 1))
 if command -v javac >/dev/null && command -v java >/dev/null; then bash ../../tools/limits-test.sh || failed=$((failed + 1))
 else echo "skip limits-test (no JDK)"; fi
