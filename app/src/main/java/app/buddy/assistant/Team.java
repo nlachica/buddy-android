@@ -573,7 +573,7 @@ final class Team {
         final ChatHub hub = ChatHub.get(svc);
         final Sessions.Session parent = hub.sessions.find(chat);
         if (parent == null || !parent.parent.isEmpty()) return "Only the chat's own agent leads a team.";
-        if (Triggers.ruleRun(chat)) return "Not available in a notification rule's run.";
+        if (Triggers.outsideRun(chat)) return "Not available in a notification rule's run.";
         final JSONArray adding = a.optJSONArray("add");
         if (adding != null && adding.length() > 0) { // members for this task: added (a team starts with them), then told
             final JSONArray to = a.optJSONArray("to") == null ? new JSONArray() : a.optJSONArray("to");
@@ -918,7 +918,7 @@ final class Team {
         final ChatHub hub = ChatHub.get(svc);
         final Sessions.Session parent = hub.sessions.find(chat);
         if (parent == null || !parent.parent.isEmpty()) return "Only the chat's own agent leads a team.";
-        if (Triggers.ruleRun(chat)) return "Not available in a notification rule's run.";
+        if (Triggers.outsideRun(chat)) return "Not available in a notification rule's run.";
         if (parent.team == null) return "This chat has no team: the user turns one on in Chat options → Team.";
         // what the user is asked, a line each (from the team as it is now)
         List<String> card = new ArrayList<>();
@@ -1059,7 +1059,7 @@ final class Team {
         final ChatHub hub = ChatHub.get(svc);
         final Sessions.Session parent = hub.sessions.find(chat);
         if (parent == null || !parent.parent.isEmpty()) return "Only the chat's own agent leads a team.";
-        if (Triggers.ruleRun(chat)) return "Not available in a notification rule's run.";
+        if (Triggers.outsideRun(chat)) return "Not available in a notification rule's run.";
         if (parent.team != null) return "This chat has a team already. Change it with team_change.";
         final Draft d = new Draft();
         if (a.optBoolean("restore")) {

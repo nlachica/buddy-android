@@ -195,6 +195,8 @@ final class Triggers implements ChatHub.Listener {
     private static Triggers instance;
     /** Rule runs going on now, by chat id (the phone tools look them up from their own threads). */
     private static final Map<String, Job> active = new ConcurrentHashMap<>();
+    /** Chats whose "Check again" is going on (038): held to a rule run's limits on tools, and to nothing else of it. */
+    private static final java.util.Set<String> rechecks = ConcurrentHashMap.newKeySet();
     /** The rules screen, while open: told when the activity log changes. */
     static Runnable logListener;
 
@@ -329,6 +331,13 @@ final class Triggers implements ChatHub.Listener {
 
     @Override
     public void onChatsChanged() {
+        if (!rechecks.isEmpty()) {
+            ChatHub hub = ChatHub.get(app);
+            recheckEnded(chat -> {
+                Sessions.Session s = hub.sessions.find(chat);
+                return s != null && s.running;
+            });
+        }
         if (!active.isEmpty()) {
             ChatHub hub = ChatHub.get(app);
             for (Job j : new ArrayList<>(active.values())) {
@@ -734,8 +743,9 @@ final class Triggers implements ChatHub.Listener {
      * "Check again" in a rule's chat: the agent opens the conversation itself and handles what the rule covers and
      * nobody answered yet. For messages that came without a notification (the app was open on the chat's own screen
      * while a run went on), and whenever the user wants a second look. It's the user's own run, with them there: no
-     * notification to answer and no countdown, their settings and approval cards apply; shell, files and the web
-     * stay off as in a rule's run, since what it reads is other people's messages. Returns an error, or null.
+     * notification to answer and no countdown, their settings and approval cards apply. What it reads is other
+     * people's messages, so shell and files follow the rules screen's switch as a rule's run does, and Buddy's own
+     * tools that a rule's run is refused are refused here too (see outsideRun). Returns an error, or null.
      */
     static String recheck(Context c, Sessions.Session ses) {
         String[] k = conversation(c, ses.id);
@@ -759,7 +769,18 @@ final class Triggers implements ChatHub.Listener {
                 + "If nothing new is there that the rule covers, do nothing and say so in one line. Keep your last reply "
                 + "to one or two short lines.";
         ses.model = r.model;
-        return ChatHub.get(c).sendRecheck(ses, shown, prompt);
+        get(c); // (it hears when the run ends)
+        String err = ChatHub.get(c).sendRecheck(ses, shown, prompt);
+        if (err == null && ses.running) recheckStarted(ses.id);
+        return err;
+    }
+
+    static void recheckStarted(String chat) {
+        rechecks.add(chat);
+    }
+
+    static void recheckEnded(java.util.function.Predicate<String> running) {
+        rechecks.removeIf(running.negate());
     }
 
     /** What a rule's run may use, said in its prompt (the rules screen's switch, fork 038). */
@@ -816,6 +837,14 @@ final class Triggers implements ChatHub.Listener {
      */
     static boolean ruleRun(String chat) {
         return chat != null && active.containsKey(chat);
+    }
+
+    /**
+     * A rule's run, or its "Check again": the agent reads what other people wrote, so Buddy's settings, installs,
+     * computers, teams, schedules, links and the like are off. (Countdown, reply and Trust stay ruleRun's.)
+     */
+    static boolean outsideRun(String chat) {
+        return ruleRun(chat) || chat != null && rechecks.contains(chat);
     }
 
     /**

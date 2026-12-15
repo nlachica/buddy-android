@@ -452,7 +452,7 @@ final class ChatHub {
 
     /**
      * "Check again" in a rule's chat (see Triggers.recheck): the user's own run, but over other people's messages, so
-     * without shell, files or web like a rule's.
+     * its tools are a rule run's.
      */
     String sendRecheck(Sessions.Session ses, String shown, String prompt) {
         return send(ses, shown, null, prompt, false, true);
@@ -726,7 +726,7 @@ final class ChatHub {
         return send(ses, text, files, prompt, scheduled, prompt != null && !scheduled);
     }
 
-    /** rule: a notification rule's run (someone else's message): no shell, files or web. */
+    /** rule: a notification rule's run (someone else's message): see ruleMode. */
     private String send(final Sessions.Session ses, String text, List<String> files, String prompt, boolean scheduled,
                         boolean rule) {
         return send(ses, text, files, prompt, scheduled, rule, null);
@@ -2478,12 +2478,12 @@ final class ChatHub {
      * The model to run. OpenCode's own default free model can take over 30 seconds to answer, so without
      * connected providers Buddy uses Big Pickle, which answers in seconds.
      */
-    /** The helper's mode for a chat's run: "1" with Linux tools, "0" without. */
     /** What the helper is told for a notification rule's run: the rules screen's switch decides, not the chat's setting. */
     static String ruleMode(boolean files) {
         return files ? "rulefiles" : "rule";
     }
 
+    /** The helper's mode for a chat's run: "1" with Linux tools, "0" without. */
     private static String devArg(Sessions.Session ses) {
         return ses.dev ? "1" : "0";
     }

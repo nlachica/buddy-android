@@ -623,13 +623,13 @@ final class Tools {
                     + "\", message: what you want from them.");
         }
         if (Helpers.works(svc, McpServer.CALLER_CHAT.get())) { // a working helper works like its chat, but for the chat's own things
-            if (WORKER_NO.contains(name)) return text(Helpers.refuse("\"" + name + "\" is for the chat the user talks to"));
+            if (helperRefused(name, true)) return text(Helpers.refuse("\"" + name + "\" is for the chat the user talks to"));
             if ("ask".equals(name)) return text("NO ANSWER: " + Helpers.refuse("asking the user"));
             // (the phone's own screen is the user's and the chat's: a working helper uses a hidden one, or none)
             if (SCREEN.contains(name) && !Background.on(svc, McpServer.CALLER_CHAT.get()))
                 return text(Helpers.refuse("you have no phone screen, only the browser_* tools"));
         } else if (Helpers.is(svc, McpServer.CALLER_CHAT.get())) { // a helper only looks things up, by itself (see Helpers)
-            if (HELPER_NO.contains(name)) return text(Helpers.refuse("\"" + name + "\" is for the chat the user talks to"));
+            if (helperRefused(name, false)) return text(Helpers.refuse("\"" + name + "\" is for the chat the user talks to"));
             if ("confirm".equals(name)) return text("DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things"));
             if ("ask".equals(name)) return text("NO ANSWER: " + Helpers.refuse("asking the user"));
             if (SCREEN.contains(name) && !Background.on(svc, McpServer.CALLER_CHAT.get()))
@@ -681,7 +681,7 @@ final class Tools {
             if (locked != null) return text(locked);
         }
         if (SCREEN.contains(name) && !background() && Triggers.locked(svc)) {
-            return text(Browser.available(svc) && !ruleRun()
+            return text(Browser.available(svc) && !outsideRun()
                     ? "Phone is locked: only notification replies and the background browser work until the user unlocks. "
                     + "For web pages use the browser_* tools; for anything else, tell the user to unlock the phone."
                     : "Phone is locked: only notification replies work until the user unlocks. Tell the user to unlock "
@@ -705,7 +705,7 @@ final class Tools {
         String step = activity(name, a);
         if (step != null) svc.showActivity(step, pictureKey());
         if (ACTIONS.contains(name)) svc.runOnMain(() -> svc.marks().clear()); // the screen is about to change
-        if (PhoneTools.NAMES.contains(name)) return phone.call(name, a, ruleRun());
+        if (PhoneTools.NAMES.contains(name)) return phone.call(name, a, outsideRun());
         switch (name) {
             case "read_screen": return text(readScreen());
             case "tap": return text(tap(a, false));
@@ -793,12 +793,12 @@ final class Tools {
                 return text(pointOut(a));
             case "buddy_settings":
                 if (Flavor.FDROID) return text("Not available in this build.");
-                if (ruleRun()) return text("Not available in a notification rule's run. Tell the user what's needed instead.");
+                if (outsideRun()) return text("Not available in a notification rule's run. Tell the user what's needed instead.");
                 return text(settings.call(a));
             case "update_buddy":
             case "install_apk":
             case "wait_for_install":
-                if (ruleRun()) return text("Not available in a notification rule's run. Tell the user what's needed instead.");
+                if (outsideRun()) return text("Not available in a notification rule's run. Tell the user what's needed instead.");
                 return text(installs(name, a));
             case "add_notification_rule": return text(addRule(a));
             case "schedule_message":
@@ -896,7 +896,7 @@ final class Tools {
     /** phone_shell (issue #22): a command line on the phone itself, through background mode's helper. */
     private String phoneShell(JSONObject a) throws Exception {
         String chat = McpServer.CALLER_CHAT.get();
-        if (ruleRun()) return "Not available in a notification rule's run. Tell the user what's needed instead.";
+        if (outsideRun()) return "Not available in a notification rule's run. Tell the user what's needed instead.";
         if (!Prefs.phoneShell(svc) || !Background.setUp(svc)) {
             return "Phone commands are off. Only the user turns them on: Settings → Background mode → Phone commands "
                     + "(background mode has to be set up there first). Tell them that if the task needs it; otherwise "
@@ -1096,6 +1096,7 @@ final class Tools {
     /** What a working helper (which works like its chat, see Helpers) still may not: what belongs to the chat itself. */
     private static final java.util.Set<String> WORKER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
             "team", "team_change", "team_start", "schedule_message", "add_notification_rule", "cancel_scheduled", "update_buddy",
+            "buddy_settings",
             // (what opens on the user's own screen or reaches the user: the installer, the camera, the share sheet)
             "install_apk", "wait_for_install", "take_photo", "share", "notify", "point_out", "reply_notification"));
 
@@ -1105,6 +1106,11 @@ final class Tools {
             "add_notification_rule",
             "cancel_scheduled", "notify", "share", "reply_notification", "point_out", "add_calendar_event", "set_alarm",
             "set_timer", "take_photo", "clipboard_write", "save_to_downloads"));
+
+    /** Is this tool refused to a helper, working (like its chat) or looking only? Asked for helpers only. */
+    static boolean helperRefused(String name, boolean works) {
+        return (works ? WORKER_NO : HELPER_NO).contains(name);
+    }
 
     /** Tools that act on the screen: the point_out marks go first, as the screen is about to change. */
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
@@ -1138,6 +1144,11 @@ final class Tools {
     /** The calling chat is a notification rule's run (see Triggers.ruleRun). */
     private boolean ruleRun() {
         return Triggers.ruleRun(McpServer.CALLER_CHAT.get());
+    }
+
+    /** The calling chat reads other people's words: a rule's run, or its "Check again". */
+    private boolean outsideRun() {
+        return Triggers.outsideRun(McpServer.CALLER_CHAT.get());
     }
 
     /** The app's mode for this call: a rule's run gets no Trust (it works for someone else's message). */
@@ -1922,7 +1933,7 @@ final class Tools {
     /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
     private String openUrlChecked(String url) throws Exception {
         // a rule's run works for someone else's message: a link could carry the user's data away
-        if (ruleRun() && !Guard.takeApproval(false, url)) {
+        if (outsideRun() && !Guard.takeApproval(false, url)) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_open_url, url), false);
             if (!answer.startsWith("APPROVED")) return "Not opened. " + answer;
         }
@@ -1931,7 +1942,7 @@ final class Tools {
 
     /** run_on_computer: a command on one of the user's computers, after their OK (see Computers). */
     private String runOnComputer(JSONObject a) throws Exception {
-        if (ruleRun()) return "Not run: a notification rule's run can't use the user's computers.";
+        if (outsideRun()) return "Not run: a notification rule's run can't use the user's computers.";
         Computers.Computer m = Computers.find(svc, a.optString("computer"));
         if (m == null) {
             String all = Computers.names(svc);
@@ -1973,7 +1984,7 @@ final class Tools {
             case "noted":
                 return Routines.noted(noteKey());
             case "save": {
-                if (ruleRun()) return "Not saved: a notification rule's run can't save routines; only the user's own chats can.";
+                if (outsideRun()) return "Not saved: a notification rule's run can't save routines; only the user's own chats can.";
                 JSONArray steps = a.optJSONArray("steps");
                 String wrong = Routines.save(svc, a.optString("name"), a.optString("about"), steps, a.optBoolean("replace"));
                 if (wrong != null) return "Not saved. " + wrong;
@@ -3115,7 +3126,7 @@ final class Tools {
     private String addRule(JSONObject a) throws Exception {
         String chat = McpServer.CALLER_CHAT.get();
         if (chat == null) return "Only in Buddy's own chats: the rule brings its notifications into the chat it was added from.";
-        if (ruleRun()) return "Not available in a notification rule's run.";
+        if (outsideRun()) return "Not available in a notification rule's run.";
         if (Helpers.is(svc, chat)) return "Not for a sub-agent.";
         Sessions.Session ses = ChatHub.get(svc).sessions.find(chat);
         if (ses == null) return "This chat is gone.";
@@ -3421,7 +3432,7 @@ final class Tools {
 
     /** Installs go through background mode's helper, with Buddy's card in place of Android's dialog (the user's switch). */
     private boolean quietInstalls() {
-        return !ruleRun() && Prefs.quietInstall(svc) && Background.setUp(svc) && Background.alive(svc);
+        return !outsideRun() && Prefs.quietInstall(svc) && Background.setUp(svc) && Background.alive(svc);
     }
 
     /**

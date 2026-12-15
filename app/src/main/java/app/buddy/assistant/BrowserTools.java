@@ -105,7 +105,7 @@ final class BrowserTools {
     /** A browser tool call (tool thread): text, or for browser_screenshot an image. */
     JSONObject call(String name, JSONObject a) throws Exception {
         String chat = McpServer.CALLER_CHAT.get();
-        if (Triggers.ruleRun(chat)) {
+        if (Triggers.outsideRun(chat)) {
             // a rule's run works for someone else's message: a page could carry the user's data away
             return text("The background browser isn't available in a notification rule's run.");
         }
