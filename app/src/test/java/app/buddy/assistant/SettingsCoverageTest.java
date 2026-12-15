@@ -747,6 +747,29 @@ public class SettingsCoverageTest {
     }
 
     @Test
+    public void aChatWithMessagesGoesBackToTheOwnFolderItHadAndIsToldTheChatAgain() throws Exception {
+        Sessions.Session ses = new Sessions.Session("c1", "claude");
+        ses.messages.add(new Sessions.Msg(Bubble.Kind.USER, "make a game"));
+        ses.folder = ses.madeFolder = "chats/make-a-game";
+        ses.ownFolder = true;
+        SettingsTool.Setting s = SettingsTool.chatFolder("c1", () -> ses, "flappy"::equals, rel -> {
+            ChatHub.toFolder(ses, rel); // what ChatHub.setFolder and setOwnFolder do to the chat
+            return null;
+        }, () -> {
+            ChatHub.toOwnFolder(ses);
+            return null;
+        });
+        edit(s, "work/flappy", APPROVE);
+        assertEquals("flappy", ses.folder);
+        assertTrue(ses.reseed && !ses.ownFolder);
+        ses.reseed = false; // (the next run told it)
+        edit(s, "own", APPROVE);
+        assertEquals("chats/make-a-game", ses.folder);
+        assertEquals("own", s.get());
+        assertTrue(ses.reseed && ses.ownFolder && !ses.wantsOwn);
+    }
+
+    @Test
     public void autoAgentsTicksWhatIsNamed() throws Exception {
         Sessions.Session ses = new Sessions.Session("c1", "opencode");
         SettingsTool.Setting s = SettingsTool.autoAgents("c1", () -> ses, (g, on) -> {

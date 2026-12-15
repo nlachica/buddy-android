@@ -1929,12 +1929,17 @@ final class ChatHub {
         if (f.equals(ses.folder) && !(f.isEmpty() && ses.wantsOwn)) return null;
         if (ses.running) return app.getString(R.string.chat_folder_busy);
         leaveOwn(ses);
-        ses.folder = f;
-        ses.ownFolder = ses.wantsOwn = false; // the user's choice: a project, or the whole workspace
-        if (!ses.messages.isEmpty()) ses.reseed = true;
+        toFolder(ses, f);
         sessions.save(ses);
         changed();
         return null;
+    }
+
+    /** setFolder's change to the chat (apart, so a test runs it without the hub, 038). */
+    static void toFolder(Sessions.Session ses, String f) {
+        ses.folder = f;
+        ses.ownFolder = ses.wantsOwn = false; // the user's choice: a project, or the whole workspace
+        if (!ses.messages.isEmpty()) ses.reseed = true;
     }
 
     /**
@@ -1957,6 +1962,14 @@ final class ChatHub {
     String setOwnFolder(Sessions.Session ses) {
         if (ses.ownFolder || (ses.wantsOwn && ses.folder.isEmpty())) return null;
         if (ses.running) return app.getString(R.string.chat_folder_busy);
+        toOwnFolder(ses);
+        sessions.save(ses);
+        changed();
+        return null;
+    }
+
+    /** setOwnFolder's change to the chat (apart, as toFolder is). */
+    static void toOwnFolder(Sessions.Session ses) {
         if (ses.messages.isEmpty()) {
             ses.folder = "";
             ses.wantsOwn = true;
