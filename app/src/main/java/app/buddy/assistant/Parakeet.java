@@ -535,14 +535,19 @@ final class Parakeet {
                 MicServer.levels = null;
                 MicServer.endCapture();
                 touch();
-                if (text.isEmpty()) l.onNothing(app.getString(R.string.dictation_no_speech));
-                else l.onFinal(text);
+                told(l, text, app.getString(R.string.dictation_no_speech));
             });
         } catch (Failed e) {
             main.post(() -> end(l, e.getMessage()));
         } catch (InterruptedException e) {
             main.post(() -> end(l, null));
         }
+    }
+
+    /** The recording's words to its listener; none is "nothing heard", not an error (a wake turn listens once more). */
+    static void told(Voice.Listener l, String text, String noSpeech) {
+        if (text.isEmpty()) l.onNothing(noSpeech);
+        else l.onFinal(text);
     }
 
     private static void add(List<String> said, String text) {

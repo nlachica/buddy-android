@@ -276,12 +276,7 @@ final class Voice {
         if (phoneCap == null) {
             // the recognizer records by itself: a wake turn's fed audio is let go, and the detector's recorder closed first
             // (two recorders on the microphone); if that one stays open the turn ends, the recognizer doesn't start
-            WakeWord.unfed();
-            if (!WakeWord.release()) {
-                finish();
-                l.onEnd(c.getString(R.string.dictation_mic_failed));
-                return;
-            }
+            if (!freeMicrophone(l, c.getString(R.string.dictation_mic_failed), WakeWord::unfed, WakeWord::release, Voice::finish)) return;
         }
         phonePartial = "";
         l.onStatus(phoneCap != null ? null : c.getString(R.string.voice_starting));
@@ -301,11 +296,9 @@ final class Voice {
             @Override
             public void onResults(Bundle b) {
                 if (phoneRun != run) return; // (abandoned: started again on its own microphone)
-                String t = best(b);
-                if ((t == null || t.trim().isEmpty()) && keepHeard && !phonePartial.trim().isEmpty()) t = phonePartial;
+                String t = best(b), said = phonePartial;
                 finish();
-                if (t != null && !t.trim().isEmpty()) l.onFinal(t.trim());
-                else l.onNothing(c.getString(R.string.voice_didnt_catch));
+                phoneResult(l, t, said, keepHeard, c.getString(R.string.voice_didnt_catch));
             }
 
             @Override
@@ -317,12 +310,8 @@ final class Voice {
                         && android.os.SystemClock.elapsedRealtime() - phoneStartedAt < 3000;
                 finish();
                 if (fedEarly) notReading(c);
-                if (keepHeard && !said.trim().isEmpty() && isNothing(error)) {
-                    l.onFinal(said.trim()); // (heard, then "no match" at the end of Buddy's audio: the words stand)
-                    return;
-                }
-                if (isNothing(error)) l.onNothing(c.getString(R.string.voice_didnt_catch));
-                else l.onEnd(error == SpeechRecognizer.ERROR_CLIENT ? null : c.getString(R.string.voice_error, error));
+                phoneFailure(l, error, said, keepHeard, c.getString(R.string.voice_didnt_catch),
+                        c.getString(R.string.voice_error, error));
             }
 
             @Override
@@ -377,6 +366,34 @@ final class Voice {
 
     private static long phoneReadyAt;
 
+    /** How a run of the phone's recognizer with a result ends. said: the last words heard, kept if keepHeard. */
+    static void phoneResult(Listener l, String result, String said, boolean keepHeard, String didntCatch) {
+        String t = (result == null || result.trim().isEmpty()) && keepHeard ? said : result;
+        if (t != null && !t.trim().isEmpty()) l.onFinal(t.trim());
+        else l.onNothing(didntCatch);
+    }
+
+    /** How a failed run ends: kept words stand, silence is "nothing" (a wake turn listens once more), the rest ends it. */
+    static void phoneFailure(Listener l, int error, String said, boolean keepHeard, String didntCatch, String failed) {
+        // (heard, then "no match" at the end of Buddy's audio: the words stand)
+        if (keepHeard && !said.trim().isEmpty() && isNothing(error)) l.onFinal(said.trim());
+        else if (isNothing(error)) l.onNothing(didntCatch);
+        else l.onEnd(error == SpeechRecognizer.ERROR_CLIENT ? null : failed);
+    }
+
+    /**
+     * fork 032: before the recognizer records by itself, a wake turn's fed audio is let go (unfed) and the detector's
+     * recorder closed (release). One that stays open ends the turn: false, and the recognizer must not start.
+     */
+    static boolean freeMicrophone(Listener l, String failed, Runnable unfed, java.util.function.BooleanSupplier release,
+                                  Runnable finish) {
+        unfed.run();
+        if (release.getAsBoolean()) return true;
+        finish.run();
+        l.onEnd(failed);
+        return false;
+    }
+
     /**
      * Does the recognizer read Buddy's audio? Its pipe is tiny, so if nobody reads, Buddy's write
      * waits. Over 2 s waiting, counted only once the recognizer says it's ready (a cold start is no proof), means it
@@ -424,7 +441,12 @@ final class Voice {
 
     /** Buddy's audio for the phone's recognizer: Android 13+, unless it was found twice not to read it. */
     private static boolean ownAudio(Context c) {
-        return android.os.Build.VERSION.SDK_INT >= 33 && ownPrefs(c).getInt(recognizerId(c), 0) < 2;
+        return readsOwnAudio(android.os.Build.VERSION.SDK_INT, ownPrefs(c).getInt(recognizerId(c), 0));
+    }
+
+    /** failures: how often this recognizer was found not to read Buddy's audio (see notReading). */
+    static boolean readsOwnAudio(int sdk, int failures) {
+        return sdk >= 33 && failures < 2;
     }
 
     private static void notReading(Context c) {
