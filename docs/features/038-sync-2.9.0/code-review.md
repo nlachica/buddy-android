@@ -186,3 +186,13 @@ F22: fixed in 82b9b29 - the value is "name (id)", compared and re-checked by it;
 (`SettingsCoverageTest`).
 F23: fixed in e1a1398 - the folder changes of `setFolder` and `setOwnFolder` are `toFolder` and `toOwnFolder`; the test
 takes a chat with messages to a project and back through them and checks the path and the reseed.
+
+## Round 6 - Code Reviewer (gpt-6.3-astra)
+
+Reviewed `main...f82d07d`, the fork changes against `v2.9.0` and the fixes for F21–F23. F22 and F23 are resolved. F21 now covers normal completion. Java paths are relative to `app/src/main/java/app/buddy/assistant/`.
+
+F24 [major] A late rule process can still take a Linux-off chat's follow-up after a timeout - `ChatHub.java:945-963,1002-1013,2221-2225,2366-2369,2534-2545`, `Triggers.java:333-345,449-450`, `Helper.java:118-125`. The watchdog marks the chat idle without stopping the helper or draining its notes. This clears the rule or recheck marker while the helper still has its run token. A delayed init or assistant event marks the chat running again without restoring the marker. In a JVM simulation of those transitions with a queued follow-up, `takesNotes` changed from false to true. After the late result, `dev=false`, `liveInput=true` and `turnEndNotes` returned the follow-up for delivery to the original process, which can still have the shell. The same marker is missing for a surviving helper after Buddy reloads its token (`McpServer.java:71-103`). -> Keep the rule restriction tied to the helper's lifetime, including restored runs, or invalidate the old run and ignore its late events before clearing the restriction. Test a timeout followed by a late init, tool result and turn result. The queued message must reach only a fresh ordinary run or return to the message box.
+
+CI run 49662127460 passed on `f82d07d`, including phone and watch unit tests, both APK builds and F-Droid reproducibility. Locally, 166 helper cases and 261 targeted JUnit tests passed on JDK 17 with Android and watch stubs. Verified upstream ancestry, version 2.9.0-fork.1 (497), no conflict markers, the overlap decisions, the wake battery gate and the fork update source. Phone and watch hardware were not exercised.
+
+VERDICT: REVISE
