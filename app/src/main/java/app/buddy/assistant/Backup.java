@@ -76,6 +76,7 @@ final class Backup {
             "ssh_server", "remote_session", "codex_remote", "mcp_servers", "ask_new_apps", "tailnet_tools", "outside_background",
             "sms_codes", // (whether sms_list shows codes in messages)
             "bg_restart", // (Buddy switching Wireless debugging on by itself after a restart)
+            "rule_files", // (files and commands in notification rules' runs; on unless switched off)
             "bg_install")); // (installing apps without Android's dialog)
 
     private Backup() {
@@ -365,7 +366,7 @@ final class Backup {
      * notification rules that differ from this phone's arrive paused: both act without asking, so they start with
      * the user's own OK here.
      */
-    private static java.util.Map<String, Object> merge(Context c, java.util.Map<String, Object> backup, java.util.Map<String, ?> mine) {
+    static java.util.Map<String, Object> merge(Context c, java.util.Map<String, Object> backup, java.util.Map<String, ?> mine) {
         java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
         for (java.util.Map.Entry<String, Object> e : backup.entrySet()) {
             String k = e.getKey();
@@ -397,6 +398,8 @@ final class Backup {
                 out.put("guard_ask", myAsk);
             }
         } else if (myAsk != null && ask == null) out.put("guard_ask", myAsk);
+        // it is on by default, so a new phone has nothing of its own to stay: a backup's "off" still holds
+        if (Boolean.FALSE.equals(backup.get("rule_files"))) out.put("rule_files", false);
         Object rules = backup.get("rules");
         if (rules != null && !rules.equals(mine.get("rules")) && !"[]".equals(rules)) out.put("rules_on", false);
         return out;
