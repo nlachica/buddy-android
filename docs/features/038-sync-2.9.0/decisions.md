@@ -250,3 +250,8 @@ finishes the remaining plan steps and answers Round 3 findings F1-F13.
   of its own would need every language.
 - By: Coder (claude-sonnet-5-5)
 
+
+## 2026-12-15 15:45 Code loop ended without APPROVE (orchestrator)
+Second loop: six review rounds in all, findings 13 -> 7 -> 3 -> 1, CI green on every round. The last, F24 (a timed-out
+rule process can still take a Linux-off chat's follow-up), is real and accepted as stated, no dispute. One coder run
+fixes it with a test; the reviewer then looks only at `git diff 6a3b4c72ad7d85b8b93e86ae75900f2642a7be48..HEAD`.
