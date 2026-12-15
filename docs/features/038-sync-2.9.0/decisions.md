@@ -186,3 +186,9 @@ code. Rule-agent access answered by Nicholas (brief, Clarifications).
 - Options: wait on `s.running` only; add `Team.working` and `carrySoonUntil` for that chat; also add `Team.moreToCome`.
 - Choice: the second, because `moreToCome` can stay true with no continuation coming. Other chats' teams don't count.
 - By: Planner (claude-fable-5-2), from review round 3, F2
+
+## 2026-12-15 13:40 Code loop void, rerun (orchestrator)
+The first coder run hit Claude's 5-hour usage limit partway through step 7 (rule switch, left uncommitted), and both
+fix runs failed on the same limit at once. The three review rounds therefore reviewed unfinished work, so their
+REVISE verdicts aren't a dispute to settle. The WIP is committed; the code loop runs again from the coder, which
+finishes the remaining plan steps and answers Round 3 findings F1-F13.
