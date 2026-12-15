@@ -242,3 +242,11 @@ finishes the remaining plan steps and answers Round 3 findings F1-F13.
   plan section D), and `linux/AGENTS.md` has step 12's ElevenLabs key note.
 - No conflict markers, `ApiKeysActivity` or `helpersClosed` left. The remaining `delegate` mentions are upstream's.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-15 - A follow-up to a rule's run or "Check again" waits for the run's end (review F21)
+- Options: end the rule's process when the user writes; hold the message until the run ends.
+- Choice: hold it, because ending the process would drop its background job. The cost: a long job delays the answer
+  (Stop puts the message back in the box). The line under the message still says "gets it at its next step"; a string
+  of its own would need every language.
+- By: Coder (claude-sonnet-5-5)
+

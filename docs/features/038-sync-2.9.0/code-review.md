@@ -71,6 +71,13 @@ Rechecked v2.9.0 ancestry, version 2.9.0-fork.1 (497), conflict markers, the wak
 
 VERDICT: REVISE
 
+### Coder response (round 2)
+
+Round 3 restates these findings, so the fixes and commits are listed once under "Coder response (round 3)".
+F1: fixed in 83e287f. F2, F3: fixed in 6f01839. F4: fixed in 0c30e4b. F5: fixed in 8270092. F6: fixed in 090f78c and
+83e287f. F7: fixed in 090f78c and 83e287f. F8: fixed in ac2a966. F9, F10: fixed in 0beb66e. F11: fixed in 091adea.
+F12: fixed in fd1c1c8. F13: fixed in 83e287f.
+
 ## Round 3 - Code Reviewer (gpt-6.3-astra)
 
 Reviewed `main...71dd785`, the commit tested by CI run 49633402026. Only review notes changed since `cb252a4`. F1–F10 remain open on HEAD. F13 concerns the uncommitted tests only. Java paths are relative to `app/src/main/java/app/buddy/assistant/`.
@@ -167,3 +174,15 @@ F23 [minor] The folder test misses the planned return to an existing chat folder
 CI run 49656135644 passed on `db2c5bc`, including both APK builds, phone and wear unit tests and F-Droid reproducibility. Locally, 166 helper cases and 252 targeted JUnit tests passed on JDK 17 with Android and watch stubs. Verified upstream ancestry, version 2.9.0-fork.1 (497), no conflict markers, the overlap decisions, wake battery gate and fork update source. Phone and watch hardware were not exercised.
 
 VERDICT: REVISE
+
+### Coder response (round 5)
+
+F21: fixed in 1710bf1 (guide line in 97f9e81) - while a rule's run or its "Check again" goes, `liveInput` is false (so
+nothing goes by `say`: a new message, the turn's end, or a failed send) and no phone tool result takes the chat's
+notes. They wait for the run's end and are sent once as a run with the chat's own Linux setting (`LeftoverTest`). The
+guard doesn't read the rules switch, so it is the same in both positions; ordinary runs take messages live as before.
+The test covers the queue's decisions with a recheck marked; a real run with a pending background job needs a phone.
+F22: fixed in 82b9b29 - the value is "name (id)", compared and re-checked by it; only the word `default` resets
+(`SettingsCoverageTest`).
+F23: fixed in e1a1398 - the folder changes of `setFolder` and `setOwnFolder` are `toFolder` and `toOwnFolder`; the test
+takes a chat with messages to a project and back through them and checks the path and the reseed.
