@@ -226,3 +226,11 @@ switched off. It calls `boxLimitedNotes` in the watchdog's place: `failRun`'s on
 only, as the rest of `failRun` needs a phone. The late-init path through `onEvent` is not tested for the same reason.
 Tests here (JDK 17, local Android stubs): 434 run, the same 2 fail on missing stub methods; `OnnxWakeEngineTest` and
 `WakeIdleTest` not run. Gradle, APK builds and F-Droid check: CI-only.
+
+## Round 8 - Code Reviewer (gpt-6.3-astra)
+
+Reviewed only `eeaf3918f0dcfd83d1251a999d1caa0102733e6f..9883d81` for F24. F24 is resolved. No blockers or major findings remain in scope.
+
+All 15 tests in `LeftoverTest` and `OutsideRunTest` passed on JDK 17 with Android stubs. A separate JVM check called `failRun` and passed late `result` and `buddy_done` events through `ChatHub.onEvent`, with and without a late `init`. For both rule runs and Check again, two queued notes returned once, in order, after the existing draft. The next run had no notes to take. Ordinary timeouts kept their queue. No device or full Gradle build was run.
+
+VERDICT: APPROVE
