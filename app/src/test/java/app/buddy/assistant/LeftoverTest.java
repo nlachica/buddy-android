@@ -138,4 +138,34 @@ public class LeftoverTest {
         assertTrue(x.notes.isEmpty());
         assertNull(ChatHub.turnEndNotes(x));
     }
+
+    /** 038: a limit error with a correction queued on Auto: the next agent gets it once, in its first prompt. */
+    @Test public void aFailedAutoTurnKeepsTheNotesForWhoTakesOver() {
+        Sessions.Session x = s(true, "failed");
+        x.turnOver = true;
+        x.autoRun = true;
+        x.autoPrompt = "do the thing";
+        x.notes.add("no, the other thing");
+        assertFalse(ChatHub.liveInput(x)); // nothing goes to the failed agent, at its turn's end or later
+        assertNull(ChatHub.turnEndNotes(x));
+        assertEquals(1, x.notes.size());
+
+        assertNull(ChatHub.endNotes(x, true));
+        assertTrue(x.notes.isEmpty());
+        assertEquals(x.autoPrompt.indexOf("no, the other thing"), x.autoPrompt.lastIndexOf("no, the other thing"));
+        assertTrue(x.autoPrompt, x.autoPrompt.startsWith("do the thing") && x.autoPrompt.contains("no, the other thing"));
+        assertNull(ChatHub.endNotes(x, true)); // only once
+    }
+
+    @Test public void notesAreSentAsATurnWhenNobodyTakesOver() {
+        Sessions.Session x = s(true, "failed");
+        x.turnOver = true;
+        assertTrue(ChatHub.liveInput(x)); // not on Auto: as before
+        x.notes.add("a");
+        x.notes.add("b");
+        x.autoPrompt = "p";
+        assertEquals("a\nb", ChatHub.endNotes(x, false));
+        assertEquals("p", x.autoPrompt);
+        assertTrue(x.notes.isEmpty());
+    }
 }

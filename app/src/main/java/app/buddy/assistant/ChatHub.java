@@ -2398,15 +2398,9 @@ final class ChatHub {
                         if (ses.parent.isEmpty()) flash(ses, ses.lastReply);
                     }
                     // what the user added but the agent never got (it made no phone action since): send it now
-                    String left;
-                    synchronized (ses.notes) {
-                        left = ses.notes.isEmpty() ? null : android.text.TextUtils.join("\n", ses.notes);
-                        ses.notes.clear();
-                    }
-                    if (left != null && handed) { // Auto hands the message on: the next agent gets them with it
-                        ses.autoPrompt += "\n\n(The user added this while the other agent was working; if it asks something, answer it:) " + left;
-                        sessions.save(ses);
-                    } else if (left != null) { // (a stopped chat's go back to its message box: see leftover)
+                    String left = endNotes(ses, handed);
+                    if (handed) sessions.save(ses); // (Auto hands the message on: the next agent gets them with it)
+                    if (left != null) { // (a stopped chat's go back to its message box: see leftover)
                         final String msg = left;
                         // keep this post BEFORE the changed() below with no changed() in between: the watch link
                         // (WatchLink) decides a run is over in a post of its own from onChatsChanged, and relies on
@@ -2499,9 +2493,28 @@ final class ChatHub {
                 ? "opencode/big-pickle" : "";
     }
 
-    /** The agent's turn is over, its process lives on, and the user hasn't stopped it: a message can go to it live. */
+    /**
+     * The agent's turn is over, its process lives on, and the user hasn't stopped it: a message can go to it live. Not
+     * after a failed turn on Auto (038): the run's end decides who takes over, and the message goes to that one.
+     */
     static boolean liveInput(Sessions.Session ses) {
-        return ses.running && ses.turnOver && !"stopped".equals(ses.outcome);
+        return ses.running && ses.turnOver && !"stopped".equals(ses.outcome)
+                && !(ses.autoRun && "failed".equals(ses.outcome));
+    }
+
+    /**
+     * At a run's end: the notes the agent never got, cleared. handed (Auto passes the message on): they go with what the
+     * next agent is told, and null; else they are returned, to be sent as a new turn (see leftover).
+     */
+    static String endNotes(Sessions.Session ses, boolean handed) {
+        String left;
+        synchronized (ses.notes) {
+            left = ses.notes.isEmpty() ? null : String.join("\n", ses.notes);
+            ses.notes.clear();
+        }
+        if (left == null || !handed) return left;
+        ses.autoPrompt += "\n\n(The user added this while the other agent was working; if it asks something, answer it:) " + left;
+        return null;
     }
 
     /** At a turn's end: the notes the agent never took, joined and cleared, if they can go live; else null. */
