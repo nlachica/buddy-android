@@ -821,7 +821,8 @@ run_claude() {
   # what it imports, and not the workspace's settings or memory. So: the imports come with the system prompt (L1 in every
   # folder, not in a phone-only rule run; AGENTS.md where Claude doesn't load it), one --settings is the workspace's
   # merged with ours, and the memory is one for every folder. claudeMdExcludes keeps L1 from loading a second time in
-  # the workspace; a rule run also sends its own prompt, not the one a resumed conversation began with.
+  # the workspace; a rule run (either mode) sends its own prompt, not the one a resumed conversation began with, and
+  # leaves none behind for the next ordinary turn.
   local sys=$SYSTEM ws='{}' excl mem settings
   if [ "$CWD" != "$W" ]; then
     [ -s "$W/AGENTS.md" ] && sys="$sys
@@ -841,7 +842,7 @@ $L1TEXT"
     --mcp-config "$mcp" --strict-mcp-config
     --allowedTools "${tools[@]}" "${deny[@]}"
     --append-system-prompt "$sys")
-  [ "$DEV" = rule ] && claude --help 2>&1 | grep -q -- '--system-prompt-snapshot' && args+=(--system-prompt-snapshot off)
+  [ "$RULE" = 1 ] && claude --help 2>&1 | grep -q -- '--system-prompt-snapshot' && args+=(--system-prompt-snapshot off)
   [ -s "$S/claude-session" ] && args+=(--resume "$(cat "$S/claude-session")")
   [ -n "${MODEL:-}" ] && args+=(--model "${SVCM:-$MODEL}")
   [ -n "${EFFORT:-}" ] && args+=(--effort "$EFFORT")

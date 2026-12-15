@@ -574,21 +574,24 @@ as_agent wsgrok grok 0 ""; expect folder-grok-workspace both
 for a in grok copilot vibe muse opencode pi; do as_agent "l1off$a" "$a" rule proj; expect "rule-no-l1-$a" no_l1; done
 
 # Switch off, one chat: an ordinary turn, a phone-only rule run that resumes it, an ordinary turn again
-claude_turn() { # claude_turn <with L1: yes|no>
+claude_turn() { # claude_turn <with L1: yes|no> [files]: a rule's turn ("no", or "files") sends its own prompt
   local want='contains("L1MARK")' snap='index("--system-prompt-snapshot") == null'
-  if [ "$1" = no ]; then
-    want='contains("L1MARK") | not' snap='.[index("--system-prompt-snapshot") + 1] == "off"'
-  fi
+  [ "$1" = no ] && want='contains("L1MARK") | not'
+  [ "$1" = no ] || [ -n "${2:-}" ] && snap='.[index("--system-prompt-snapshot") + 1] == "off"'
   args_are '(.[index("--append-system-prompt") + 1] | '"$want"') and ('"$snap"')
     and (.[index("--settings") + 1] | fromjson | .claudeMdExcludes == ["'"$WK"'/vault/L1.md"])'
 }
-resumed() { claude_turn "$1" && args_are '.[index("--resume") + 1] == "abc"'; }
+resumed() { claude_turn "$@" && args_are '.[index("--resume") + 1] == "abc"'; }
 i=0
 for f in proj ""; do
   i=$((i + 1))
   as_agent "seq$i" claude 0 "$f"; expect "rule-seq-$i-claude-before" claude_turn yes
   as_agent "seq$i" claude rule "$f"; expect "rule-seq-$i-claude-rule" resumed no
   as_agent "seq$i" claude 0 "$f"; expect "rule-seq-$i-claude-after" resumed yes
+  # with files and commands, after an ordinary turn and as the chat's first
+  as_agent "seq$i" claude rulefiles "$f"; expect "rule-seq-$i-claude-files" resumed yes files
+  as_agent "fseq$i" claude rulefiles "$f"; expect "rule-seq-$i-claude-files-first" claude_turn yes files
+  as_agent "fseq$i" claude 0 "$f"; expect "rule-seq-$i-claude-files-then" resumed yes
 done
 lite_file() { jq -r '.instructions[0]' "$H/cap-oc" 2>/dev/null; }
 lite_l1() { # lite_l1 <yes|no>: the instruction file the config selects holds L1 or not, and never AGENTS.md
