@@ -61,7 +61,7 @@ final class ReadQueue {
         /** The phone is still speaking a reading. */
         boolean phoneBusy();
 
-        /** ChatGPT's voice on the phone (its own fallback to the phone's voice); not waited for. */
+        /** ChatGPT's or ElevenLabs' voice on the phone (with the phone's voice as its fallback); not waited for. */
         void here(String text);
 
         /** The sentence said before the first reading read on the phone instead. */
@@ -70,11 +70,13 @@ final class ReadQueue {
 
     private static final class Item {
         final String text;
-        final boolean chatgpt, quiet;
+        final boolean chatgpt, own, quiet;
 
-        Item(String text, boolean chatgpt, boolean quiet) {
+        /** chatgpt: its audio goes to a watch too. own: the picked voice plays on the phone by itself (see Out.here). */
+        Item(String text, boolean chatgpt, boolean own, boolean quiet) {
             this.text = text;
             this.chatgpt = chatgpt;
+            this.own = own;
             this.quiet = quiet;
         }
     }
@@ -141,7 +143,11 @@ final class ReadQueue {
     }
 
     void speak(String text, boolean chatgpt, boolean quiet) {
-        fifo.add(new Item(text, chatgpt, quiet));
+        speak(text, chatgpt, chatgpt, quiet);
+    }
+
+    void speak(String text, boolean chatgpt, boolean own, boolean quiet) {
+        fifo.add(new Item(text, chatgpt, own, quiet));
         pump();
     }
 
@@ -214,9 +220,9 @@ final class ReadQueue {
         }
     }
 
-    /** The phone's own path, no notice: ChatGPT's voice is not waited for, the phone's voice is. */
+    /** The phone's own path, no notice: ChatGPT's or ElevenLabs' voice is not waited for, the phone's voice is. */
     private void quiet(Reading r) {
-        if (r.item.chatgpt) {
+        if (r.item.own) {
             out.here(r.item.text);
             end(r);
         } else {

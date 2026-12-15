@@ -381,4 +381,30 @@ public class ReadQueueTest {
         q.speak("a", false);
         assertEquals("[find]", f.log.toString());
     }
+
+    /** 038: ElevenLabs stays ElevenLabs when the reading goes to the phone (no watch: speaker or headset). */
+    @Test
+    public void aVoiceWithItsOwnPlayerIsUsedOnThePhone() {
+        f.watchWins = false;
+        q.speak("a", false, true, true);
+        assertEquals("[here a]", f.log.toString());
+        f.watchWins = true; // Auto would use a watch, but none answers
+        q.speak("b", false, true, true);
+        f.lastFind().accept(null);
+        assertEquals("[here a, find, here b]", f.log.toString());
+    }
+
+    @Test
+    public void aWatchGetsThePhoneVoiceForElevenLabs() {
+        q.speak("a", false, true, true);
+        f.lastFind().accept("w");
+        assertEquals("[find, open w, tts a]", f.log.toString());
+    }
+
+    @Test
+    public void thePhoneVoiceIsStillTheDefaultOnThePhone() {
+        f.watchWins = false;
+        q.speak("a", false, false, true);
+        assertEquals("[phone a]", f.log.toString());
+    }
 }

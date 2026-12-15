@@ -721,9 +721,14 @@ final class Voice {
         return "chatgpt".equals(Prefs.speechEngine(c)) && SetupState.planSignedIn(c, "codex");
     }
 
+    /** Whether replies are read in an ElevenLabs voice (the user's key). */
+    static boolean elevenVoice(Context c) {
+        return "elevenlabs".equals(Prefs.speechEngine(c)) && ElevenLabs.signedIn(c);
+    }
+
     /** Read on the phone: ElevenLabs' or ChatGPT's voice with the phone's as the fallback, or the phone's. */
     static void here(Context c, String clean) {
-        if ("elevenlabs".equals(Prefs.speechEngine(c)) && ElevenLabs.signedIn(c)) {
+        if (elevenVoice(c)) {
             final Context app = c.getApplicationContext();
             ElevenLabs.speak(app, clean, t -> { // the phone's voice if ElevenLabs' fails (its error shows)
                 SpeechPause.begin(app);
@@ -751,7 +756,7 @@ final class Voice {
         }
         appCtx = app;
         String wanted = wantedEngine(app);
-        if (tts != null && !java.util.Objects.equals(boundEngine, wanted)) {
+        if (tts != null && engineStale(boundEngine, wanted)) {
             // the phone's default engine changed (Marmalade picked after Buddy started, say): follow it now
             ttsGen++; // (its start callback, if still on its way, is about the engine we're dropping)
             try {
@@ -819,6 +824,11 @@ final class Voice {
             boundEngine = null;
             if (text != null) phoneSpeak(app, text);
         });
+    }
+
+    /** The running engine isn't the one to speak with any more (another one picked, or the pin cleared). */
+    static boolean engineStale(String bound, String wanted) {
+        return !java.util.Objects.equals(bound, wanted);
     }
 
     /** The engine Buddy should speak with: the one pinned in Settings, else the phone's default. */
@@ -1045,13 +1055,15 @@ final class Voice {
     static void routed(Context c, String text, CodexSpeech.Sink sink, Runnable done) {
         appCtx = c.getApplicationContext();
         Req r = new Req(text, sink, done, routedGen);
-        if (tts != null && ttsReady) {
+        // (a warm engine is used only if it is still the picked one, the picker's own sample included)
+        boolean warm = tts != null && !engineStale(boundEngine, wantedEngine(appCtx));
+        if (warm && ttsReady) {
             submitRouted(r);
-        } else if (ttsFailed && tts != null) {
+        } else if (warm && ttsFailed) {
             post(done);
         } else {
             routedPending = r;
-            phoneSpeak(c, null); // starts the engine; initPhoneTts then submits it
+            phoneSpeak(c, null); // starts (or changes) the engine; initPhoneTts then submits it
         }
     }
 
