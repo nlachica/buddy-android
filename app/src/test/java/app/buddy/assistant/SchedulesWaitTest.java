@@ -2,7 +2,6 @@ package app.buddy.assistant;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -29,11 +28,9 @@ public class SchedulesWaitTest {
     private final Map<String, Long> waiting = new LinkedHashMap<>();
     private final Map<String, String> because = new LinkedHashMap<>();
 
-    /** One look, as pump() makes it. */
+    /** One look, as pump() makes it, for the task's chat. */
     private Schedules.Due look(String key, boolean paused, boolean stopped, boolean online, long now) {
-        Sessions.Session s = Schedules.chat(all, key);
-        assertSame(b, s);
-        return Schedules.due(waiting, key, s.running, paused, stopped, online, now);
+        return Schedules.due(waiting, key, Schedules.atWork(all, b, now), paused, stopped, online, now);
     }
 
     @Test public void anotherChatAtWorkDoesNotHoldATaskUp() {
@@ -138,12 +135,68 @@ public class SchedulesWaitTest {
         assertTrue(because.isEmpty());
     }
 
-    @Test public void ownTeamAtWorkHoldsTheTaskLikeItsOwnRun() {
-        // own = the chat runs, a member of its team works, or its leader is about to carry on (carrySoonUntil)
+    private static Sessions.Session member(String id, String parent) {
+        Sessions.Session m = new Sessions.Session(id, "claude");
+        m.parent = parent;
+        m.member = id;
+        return m;
+    }
+
+    @Test public void aDueEventWaitsForItsOwnTeamAndTheLeadersContinuation() {
+        Sessions.Session mine = member("m", "b"), theirs = member("n", "a");
+        b.team = new Team();
+        a.team = new Team();
+        List<Sessions.Session> chats = Arrays.asList(a, b, mine, theirs);
+        // another chat that is busy, and its team, don't hold it up
+        a.running = true;
+        theirs.running = true;
+        a.carrySoonUntil = T0 + 4000;
+        assertFalse(Schedules.atWork(chats, b, T0));
+        // its own member works
+        mine.running = true;
+        because.put("b", "the charger is connected");
         waiting.put("b", T0 + H);
-        assertEquals(Schedules.Due.WAIT, Schedules.due(waiting, "b", true, false, false, true, T0 + 3 * H));
+        assertEquals(Schedules.Due.WAIT, Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0), false, false, true, T0));
+        // the member answered: the leader is about to carry on
+        mine.running = false;
+        b.carrySoonUntil = T0 + 4000;
+        assertEquals(Schedules.Due.WAIT,
+                Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0 + 1000), false, false, true, T0 + 1000));
+        // the leader's turn
+        b.carrySoonUntil = 0;
+        b.running = true;
+        assertEquals(Schedules.Due.WAIT,
+                Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0 + 3 * H), false, false, true, T0 + 3 * H));
         assertEquals(T0 + 4 * H, (long) waiting.get("b")); // its hour starts again
-        assertEquals(Schedules.Due.START, Schedules.due(waiting, "b", false, false, false, true, T0 + 3 * H));
+        b.running = false;
+        assertEquals(Schedules.Due.START,
+                Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0 + 3 * H), false, false, true, T0 + 3 * H));
+        assertEquals("the charger is connected", because.get("b"));
+    }
+
+    @Test public void aRefusedChargerRunAtACapOfOneIsRetriedWithItsReasonAndCountsOnce() {
+        android.content.Context c = FakePrefs.context();
+        b.schedule = new Schedules.Plan();
+        b.schedule.text = "check in";
+        b.schedule.cap = 1;
+        Schedules.Plan sent = b.schedule.copy();
+        assertTrue(Events.allowed(c, b));
+        Events.ran(c, b.id); // the first send counts
+        assertFalse(Events.allowed(c, b));
+        // refused as busy: given back, and it waits with its reason
+        assertEquals("b", Schedules.refused(c, b, null, sent, "the charger is connected", true, waiting, because, T0));
+        assertEquals(0, Events.runsToday(c, b.id));
+        assertEquals("the charger is connected", because.get("b"));
+        assertEquals(set("b|the charger is connected"), Schedules.kept(Collections.emptySet(), waiting, because, "b"));
+        assertEquals(Schedules.Due.START, look("b", false, false, true, T0 + 1000));
+        Events.ran(c, b.id); // the retry counts when it starts
+        assertEquals(1, Events.runsToday(c, b.id));
+        // edited meanwhile: nothing waits, and the count is still given back
+        because.clear();
+        b.schedule.text = "other";
+        assertEquals(null, Schedules.refused(c, b, null, sent, "the charger is connected", true, waiting, because, T0));
+        assertEquals(0, Events.runsToday(c, b.id));
+        assertTrue(waiting.isEmpty() && because.isEmpty());
     }
 
     @Test public void editingAScheduleEndsTheOldRunThatWaits() throws Exception {

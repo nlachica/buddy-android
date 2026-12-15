@@ -506,8 +506,7 @@ public final class Schedules extends BroadcastReceiver {
                         : !SetupState.signedIn(app, s.backend) ? app.getString(R.string.rules_log_not_signed_in, s.brainName())
                         : null;
                 if (skip == null) { // fork 027: see due()
-                    boolean own = s.running || Team.working(hub, s) || s.carrySoonUntil > now;
-                    Due d = due(waiting, key, own, svc.paused(), svc.controlRevoked() != null, online(), now);
+                    Due d = due(waiting, key, atWork(hub.sessions.all, s, now), svc.paused(), svc.controlRevoked() != null, online(), now);
                     if (d == Due.WAIT) continue;
                     if (d == Due.GIVE_UP) skip = app.getString(R.string.schedule_skip_busy);
                 }
@@ -528,6 +527,11 @@ public final class Schedules extends BroadcastReceiver {
         } finally {
             pumping = false;
         }
+    }
+
+    /** fork 027: is this chat at work: it runs, a member of its team does, or its leader is about to carry on? */
+    static boolean atWork(List<Sessions.Session> chats, Sessions.Session s, long now) {
+        return Team.working(chats, s) || s.carrySoonUntil > now;
     }
 
     /** fork 027: what one look at a due task does (see due). */
@@ -599,18 +603,30 @@ public final class Schedules extends BroadcastReceiver {
      * earlier run ends. event: what started it, put back, and its count for today given back (it counts when it starts).
      */
     private static void busy(Sessions.Session s, Later l, Plan plan, String event) {
-        if (event != null) Events.undo(app, s.id);
         ChatHub hub = ChatHub.get(app);
-        String key = retryKey(s, l, plan);
-        if (key == null || hub.sessions.find(s.id) != s) return; // changed or deleted meanwhile
+        String key = refused(app, s, l, plan, event, hub.sessions.find(s.id) == s, waiting, because,
+                SystemClock.elapsedRealtime());
+        if (key == null) return;
         if (l != null) { // taken out of its chat's later when sent
             s.later.add(l);
             hub.sessions.save(s);
         }
-        if (event != null) because.put(key, event);
-        waiting.put(key, SystemClock.elapsedRealtime() + WAIT_MS);
         keep(app, key);
         main.post(look);
+    }
+
+    /**
+     * fork 027: what a refused run leaves behind: today's count given back, and (there: its chat still exists), if the
+     * run is still wanted (see retryKey), it waits again with its event. Its key in waiting, or null.
+     */
+    static String refused(Context c, Sessions.Session s, Later l, Plan plan, String event, boolean there,
+                          Map<String, Long> waiting, Map<String, String> because, long now) {
+        if (event != null) Events.undo(c, s.id);
+        String key = retryKey(s, l, plan);
+        if (key == null || !there) return null; // changed or deleted meanwhile
+        if (event != null) because.put(key, event);
+        waiting.put(key, now + WAIT_MS);
+        return key;
     }
 
     /** fork 027: editing a chat's Schedule ends the run of the old one that waits (before the new one is armed). */
@@ -618,14 +634,6 @@ public final class Schedules extends BroadcastReceiver {
         waiting.remove(id);
         because.remove(id);
         keep(c, id);
-    }
-
-    /** fork 027: the chat a waiting key is for: "chat" (its Schedule) or "chat/message" (the agent's own message). */
-    static Sessions.Session chat(List<Sessions.Session> all, String key) {
-        int slash = key.indexOf('/');
-        String id = slash < 0 ? key : key.substring(0, slash);
-        for (Sessions.Session s : all) if (s.id.equals(id)) return s;
-        return null;
     }
 
     /**

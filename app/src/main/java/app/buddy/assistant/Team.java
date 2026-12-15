@@ -365,16 +365,24 @@ final class Team {
 
     /** Every member's chat of this chat, also of members that were removed meanwhile. */
     static List<Sessions.Session> all(ChatHub hub, String parent) {
+        return members(hub.sessions.all, parent);
+    }
+
+    private static List<Sessions.Session> members(List<Sessions.Session> chats, String parent) {
         List<Sessions.Session> l = new ArrayList<>();
-        for (Sessions.Session s : new ArrayList<>(hub.sessions.all)) if (parent.equals(s.parent) && !s.member.isEmpty()) l.add(s);
+        for (Sessions.Session s : new ArrayList<>(chats)) if (parent.equals(s.parent) && !s.member.isEmpty()) l.add(s);
         return l;
     }
 
     /** Whether the chat or one of its members works. */
     static boolean working(ChatHub hub, Sessions.Session parent) {
+        return working(hub.sessions.all, parent);
+    }
+
+    static boolean working(List<Sessions.Session> chats, Sessions.Session parent) {
         if (parent.running) return true;
         if (parent.team == null) return false;
-        for (Sessions.Session h : all(hub, parent.id)) if (h.running) return true;
+        for (Sessions.Session h : members(chats, parent.id)) if (h.running) return true;
         return false;
     }
 
