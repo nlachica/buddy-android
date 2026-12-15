@@ -201,3 +201,19 @@ finishes the remaining plan steps and answers Round 3 findings F1-F13.
   on a screen without a whole box; Claude Code's input box always has its two rules, and a scrolled box keeps both.
   `ClaudeDictationTest` is restored against `ClaudePrompt.text`.
 - By: Coder (claude-sonnet-5-5), from review F4
+
+## 2026-12-15 - `buddy_settings` coverage of 2.9.0 (plan step 12, review F8)
+- Screen walk: every setter a 2.9.0 screen has and a 2.3.19 one doesn't is in plan section I's table. Left out, each
+  because it isn't a setting with a value: adding a computer (needs the user's host and key exchange; `computer/<name>`
+  only lists and removes), how a computer asks, pairing a device (a QR code on the screen), ElevenLabs' browser
+  sign-in (`elevenlabs/key` takes a key file), the Add connection screen's tab, Storage's delete switches, and home
+  screen shortcuts.
+- `chat/<id>/team` is `on`/`off`: off keeps the team (refused while it works), on brings the last one back. Setting a
+  team up, and its members, stay on the chat's screen and the leader's own tool.
+- `auto_order` and `chat/<id>/auto_agents` take a comma-separated list; agents left out of `auto_order` follow in their
+  old order, and `auto_agents` needs at least one.
+- Cards kept in a Bypass chat, beyond 020's list: `other_devices`, `web_screens`, `quiet_install`, `rule_files`,
+  `assist_unlocked_only` (each lets someone else in or takes a guard away), and `elevenlabs/key` as every `/key`.
+- `quiet_install`, `debug_lock`, `mute_hidden` and `background_restart` turn on only once background mode is paired, and
+  `web_screens` only while `other_devices` is on, as their screens show them.
+- By: Coder (claude-sonnet-5-5)

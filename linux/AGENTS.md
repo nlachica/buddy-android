@@ -28,7 +28,8 @@ shows in Settings and every agent (Claude, Codex, OpenCode) gets it:
   it). One approval card. Not `~/.claude.json`: chats run with `--strict-mcp-config`, so servers there are ignored.
   Example: Composio is `mcp/composio`. Local stdio servers and plain CLIs (Bitwarden `bws`, Eight Sleep) can't go
   there; keep them as CLIs under `bin/`.
-- **API keys:** `buddy_settings` `service/<id>/key` with `key_file`. Every new key also goes into Bitwarden.
+- **API keys:** `buddy_settings` `service/<id>/key` (ElevenLabs: `elevenlabs/key`) with `key_file`. Every new key also
+  goes into Bitwarden.
 - **Skills:** a folder with `SKILL.md` in `~/.agents/skills/<name>` (Buddy links it into Claude Code). Links in
   there must be relative: Buddy reads the folder from Android, where `/root/...` paths don't resolve. Don't install
   skills only into `~/.claude/skills` or as user-scope Claude plugins; a plugin with hooks stays scoped (`pipe

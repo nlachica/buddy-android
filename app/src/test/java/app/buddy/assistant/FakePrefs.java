@@ -17,6 +17,11 @@ final class FakePrefs {
         final Map<String, SharedPreferences> files = new HashMap<>();
         return new ContextWrapper(null) {
             @Override
+            public Context getApplicationContext() {
+                return this; // (the Android stub's answers null)
+            }
+
+            @Override
             public SharedPreferences getSharedPreferences(String name, int mode) {
                 return files.computeIfAbsent(name, n -> prefs());
             }

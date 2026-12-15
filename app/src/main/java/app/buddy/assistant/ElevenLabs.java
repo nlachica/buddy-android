@@ -37,7 +37,7 @@ final class ElevenLabs {
     private ElevenLabs() {
     }
 
-    private static final String KEY = "elevenlabs_key";
+    static final String KEY = "elevenlabs_key";
     private static final String API = "https://api.elevenlabs.io";
     /** Fast, made for reading as it comes, and multilingual (32 languages). */
     private static final String MODEL = "eleven_flash_v2_5";

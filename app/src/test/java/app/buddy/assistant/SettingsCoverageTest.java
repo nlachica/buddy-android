@@ -578,4 +578,225 @@ public class SettingsCoverageTest {
         assertTrue(r, r.contains("changed while the card was open"));
         assertEquals(0, sets.get());
     }
+
+    // ---------------------------------------------------------------- 038: official Buddy 2.9.0's settings
+
+    private static SettingsTool.Setting of(List<SettingsTool.Setting> l, String name) {
+        return l.stream().filter(x -> x.name.equals(name)).findFirst().get();
+    }
+
+    private static final SettingsTool.Asker APPROVE = card -> YES;
+    private static final SettingsTool.Asker DENY = card -> "DENIED by the user.";
+
+    @Test
+    public void eachNewSwitchReadsChangesWithItsEffectAndStaysPutWhenDenied() throws Exception {
+        android.content.Context c = FakePrefs.context();
+        List<String> effects = new ArrayList<>();
+        List<SettingsTool.Setting> l = SettingsTool.added(c, () -> true, effects::add);
+        for (String n : new String[]{"bubble_hide_in_app", "assist_unlocked_only", "new_chat_default_agent", "quiet_install",
+                "debug_lock", "mute_hidden", "background_restart", "other_devices", "web_screens", "routines_hidden",
+                "files_hidden", "rule_files"}) {
+            if (n.equals("web_screens")) edit(of(l, "other_devices"), "on", APPROVE);
+            SettingsTool.Setting s = of(l, n);
+            String was = s.get(), other = was.equals("on") ? "off" : "on";
+            effects.clear();
+            assertTrue(n, edit(s, other, DENY).startsWith("Not changed."));
+            assertEquals(n, was, s.get());
+            assertTrue(n, effects.isEmpty());
+            assertEquals(n, "Changed " + n + ": " + was + " → " + other, edit(s, other, APPROVE));
+            assertEquals(n, other, s.get());
+            assertEquals(n, Arrays.asList(n), effects);
+        }
+    }
+
+    @Test
+    public void backgroundSwitchesNeedPairingToTurnOnAndWebScreensNeedOtherDevices() {
+        android.content.Context c = FakePrefs.context();
+        List<SettingsTool.Setting> l = SettingsTool.added(c, () -> false, n -> { });
+        for (String n : new String[]{"quiet_install", "debug_lock", "mute_hidden", "background_restart"}) {
+            refused(of(l, n), "on");
+            assertEquals("off", of(l, n).check("off"));
+        }
+        refused(of(l, "web_screens"), "on");
+    }
+
+    @Test
+    public void readingAloudAndThePhonesEngineAreSeparateAndDefaultClearsThePin() throws Exception {
+        android.content.Context c = FakePrefs.context();
+        List<String> effects = new ArrayList<>();
+        List<SettingsTool.Setting> l = SettingsTool.added(c, () -> false, effects::add);
+        refused(of(l, "voice_output"), "elevenlabs"); // no key
+        Prefs.setTtsEngine(c, "com.example.tts");
+        assertEquals("com.example.tts", of(l, "phone_speech_engine").get());
+        Secrets.sp(c).edit().putString(ElevenLabs.KEY, "x").apply();
+        edit(of(l, "voice_output"), "elevenlabs", APPROVE);
+        assertEquals("elevenlabs", Prefs.speechEngine(c));
+        assertEquals("com.example.tts", Prefs.ttsEngine(c));
+        edit(of(l, "phone_speech_engine"), "default", APPROVE);
+        assertEquals("", Prefs.ttsEngine(c));
+        assertEquals("elevenlabs", Prefs.speechEngine(c));
+        assertEquals(Arrays.asList("voice_output", "phone_speech_engine"), effects);
+    }
+
+    @Test
+    public void leavingParakeetStopsIt() throws Exception {
+        android.content.Context c = FakePrefs.context();
+        List<String> effects = new ArrayList<>();
+        SettingsTool.Setting s = of(SettingsTool.added(c, () -> false, effects::add), "voice_input");
+        edit(s, "parakeet", APPROVE);
+        assertTrue(effects.isEmpty());
+        edit(s, "phone", DENY);
+        assertEquals("parakeet", s.get());
+        assertTrue(effects.isEmpty());
+        edit(s, "phone", APPROVE);
+        assertEquals(Arrays.asList("parakeet_stop"), effects);
+    }
+
+    @Test
+    public void autoOrderPutsTheNamedAgentsFirst() throws Exception {
+        android.content.Context c = FakePrefs.context();
+        List<String> effects = new ArrayList<>();
+        SettingsTool.Setting s = of(SettingsTool.added(c, () -> false, effects::add), "auto_order");
+        String was = s.get();
+        edit(s, "grok, agy", DENY);
+        assertEquals(was, s.get());
+        edit(s, "grok, agy", APPROVE);
+        assertEquals("grok,agy,opencode,copilot,openrouter", s.get());
+        assertEquals(Arrays.asList("auto_order"), effects);
+        refused(s, "nobody");
+        refused(s, "");
+    }
+
+    @Test
+    public void thePickersListTwoNineZerosAgents() {
+        assertTrue(named("default_agent").allowed().endsWith("copilot, pi, vibe, muse"));
+        assertTrue(named("live_agent").allowed().endsWith("grok, copilot, pi"));
+        for (String n : new String[]{"other_devices", "web_screens", "quiet_install", "rule_files", "assist_unlocked_only", "elevenlabs/key"}) {
+            assertTrue(n, SettingsTool.keepsCard(n, false));
+        }
+        assertTrue(!SettingsTool.keepsCard("files_hidden", false));
+        refused(named("phone_commands_ask"), "off");
+    }
+
+    @Test
+    public void aChatSwitchReadsChangesAndAsksTheRefusalAgainAtTheWrite() throws Exception {
+        Sessions.Session ses = new Sessions.Session("c1", "opencode");
+        AtomicInteger writes = new AtomicInteger();
+        AtomicReference<String> no = new AtomicReference<>();
+        SettingsTool.Setting s = SettingsTool.chatSwitch("c1", "keep_files", () -> ses, x -> x.keepFiles, (x, on) -> {
+            x.keepFiles = on;
+            writes.incrementAndGet();
+        }, (x, on) -> no.get(), "");
+        assertEquals("on", s.get());
+        edit(s, "off", DENY);
+        assertEquals(0, writes.get());
+        assertEquals("Not changed: busy", edit(s, "off", card -> {
+            no.set("busy"); // while the card is open
+            return YES;
+        }));
+        assertEquals(0, writes.get());
+        no.set(null);
+        assertEquals("Changed chat/c1/keep_files: on → off", edit(s, "off", APPROVE));
+        assertTrue(!ses.keepFiles);
+        no.set("lite is only for a chat on OpenCode");
+        assertEquals("Not changed: lite is only for a chat on OpenCode", edit(s, "on", never()));
+    }
+
+    @Test
+    public void theTeamComesBackOnlyIfThereWasOneAndGoesOnlyWhenIdle() {
+        Sessions.Session ses = new Sessions.Session("c1", "claude");
+        assertTrue(SettingsTool.teamRefusal(ses, true, false) != null);
+        ses.lastTeam = new Team();
+        assertEquals(null, SettingsTool.teamRefusal(ses, true, false));
+        assertTrue(SettingsTool.teamRefusal(ses, false, true) != null);
+        assertEquals(null, SettingsTool.teamRefusal(ses, false, false));
+    }
+
+    @Test
+    public void aChatMovesBetweenItsOwnFolderTheWorkspaceAndAProject() throws Exception {
+        Sessions.Session ses = new Sessions.Session("c1", "claude");
+        ses.wantsOwn = true;
+        List<String> moves = new ArrayList<>();
+        AtomicReference<String> busy = new AtomicReference<>();
+        SettingsTool.Setting s = SettingsTool.chatFolder("c1", () -> ses, "flappy"::equals, rel -> {
+            if (busy.get() != null) return busy.get();
+            moves.add("to:" + rel);
+            ses.folder = rel;
+            ses.wantsOwn = ses.ownFolder = false;
+            return null;
+        }, () -> {
+            moves.add("own");
+            ses.wantsOwn = true;
+            ses.folder = "";
+            return null;
+        });
+        assertEquals("own", s.get()); // before the first message
+        edit(s, "work/flappy/", DENY);
+        assertTrue(moves.isEmpty());
+        edit(s, "work/flappy", APPROVE);
+        assertEquals("work/flappy", s.get());
+        edit(s, "own", APPROVE);
+        assertEquals("own", s.get());
+        edit(s, "Workspace", APPROVE);
+        assertEquals("workspace", s.get());
+        assertEquals(Arrays.asList("to:flappy", "own", "to:"), moves);
+        refused(s, "work/nowhere");
+        refused(s, "flappy");
+        busy.set("The agent is working.");
+        assertEquals("Not changed: The agent is working.", edit(s, "work/flappy", APPROVE));
+    }
+
+    @Test
+    public void autoAgentsTicksWhatIsNamed() throws Exception {
+        Sessions.Session ses = new Sessions.Session("c1", "opencode");
+        SettingsTool.Setting s = SettingsTool.autoAgents("c1", () -> ses, (g, on) -> {
+            if (on) ses.autoOff.remove(g);
+            else ses.autoOff.add(g);
+        });
+        String all = s.get();
+        edit(s, "agy, opencode", DENY);
+        assertEquals(all, s.get());
+        edit(s, "agy, opencode", APPROVE);
+        assertEquals("opencode,agy", s.get());
+        refused(s, "claude");
+    }
+
+    @Test
+    public void aListItemCanOnlyBeRemoved() throws Exception {
+        AtomicReference<String> entry = new AtomicReference<>("saved");
+        SettingsTool.Setting s = SettingsTool.item("routine/Good night", entry::get, () -> entry.set(null));
+        assertEquals("routine/Good night = saved  (\"\" removes it)", s.read());
+        refused(s, "off");
+        edit(s, "", DENY);
+        assertEquals("saved", entry.get());
+        assertEquals("Changed routine/Good night: saved → (deleted)", edit(s, "", APPROVE));
+        assertEquals(null, entry.get());
+        assertEquals("Already routine/Good night = (none)", edit(s, "", never()));
+    }
+
+    @Test
+    public void theElevenLabsVoiceIsPickedByNameOrIdAmongTheAccounts() throws Exception {
+        AtomicReference<String> name = new AtomicReference<>(""), id = new AtomicReference<>("");
+        List<String[]> voices = Arrays.<String[]>asList(new String[]{"v1", "Rachel"}, new String[]{"v2", "Adam"});
+        SettingsTool.Setting s = SettingsTool.elevenVoice(() -> voices, name::get, (i, n) -> {
+            id.set(i);
+            name.set(n);
+        });
+        edit(s, "adam", DENY);
+        assertEquals("", id.get());
+        assertEquals("Changed elevenlabs/voice: default → Adam", edit(s, "adam", APPROVE));
+        assertEquals("v2", id.get());
+        edit(s, "v1", APPROVE);
+        assertEquals("Rachel", s.get());
+        edit(s, "default", APPROVE);
+        assertEquals("", id.get());
+        refused(s, "Nobody");
+    }
+
+    @Test
+    public void aScheduleWithAnUnknownEventIsRefused() {
+        SettingsTool.Setting s = SettingsTool.schedule(null, "c1");
+        refused(s, "{\"text\":\"hi\",\"timed\":false,\"events\":[\"charger_on\",\"moon\"]}");
+        assertTrue(s.check("{\"text\":\"hi\",\"timed\":false,\"events\":[\"charger_on\"],\"cap\":2}").contains("charger_on"));
+    }
 }
