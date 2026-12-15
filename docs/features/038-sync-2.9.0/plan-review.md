@@ -106,3 +106,11 @@ now in step 3. A unit test covers silence, text and failure, and the phone check
 
 F6: accepted - `live_agent` gains only Copilot and Pi. Vibe and Muse go into `default_agent`, whose picker in 2.9.0 lists
 every agent; the earlier plan had missed that key.
+
+## Round 3 - Plan Reviewer (gpt-6.2-astra)
+
+F1 [major] A phone-only notification run can still receive L1 in its prompt - Plan line 194 excludes L1 from phone-only rule runs, but lines 183–185 append the workspace imports for Claude in a project folder, and lines 195–198 put L1 in the shared Lite prompt. Upstream passes the rule mode, Lite flag and bound chat folder together (`v2.9.0:ChatHub.java:805–809`). Lite builds its instruction file separately and caches it by content (`v2.9.0:linux/buddy-run:940–947,979–990`). Disabling file tools therefore leaves a path for the runner itself to supply personal notes. The switch-off test at plan line 300 checks the tool list only. -> Apply the phone-only rule exception when assembling both prompts. Test an ordinary turn followed by a switch-off rule in the same project chat and inspect Claude’s final arguments and Lite’s selected instruction file. The L1 marker must be present for the ordinary turn and absent from the rule prompt.
+
+F2 [major] Schedule catch-up can interrupt its own team between turns - Plan lines 118–121 replace upstream’s busy check with fork `Schedules.due()`, which treats the destination chat as occupied only while `s.running` is true (`Schedules.java:468–478`). A team leader clears that flag between turns. Upstream reserves its continuation for 1.5 seconds and skips it if another turn has already started (`v2.9.0:Team.java:702–717`). A due message in that same chat can take the members’ answers into the new scheduled task and mark them heard (`v2.9.0:ChatHub.java:788–795,822`). -> Keep the due message queued while its own leader still has team work or a continuation pending. Test a due event after a member answers: the leader handles the answer first, then the event runs once with its original reason. An unrelated busy chat must still allow catch-up.
+
+VERDICT: REVISE
