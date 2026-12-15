@@ -807,8 +807,6 @@ final class Voice {
         if (gen != ttsGen) return; // (a newer instance was made meanwhile)
         ttsReady = status == TextToSpeech.SUCCESS && tts != null;
         ttsFailed = !ttsReady;
-        Req routed = routedPending; // (a reading for the watch waits for the engine, see routed)
-        routedPending = null;
         userVoice = null;
         if (ttsReady) {
             try {
@@ -825,13 +823,14 @@ final class Voice {
             String text = pending;
             pending = null;
             if (text != null) say(text);
+            Req routed = routedPending; // (a reading for the watch waits for the engine, see routed)
+            routedPending = null;
             if (routed != null) submitRouted(routed);
             return;
         }
         String text = pending;
         pending = null;
-        if (routed != null) post(routed.done);
-        if (!pinned) return; // (the phone's own default failed too: nothing more to try)
+        if (!retryOnDefault(pinned, Voice::post)) return;
         // the engine the user pinned can't speak (uninstalled, or its data missing): drop it and read with the phone's
         // default instead, once this failed instance is out of the way
         Prefs.setTtsEngine(app, "");
@@ -844,8 +843,20 @@ final class Voice {
             tts = null;
             ttsReady = false;
             boundEngine = null;
-            if (text != null) phoneSpeak(app, text);
+            if (text != null || routedPending != null) phoneSpeak(app, text);
         });
+    }
+
+    /**
+     * An engine didn't start. True when it was a pinned one: the default is tried next, and a routed reading stays
+     * waiting for it ({@link #dropRouted} still cancels it). The default failing ends that reading.
+     */
+    static boolean retryOnDefault(boolean pinned, java.util.concurrent.Executor main) {
+        if (pinned) return true;
+        Req routed = routedPending;
+        routedPending = null;
+        if (routed != null) main.execute(routed.done);
+        return false;
     }
 
     /** The running engine isn't the one to speak with any more (another one picked, or the pin cleared). */
@@ -996,7 +1007,7 @@ final class Voice {
     }
 
     /** One routed request. */
-    private static final class Req {
+    static final class Req {
         final String text;
         final CodexSpeech.Sink sink;
         final Runnable done;
@@ -1023,7 +1034,7 @@ final class Voice {
     }
 
     private static final java.util.Map<String, Tap> taps = new java.util.concurrent.ConcurrentHashMap<>(); // callbacks come on binder threads
-    private static Req routedPending;
+    static Req routedPending;
     private static int routedGen;
     private static boolean ttsFailed;
     private static long routedSeq;
