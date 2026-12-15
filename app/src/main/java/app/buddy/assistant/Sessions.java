@@ -316,6 +316,8 @@ final class Sessions {
         boolean spokenRun;
         /** The "hey buddy" request that has not started a turn yet (queued behind a run): its reply will be spoken. */
         String spokenAsk;
+        /** The message Auto carries asked for that: it goes with it to the next route and through a wait. */
+        boolean autoSpoken;
         /** How the current run ended so far: null (fine), "stopped" or "failed". */
         String outcome;
         /** The agent's turn is over but its process lives on (background jobs): a message can go to it at once (ChatHub.liveInput). */
@@ -705,6 +707,7 @@ final class Sessions {
         }
         if (!s.autoRoute.isEmpty()) o.put("auto_route", s.autoRoute);
         if (!s.autoPrompt.isEmpty()) {
+            if (s.autoSpoken) o.put("auto_spoken", true);
             o.put("auto_prompt", s.autoPrompt).put("auto_steps", s.autoSteps).put("auto_msg_at", s.autoMsgAt)
                     .put("auto_files", new JSONArray(s.autoFiles)).put("auto_tried", new JSONArray(s.autoTried));
         }
@@ -784,6 +787,7 @@ final class Sessions {
         for (int j = 0; ao != null && j < ao.length(); j++) s.autoOff.add(ao.optString(j));
         s.autoRoute = o.optString("auto_route", "");
         s.autoPrompt = o.optString("auto_prompt", "");
+        s.autoSpoken = o.optBoolean("auto_spoken");
         s.liteAsk = o.optString("lite_ask", "");
         s.liteEarlier = o.optString("lite_earlier", "");
         s.autoSteps = o.optString("auto_steps", "");

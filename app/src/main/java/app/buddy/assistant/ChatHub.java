@@ -408,12 +408,30 @@ final class ChatHub {
             }
         }
         ses.spokenAsk = null;
+        if (ses.spokenRun) ses.autoSpoken = true;
+    }
+
+    /** A message that waits for a free route (Auto) keeps its "hey buddy" wish with it: nothing runs yet. */
+    static void waitStarts(Sessions.Session ses, String text) {
+        turnStarts(ses, text);
+        ses.spokenRun = false;
+    }
+
+    /** Auto's message starts again, on another route or after a wait: spoken as the request it carries asked. */
+    static void carriedStarts(Sessions.Session ses) {
+        ses.spokenRun = ses.autoSpoken;
+    }
+
+    /** A turn's result is in: a later turn of a run that goes on is not "hey buddy"'s. A limit's error isn't the answer. */
+    static void turnAnswered(Sessions.Session ses, boolean error) {
+        if (!error) ses.autoSpoken = false;
+        ses.spokenRun = false;
     }
 
     /** The agent took these notes with a tool result: the "hey buddy" request among them is being answered now. */
     static void notesTaken(Sessions.Session ses, String notes) {
         if (ses.spokenAsk != null && notes.contains(ses.spokenAsk)) {
-            ses.spokenRun = true;
+            ses.spokenRun = ses.autoSpoken = true;
             ses.spokenAsk = null;
         }
     }
@@ -792,6 +810,7 @@ final class ChatHub {
             ses.autoGone.clear();
             ses.autoSteps = "";
             ses.autoPrompt = forAgent;
+            ses.autoSpoken = false; // (turnStarts, below, sets it for a "hey buddy" request)
             ses.autoFiles.clear();
             if (hasFiles) ses.autoFiles.addAll(files);
         }
@@ -809,6 +828,8 @@ final class ChatHub {
             for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, um);
             java.util.Map<String, AutoPlan.Mark> marks = Auto.marks(app);
             startWait(ses, AutoPlan.waiting(Auto.routes(app, ses), marks, System.currentTimeMillis()), marks);
+            waitStarts(ses, text);
+            sessions.save(ses);
             changed();
             return null;
         }
@@ -1229,6 +1250,7 @@ final class ChatHub {
     private void endWait(Sessions.Session ses) {
         if (ses.autoWaitAt == 0) return;
         ses.autoWaitAt = ses.autoTriedAt = 0;
+        ses.autoSpoken = false;
         Auto.cancel(app, ses.id);
         // the message Auto carried won't go on: what was allowed without asking for it ends here (as a run's end does)
         if (!ses.running && ses.schedule == null) ses.allowed.clear();
@@ -1433,6 +1455,7 @@ final class ChatHub {
         ses.liteEarlier = Lite.on(ses) ? liteHistory(ses, autoAt(ses), null) : ""; // (the words autoText gave with it)
         ses.interrupted = false;
         startRun(ses);
+        carriedStarts(ses);
         ses.autoRun = true;
         ses.autoHold = hold;
         run[0] = ses.runId;
@@ -2330,7 +2353,7 @@ final class ChatHub {
                     ses.lastReply = r;
                     CodexLive.agentSaid(ses, r);
                 }
-                ses.spokenRun = false; // this turn's reply is out: a later turn of a run that goes on is not "hey buddy"'s
+                turnAnswered(ses, error);
                 // notes written during the agent's last non-phone steps: it won't take them, so they go as a new turn
                 String late = turnEndNotes(ses);
                 if (late != null) sendLive(ses, late, true);
@@ -2513,6 +2536,10 @@ final class ChatHub {
             ses.notes.clear();
         }
         if (left == null || !handed) return left;
+        if (ses.spokenAsk != null && left.contains(ses.spokenAsk)) { // (the "hey buddy" request goes with them)
+            ses.autoSpoken = true;
+            ses.spokenAsk = null;
+        }
         ses.autoPrompt += "\n\n(The user added this while the other agent was working; if it asks something, answer it:) " + left;
         return null;
     }
