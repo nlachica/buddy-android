@@ -208,3 +208,11 @@ Not changed: Trust, Bypass and the countdown read `ruleRun`, which still ends wh
 Tests here (JDK 17, local Android stubs): 433 run, 2 fail on missing stub methods (`BypassTest`
 `everyShortLabelOfATapReachesTheDecision`, `SettingsCoverageTest` `readingAloudAndThePhonesEngine...`);
 `OnnxWakeEngineTest` and `WakeIdleTest` not run (no onnxruntime). Gradle, APK builds and F-Droid check: CI-only.
+
+## Round 7 - Code Reviewer (gpt-6.3-astra)
+
+Reviewed only `c46e27fc42870d6e41674ecdf60f0e8ae70552e1..ef51513` for F24. The token guard blocks live delivery to a late rule helper. All 14 tests in `LeftoverTest` and `OutsideRunTest` passed on JDK 17 with Android stubs.
+
+F24 [major] A timeout can still leave a follow-up for an unrelated task - `LeftoverTest.java:191-200`, `ChatHub.java:1002-1013,2221-2225,2418-2435,2765-2773`. The new test assumes a late init and calls `endNotes` directly. A helper can finish without another init or assistant event. I passed a late `result` and `buddy_done` through `ChatHub.onEvent` with the watchdog's idle state and a queued follow-up. Both events left the note queued and the message box empty. After token revocation the next ordinary run could take that stale instruction with its first phone tool result. -> On timeout of a limited run, drain its queued notes once into the message box before notifying listeners. Keep the token guard for late events. Test completion with and without a late init through the production event path and verify the next unrelated run has no note to take.
+
+VERDICT: REVISE
