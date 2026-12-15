@@ -74,6 +74,12 @@ final class McpServer {
      */
     private static final long RUN_KEPT_MS = 24 * 3600_000L;
     private static volatile android.content.SharedPreferences kept;
+    /**
+     * The tokens of rule runs and "Check again": their chat stays limited as long as their helper lives (038), also
+     * after the chat was given up on as not answering, or Buddy restarted (RESTORED: the tokens read back then).
+     */
+    private static final java.util.Set<String> LIMITED = java.util.concurrent.ConcurrentHashMap.newKeySet(),
+            RESTORED = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     static void load(android.content.Context c) {
         android.content.SharedPreferences sp = c.getApplicationContext().getSharedPreferences("runs", android.content.Context.MODE_PRIVATE);
@@ -81,32 +87,53 @@ final class McpServer {
         android.content.SharedPreferences.Editor e = sp.edit();
         long now = System.currentTimeMillis();
         for (Map.Entry<String, ?> v : sp.getAll().entrySet()) {
-            String[] chatAt = String.valueOf(v.getValue()).split("\\|", 2);
+            String[] chatAt = String.valueOf(v.getValue()).split("\\|", 3);
             long at = 0;
             try {
-                at = chatAt.length == 2 ? Long.parseLong(chatAt[1]) : 0;
+                at = chatAt.length >= 2 ? Long.parseLong(chatAt[1]) : 0;
             } catch (NumberFormatException ignored) {
             }
             if (now - at > RUN_KEPT_MS) e.remove(v.getKey());
-            else RUNS.putIfAbsent(v.getKey(), chatAt[0]);
+            else if (RUNS.putIfAbsent(v.getKey(), chatAt[0]) == null) {
+                RESTORED.add(v.getKey());
+                if (chatAt.length == 3) LIMITED.add(v.getKey());
+            }
         }
         e.apply();
     }
 
-    static String grant(String chat) {
+    static String grant(String chat, boolean limited) {
         byte[] b = new byte[24];
         new java.security.SecureRandom().nextBytes(b);
         StringBuilder t = new StringBuilder("run-");
         for (byte x : b) t.append(String.format("%02x", x));
         RUNS.put(t.toString(), chat);
-        if (kept != null) kept.edit().putString(t.toString(), chat + "|" + System.currentTimeMillis()).apply();
+        if (limited) LIMITED.add(t.toString());
+        if (kept != null) kept.edit().putString(t.toString(), chat + "|" + System.currentTimeMillis() + (limited ? "|rule" : "")).apply();
         return t.toString();
     }
 
     static void revoke(String runToken) {
         if (runToken == null) return;
         RUNS.remove(runToken);
+        LIMITED.remove(runToken);
         if (kept != null) kept.edit().remove(runToken).apply();
+    }
+
+    /** Whether a helper of a rule's run or "Check again" may still be alive for this chat. */
+    static boolean limited(String chat) {
+        for (String t : LIMITED) if (chat.equals(RUNS.get(t))) return true;
+        return false;
+    }
+
+    /**
+     * A run's agent has connected. One started by this process got past buddy-run's "still working" check, so a run
+     * of its chat from before Buddy restarted is over (killed with Buddy, it was never revoked).
+     */
+    static void agentStarted(String runToken) {
+        String chat = RUNS.get(runToken);
+        if (chat == null || RESTORED.contains(runToken)) return;
+        for (String t : LIMITED) if (RESTORED.contains(t) && chat.equals(RUNS.get(t))) revoke(t);
     }
 
     /**
@@ -269,6 +296,47 @@ final class McpServer {
                     headers.put(line.substring(0, c).trim().toLowerCase(Locale.ROOT), line.substring(c + 1).trim());
                 }
             }
+            if (remote && ("/".equals(path) || path.startsWith("/web/"))) { // Other devices: the page and its calls
+                // never from the phone itself: an agent in Buddy's Linux or the background browser shares its network
+                if (WebDevices.fromPhone(s.getInetAddress(), s.getLocalAddress())) {
+                    send(out, 403, "text/plain", "not from this phone\n");
+                    return;
+                }
+                String auth = headers.get("authorization");
+                // a file from the page comes as it is, at any size: WebDevices streams it to its place once it knows who
+                boolean upload = "/web/upload".equals(path) && "POST".equals(method);
+                long rawLength = -1;
+                if (upload) {
+                    String cl = headers.get("content-length");
+                    try {
+                        rawLength = cl == null ? -1 : Long.parseLong(cl.trim());
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+                byte[] body;
+                try {
+                    body = "POST".equals(method) && !upload ? readBody(in, headers, 64 * 1024) : new byte[0];
+                } catch (TooLarge e) {
+                    send(out, 413, null, null);
+                    return;
+                }
+                CALLER_CHAT.set(null);
+                CALLER_KEY.set(null);
+                CALLER_REMOTE.set(null);
+                CALLER_GONE.set(() -> gone(s, in));
+                WebDevices.Reply r;
+                try {
+                    r = WebDevices.handle(BuddyApp.context(), method, path, q >= 0 ? rawPath.substring(q + 1) : null, auth,
+                            body, s.getInetAddress(), headers.get("host"), () -> known(s), // (a long poll isn't a stranger)
+                            upload ? in : null, rawLength);
+                } catch (Exception e) {
+                    send(out, 400, "application/json", "{\"error\":\"bad request\"}");
+                    return;
+                }
+                if (r.stream != null || r.data != null) sendWeb(out, r);
+                else send(out, r.code, r.type, r.body);
+                return;
+            }
             if (remote && "/pair".equals(path) && "POST".equals(method)) { // a computer asks to be paired (Tailnet.pair)
                 String name = null;
                 int nq = rawPath.indexOf("name=");
@@ -302,6 +370,12 @@ final class McpServer {
                 serveMcp(method, body, out, headers.get("accept"));
                 return;
             }
+            // the browser coming back from Sign in with OpenRouter: no token (it's the browser), so OpenRouterAuth takes
+            // only the state of the sign-in it is waiting for, once, and the page it gets says nothing of what came in
+            if (OpenRouterAuth.PATH.equals(path) && "GET".equals(method)) {
+                send(out, 200, "text/html", OpenRouterAuth.callback(BuddyApp.context(), q >= 0 ? rawPath.substring(q + 1) : ""));
+                return;
+            }
             // Anthropic-style clients (OpenCode's) send the token they were given as x-api-key: the relay takes that too
             boolean relay = path.startsWith(Relay.PATH);
             String xKey = relay ? headers.get("x-api-key") : null;
@@ -312,6 +386,7 @@ final class McpServer {
             String shown = auth0 != null && auth0.startsWith("Bearer ") ? auth0.substring(7) : xKey;
             chat = shown == null ? null : RUNS.get(shown);
             if (chat != null) known = true;
+            if (chat != null && "/mcp".equals(path)) agentStarted(shown);
             CALLER_CHAT.set(chat);
             // the hidden screen a call works on: its chat's, or, for a session outside Buddy, the outside sessions'
             CALLER_KEY.set(chat != null ? chat : Background.OUTSIDE);
@@ -450,6 +525,11 @@ final class McpServer {
                     if (Lite.caller(BuddyApp.context()) != null) Lite.listing(CALLER_CHAT.get()); // (lite chats only)
                     return res.put("result", new JSONObject().put("tools", handler.listTools()));
                 case "tools/call": {
+                    // the warm-up's hidden chat only makes the engine read its prompt: it never uses the phone, whatever
+                    // its model answers before it is stopped (see WarmUp)
+                    if (Lite.WARM_ID.equals(CALLER_CHAT.get())) {
+                        return res.put("error", new JSONObject().put("code", -32000).put("message", "No tools in this run."));
+                    }
                     String name = params.optString("name");
                     JSONObject args = params.optJSONObject("arguments");
                     if (args == null) args = new JSONObject();
@@ -459,7 +539,7 @@ final class McpServer {
                     } catch (Exception e) {
                         result = new JSONObject()
                                 .put("content", new JSONArray().put(new JSONObject()
-                                        .put("type", "text").put("text", "Error: " + e.getMessage())))
+                                        .put("type", "text").put("text", Untrusted.defuse("Error: " + e.getMessage()))))
                                 .put("isError", true);
                     }
                     return res.put("result", result);
@@ -481,6 +561,31 @@ final class McpServer {
         h.append("Connection: close\r\n\r\n");
         out.write(h.toString().getBytes(StandardCharsets.US_ASCII));
         out.write(b);
+        out.flush();
+    }
+
+    /**
+     * The page's bytes: a picture, or a download saved under its name. Never shown as a page of the site (a file an
+     * agent made could be HTML): a download is always "attachment", and nothing is read as another type than it says.
+     */
+    private static void sendWeb(OutputStream out, WebDevices.Reply r) throws IOException {
+        StringBuilder h = new StringBuilder("HTTP/1.1 ").append(r.code).append(' ').append(reason(r.code)).append("\r\n");
+        h.append("Content-Type: ").append(r.type).append("\r\nX-Content-Type-Options: nosniff\r\nCache-Control: no-store\r\n");
+        long len = r.data != null ? r.data.length : r.length;
+        if (len >= 0) h.append("Content-Length: ").append(len).append("\r\n");
+        if (r.filename != null) {
+            String ascii = r.filename.replaceAll("[^A-Za-z0-9._ ()-]", "_");
+            h.append("Content-Disposition: attachment; filename=\"").append(ascii).append("\"; filename*=UTF-8''")
+                    .append(java.net.URLEncoder.encode(r.filename, "UTF-8").replace("+", "%20")).append("\r\n");
+        }
+        h.append("Connection: close\r\n\r\n");
+        out.write(h.toString().getBytes(StandardCharsets.UTF_8));
+        if (r.data != null) out.write(r.data);
+        else try (java.io.InputStream in = r.stream) {
+            byte[] buf = new byte[256 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        }
         out.flush();
     }
 

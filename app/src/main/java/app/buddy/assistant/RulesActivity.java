@@ -144,6 +144,10 @@ public class RulesActivity extends Screen {
                 Prefs.rulesOn(this), on -> Prefs.setRulesOn(this, on));
         sw.setPaddingRelative(0, dp(this, 14), 0, dp(this, 14));
         body.addView(sw, gap(8));
+        LinearLayout files = switchRow(this, getString(R.string.rules_files), getString(R.string.rules_files_info),
+                Prefs.ruleFiles(this), on -> Prefs.setRuleFiles(this, on));
+        files.setPaddingRelative(0, dp(this, 14), 0, dp(this, 14));
+        body.addView(files, gap(0));
 
         body.addView(label(getString(R.string.rules_section)), gap(12));
         List<Rules.Rule> rules = Rules.all(this);
@@ -466,6 +470,7 @@ public class RulesActivity extends Screen {
         LinearLayout c = column(this);
         c.addView(title(this, getString(R.string.rules_pick_app), 18));
         EditText search = new EditText(this);
+        Ui.caret(search);
         search.setHint(R.string.rules_search_apps);
         search.setHintTextColor(MUTED);
         search.setTextColor(TEXT);
@@ -602,6 +607,7 @@ public class RulesActivity extends Screen {
 
     private EditText field(String value, String hint, boolean multiLine, Edited l) {
         EditText e = new EditText(this);
+        Ui.caret(e);
         e.setText(value);
         e.setHint(hint);
         e.setHintTextColor(MUTED);

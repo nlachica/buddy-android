@@ -61,6 +61,25 @@ final class StepLog {
         }
     }
 
+    /**
+     * The phone actions of the chat's run in progress, in order: {label, first line of its result}. For Auto (issue
+     * #32), whose next agent is told what was done and how it went; read before the run is over.
+     */
+    static java.util.List<String[]> steps(String chat) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        File d = chat == null ? null : current.get(chat);
+        if (d == null) return out;
+        try {
+            for (String l : new String(java.nio.file.Files.readAllBytes(new File(d, "steps.jsonl").toPath()), StandardCharsets.UTF_8).split("\n")) {
+                if (l.trim().isEmpty()) continue;
+                JSONObject o = new JSONObject(l);
+                out.add(new String[]{o.optString("label"), o.optString("result")});
+            }
+        } catch (Exception ignored) { // (none yet, or a line cut off)
+        }
+        return out;
+    }
+
     static void deleteChat(Context c, String chat) {
         current.remove(chat);
         Linux.deleteTree(dir(c, chat));
@@ -119,11 +138,15 @@ final class StepLog {
                         r.getHardwareBuffer().close();
                         if (hw != null) {
                             float scale = Math.min(1f, (float) SHORT_SIDE / Math.min(hw.getWidth(), hw.getHeight()));
-                            Bitmap small = Bitmap.createScaledBitmap(hw.copy(Bitmap.Config.ARGB_8888, false),
-                                    Math.round(hw.getWidth() * scale), Math.round(hw.getHeight() * scale), true);
+                            Bitmap full = hw.copy(Bitmap.Config.ARGB_8888, false);
+                            hw.recycle();
+                            Bitmap small = Bitmap.createScaledBitmap(full,
+                                    Math.round(full.getWidth() * scale), Math.round(full.getHeight() * scale), true);
                             try (FileOutputStream o = new FileOutputStream(out)) {
                                 small.compress(Bitmap.CompressFormat.JPEG, 60, o);
                             }
+                            if (small != full) small.recycle(); // (at once, as in Tools.picture: one a step adds up)
+                            full.recycle();
                         }
                     } catch (Exception ignored) {
                     }

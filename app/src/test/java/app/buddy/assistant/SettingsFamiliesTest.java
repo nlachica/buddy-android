@@ -153,7 +153,7 @@ public class SettingsFamiliesTest {
             String imported = sameText ? SKILL : SKILL.replace("Do the demo.", "Imported.");
             SettingsTool.Asker asker = card -> {
                 try {
-                    Skills.importBytes(root, zip(imported, "extra.txt"), "bad");
+                    Skills.importBytes(root, zip(imported, "extra.txt"), "bad", Skills.OWN, "own");
                 } catch (Exception e) {
                     throw new AssertionError(e);
                 }
@@ -190,7 +190,7 @@ public class SettingsFamiliesTest {
         });
         Thread imp = new Thread(() -> {
             try {
-                Skills.importBytes(root, zip(SKILL.replace("Do the demo.", "Imported."), null), "bad");
+                Skills.importBytes(root, zip(SKILL.replace("Do the demo.", "Imported."), null), "bad", Skills.OWN, "own");
             } catch (Throwable t) {
                 failed.set(t);
             }

@@ -15,8 +15,24 @@ import java.io.OutputStream;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class MicServerTest {
+    private static void server(java.net.ServerSocket s) throws Exception {
+        java.lang.reflect.Field f = MicServer.class.getDeclaredField("server");
+        f.setAccessible(true);
+        f.set(null, s);
+    }
+
+    private java.net.ServerSocket open;
+
+    @org.junit.Before
+    public void serverUp() throws Exception { // streamCapture runs only while the server is up
+        open = new java.net.ServerSocket(0);
+        server(open);
+    }
+
     @After
-    public void clean() {
+    public void clean() throws Exception {
+        server(null);
+        open.close();
         MicServer.endCapture();
         MicServer.levels = null;
     }
@@ -28,62 +44,73 @@ public class MicServerTest {
     }
 
     @Test
-    public void adoptedCaptureIsFedAndPulledByItsOwner() {
-        int a = MicServer.adopt();
-        assertTrue(a > 0);
+    public void adoptedCaptureIsFedAndPulled() {
+        MicServer.Capture a = MicServer.adopt();
+        assertTrue(a != null && a.adopted);
         assertTrue(MicServer.adopted());
         assertTrue(MicServer.recording());
-        assertTrue(MicServer.feed(a, b(1, 2)));
-        assertTrue(MicServer.feed(a, b(3, 4)));
-        assertArrayEquals(b(1, 2, 3), MicServer.pull(a, 3));
-        assertArrayEquals(b(4), MicServer.pull(a, 10));
-        assertEquals(0, MicServer.pull(a, 10).length);
+        assertTrue(MicServer.feedAdopted(a, b(1, 2)));
+        assertTrue(MicServer.feedAdopted(a, b(3, 4)));
+        assertArrayEquals(b(1, 2, 3), MicServer.pull(3));
+        assertArrayEquals(b(4), MicServer.pull(10));
+        assertEquals(0, MicServer.pull(10).length);
     }
 
     @Test
     public void staleCaptureIsRefusedAndTouchesNothing() {
-        int a = MicServer.adopt();
-        MicServer.feed(a, b(1, 2));
+        MicServer.Capture a = MicServer.adopt();
+        MicServer.feedAdopted(a, b(1, 2));
         MicServer.endCapture();
-        int c = MicServer.adopt();
+        MicServer.Capture c = MicServer.adopt();
         assertNotEquals(a, c);
-        MicServer.feed(c, b(9, 8));
-        assertFalse(MicServer.feed(a, b(7, 7)));
-        assertNull(MicServer.pull(a, 10));
+        MicServer.feedAdopted(c, b(9, 8));
+        assertFalse(MicServer.feedAdopted(a, b(7, 7)));
         MicServer.release(a); // the old turn's cleanup must not end the new capture
         assertTrue(MicServer.adopted());
-        assertArrayEquals(b(9, 8), MicServer.pull(c, 10)); // whole, cursor not moved by the stale calls
+        assertArrayEquals(b(9, 8), MicServer.pull(10));
     }
 
     @Test
-    public void releaseEndsOnlyTheCurrentCaptureAndAdoptWorksAgain() {
-        int a = MicServer.adopt();
+    public void releaseEndsTheCaptureAndAdoptWorksAgain() {
+        MicServer.Capture a = MicServer.adopt();
         MicServer.release(a);
         assertFalse(MicServer.adopted());
-        assertFalse(MicServer.feed(a, b(1, 1)));
-        int c = MicServer.adopt();
-        assertTrue(MicServer.feed(c, b(5, 6)));
-        assertArrayEquals(b(5, 6), MicServer.pull(c, 10));
+        assertFalse(MicServer.feedAdopted(a, b(1, 1)));
+        MicServer.Capture c = MicServer.adopt();
+        assertTrue(MicServer.feedAdopted(c, b(5, 6)));
+        assertArrayEquals(b(5, 6), MicServer.pull(10));
+    }
+
+    @Test
+    public void notAdoptedWhileAnotherCaptureRecords() throws Exception {
+        MicServer.Capture own = new MicServer.Capture(); // a dictation's, with its own recorder
+        java.lang.reflect.Field f = MicServer.class.getDeclaredField("cur");
+        f.setAccessible(true);
+        f.set(null, own);
+        assertNull(MicServer.adopt());
+        own.stop();
+        assertTrue(MicServer.adopt() != null);
     }
 
     @Test
     public void feedIsRefusedOnceInputEnded() {
-        int a = MicServer.adopt();
-        assertTrue(MicServer.feed(a, b(1, 2)));
+        MicServer.Capture a = MicServer.adopt();
+        assertTrue(MicServer.feedAdopted(a, b(1, 2)));
         MicServer.stopCapture(); // the engine marked the end of input
-        assertFalse(MicServer.feed(a, b(3, 4)));
-        assertArrayEquals(b(1, 2), MicServer.pull(a, 10)); // what was captured is still readable
+        assertFalse(MicServer.feedAdopted(a, b(3, 4)));
+        assertArrayEquals(b(1, 2), MicServer.pull(10)); // what was captured is still readable
     }
 
     @Test
     public void feedReportsLoudnessLikeARecorder() {
         AtomicReference<Float> seen = new AtomicReference<>();
         MicServer.levels = seen::set;
-        int a = MicServer.adopt();
-        MicServer.feed(a, b(0, 0x40, 0, 0x40));
+        MicServer.Capture a = MicServer.adopt();
+        MicServer.feedAdopted(a, b(0, 0x40, 0, 0x40));
         assertTrue(seen.get() > 0.5f);
         seen.set(null);
-        MicServer.feed(a + 1, b(0, 0x40)); // stale: no level
+        MicServer.endCapture();
+        MicServer.feedAdopted(a, b(0, 0x40)); // over: no level
         assertNull(seen.get());
     }
 
@@ -125,13 +152,13 @@ public class MicServerTest {
 
     @Test
     public void socketReaderIsBoundToItsCapture() throws Exception {
-        int a = MicServer.adopt();
-        MicServer.feed(a, b(1, 2));
+        MicServer.Capture a = MicServer.adopt();
+        MicServer.feedAdopted(a, b(1, 2));
         Sink out = new Sink();
         AtomicReference<Throwable> err = new AtomicReference<>();
         Thread reader = new Thread(() -> {
             try {
-                MicServer.streamCapture(out, a);
+                MicServer.streamCapture(a, out);
             } catch (Throwable t) {
                 err.set(t);
             }
@@ -139,31 +166,31 @@ public class MicServerTest {
         reader.start();
         until(() -> out.size() == 2);
         MicServer.release(a);
-        int c = MicServer.adopt(); // a new capture while the reader is still attached
-        MicServer.feed(c, b(7, 7, 7, 7));
+        MicServer.Capture c = MicServer.adopt(); // a new capture while the reader is still attached
+        MicServer.feedAdopted(c, b(7, 7, 7, 7));
         MicServer.stopCapture();
         reader.join(2000);
         assertFalse(reader.isAlive());
         assertNull(err.get());
         assertArrayEquals(b(1, 2), out.bytes()); // none of c's audio
-        assertFalse(MicServer.drained); // and c was not marked as drained
+        assertFalse(c.drained); // and c was not marked as drained
     }
 
     @Test
     public void readerOfAFinishedCaptureMarksItDrained() throws Exception {
-        int a = MicServer.adopt();
-        MicServer.feed(a, b(1, 2));
+        MicServer.Capture a = MicServer.adopt();
+        MicServer.feedAdopted(a, b(1, 2));
         Sink out = new Sink();
         Thread reader = new Thread(() -> {
             try {
-                MicServer.streamCapture(out, a);
+                MicServer.streamCapture(a, out);
             } catch (Exception ignored) {
             }
         });
         reader.start();
         until(() -> out.size() == 2);
         MicServer.stopCapture(); // the user finished: the reader sends silence once everything is out
-        until(() -> MicServer.drained);
+        until(() -> a.drained);
         MicServer.release(a);
         reader.join(2000);
         assertFalse(reader.isAlive());

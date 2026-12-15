@@ -246,8 +246,8 @@ public final class WakeService extends Service implements WakeLoop.Host, WakeLoo
     }
 
     @Override
-    public boolean feed(int capture, byte[] pcm) {
-        return MicServer.feed(capture, pcm);
+    public boolean feed(MicServer.Capture capture, byte[] pcm) {
+        return MicServer.feedAdopted(capture, pcm);
     }
 
     @Override

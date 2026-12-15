@@ -22,7 +22,7 @@ final class Secrets {
     private Secrets() {
     }
 
-    private static SharedPreferences sp(Context c) {
+    static SharedPreferences sp(Context c) {
         return c.getSharedPreferences("secrets", Context.MODE_PRIVATE);
     }
 

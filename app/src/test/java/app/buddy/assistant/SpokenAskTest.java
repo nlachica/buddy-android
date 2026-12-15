@@ -60,4 +60,53 @@ public class SpokenAskTest {
         ChatHub.notesTaken(s, "what time is it");
         assertTrue(s.spokenRun);
     }
+
+    // 038, review F16: Auto carries the request over to the route that answers
+
+    private static Sessions.Session asked() {
+        Sessions.Session s = new Sessions.Session("a", "claude");
+        s.spokenAsk = "what time is it";
+        return s;
+    }
+
+    @Test
+    public void aLimitThenTheNextRouteStillSpeaks() {
+        Sessions.Session s = asked();
+        ChatHub.turnStarts(s, "what time is it");
+        ChatHub.turnAnswered(s, true); // the limit's error
+        s.spokenRun = false; // (the run's end)
+        ChatHub.carriedStarts(s);
+        assertTrue(s.spokenRun);
+        ChatHub.turnAnswered(s, false);
+        ChatHub.carriedStarts(s); // answered: nothing is carried any more
+        assertFalse(s.spokenRun);
+    }
+
+    @Test
+    public void aWaitBeforeTheFirstRunStillSpeaks() {
+        Sessions.Session s = asked();
+        ChatHub.waitStarts(s, "what time is it");
+        assertFalse(s.spokenRun);
+        assertNull(s.spokenAsk);
+        ChatHub.carriedStarts(s);
+        assertTrue(s.spokenRun);
+    }
+
+    @Test
+    public void aRequestStillQueuedGoesWithTheNotesToWhoTakesOver() {
+        Sessions.Session s = asked();
+        s.notes.add("what time is it");
+        ChatHub.endNotes(s, true);
+        ChatHub.carriedStarts(s);
+        assertTrue(s.spokenRun);
+    }
+
+    @Test
+    public void anOrdinaryMessageStaysSilentThroughAHandOver() {
+        Sessions.Session s = new Sessions.Session("a", "claude");
+        ChatHub.turnStarts(s, "typed");
+        ChatHub.turnAnswered(s, true);
+        ChatHub.carriedStarts(s);
+        assertFalse(s.spokenRun);
+    }
 }

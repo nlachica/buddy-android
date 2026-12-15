@@ -342,4 +342,34 @@ public class SettingsKeysTest {
         assertFalse(SettingsTool.linuxCaller("bbb", off));
         assertFalse(SettingsTool.linuxCaller("zzz", null));
     }
+
+    @Test
+    public void theElevenLabsKeyComesFromAFileIsNeverShownAndGoesWithAnEmptyValue() throws Exception {
+        File r = root();
+        write(r, "root/el", KEY);
+        String[] saved = {null};
+        SettingsTool.KeyStore store = k -> saved[0] = k.isEmpty() ? null : k;
+        SettingsTool.Setting s = SettingsTool.elevenKey(() -> saved[0], store, r, "/root/el");
+        List<String> cards = new ArrayList<>();
+        assertTrue(SettingsTool.change(s, KEY, "%1$s %2$s %3$s", card -> "APPROVED", Runnable::run).startsWith("Not changed:"));
+        assertEquals("Not changed. DENIED", SettingsTool.change(s, "", "%1$s %2$s %3$s", card -> {
+            cards.add(card);
+            return "DENIED";
+        }, Runnable::run));
+        assertEquals(null, saved[0]);
+        String done = SettingsTool.change(s, "", "%1$s %2$s %3$s", card -> {
+            cards.add(card);
+            return "APPROVED by the user. Go ahead.";
+        }, Runnable::run);
+        assertEquals(KEY, saved[0]);
+        SettingsTool.Setting remove = SettingsTool.elevenKey(() -> saved[0], store, r, null);
+        assertTrue(remove.read().contains("= set"));
+        String gone = SettingsTool.change(remove, "", "%1$s %2$s %3$s", card -> {
+            cards.add(card);
+            return "APPROVED by the user. Go ahead.";
+        }, Runnable::run);
+        assertEquals(null, saved[0]);
+        assertTrue(remove.read().contains("= none"));
+        for (String said : new String[]{done, gone, s.read(), String.join("\n", cards)}) assertFalse(said, said.contains(KEY));
+    }
 }

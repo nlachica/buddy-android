@@ -2,7 +2,6 @@ package app.buddy.assistant;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -27,12 +26,11 @@ public class SchedulesWaitTest {
     private final Sessions.Session b = new Sessions.Session("b", "claude"); // the task's chat
     private final List<Sessions.Session> all = Arrays.asList(a, b);
     private final Map<String, Long> waiting = new LinkedHashMap<>();
+    private final Map<String, String> because = new LinkedHashMap<>();
 
-    /** One look, as pump() makes it. */
+    /** One look, as pump() makes it, for the task's chat. */
     private Schedules.Due look(String key, boolean paused, boolean stopped, boolean online, long now) {
-        Sessions.Session s = Schedules.chat(all, key);
-        assertSame(b, s);
-        return Schedules.due(waiting, key, s, paused, stopped, online, now);
+        return Schedules.due(waiting, key, Schedules.atWork(all, b, now), paused, stopped, online, now);
     }
 
     @Test public void anotherChatAtWorkDoesNotHoldATaskUp() {
@@ -90,36 +88,122 @@ public class SchedulesWaitTest {
         b.running = true;
         waiting.put("b", T0 + H);
         assertEquals(Schedules.Due.WAIT, look("b", false, false, true, T0));
-        Set<String> stored = Schedules.kept(Collections.emptySet(), waiting, "b");
+        Set<String> stored = Schedules.kept(Collections.emptySet(), waiting, because, "b");
         assertEquals(set("b"), stored);
         // a restart: a new map, the stored ids come back, and the chat is free
         waiting.clear();
-        Schedules.restore(waiting, stored, T0 + 5 * H);
+        Schedules.restore(waiting, because, stored, T0 + 5 * H);
         b.running = false;
         assertEquals(Schedules.Due.START, look("b", false, false, true, T0 + 5 * H + 1000));
-        assertEquals(Collections.emptySet(), Schedules.kept(stored, waiting, "b"));
+        assertEquals(Collections.emptySet(), Schedules.kept(stored, waiting, because, "b"));
     }
 
     @Test public void aBootCancelOfAnotherChatKeepsTheStoredRun() {
         // cold process: b is stored, nothing restored yet, and boot's sync() cancels a paused schedule a
         Set<String> stored = set("b");
-        assertEquals(set("b"), Schedules.kept(stored, waiting, "a"));
+        assertEquals(set("b"), Schedules.kept(stored, waiting, because, "a"));
         // then the service starts
-        Schedules.restore(waiting, stored, T0);
+        Schedules.restore(waiting, because, stored, T0);
         assertEquals(Schedules.Due.START, look("b", false, false, true, T0 + 1000));
-        assertEquals(Collections.emptySet(), Schedules.kept(stored, waiting, "b"));
+        assertEquals(Collections.emptySet(), Schedules.kept(stored, waiting, because, "b"));
     }
 
     @Test public void agentMessagesAreNotHeldInPrefs() {
         waiting.put("b/x", T0 + H);
-        assertEquals(Collections.emptySet(), Schedules.kept(Collections.emptySet(), waiting, "b"));
+        assertEquals(Collections.emptySet(), Schedules.kept(Collections.emptySet(), waiting, because, "b"));
+    }
+
+    @Test public void aWaitingEventRunSurvivesARestartWithItsEvent() {
+        waiting.put("b", T0 + H);
+        because.put("b", "charging");
+        Set<String> stored = Schedules.kept(Collections.emptySet(), waiting, because, "b");
+        assertEquals(set("b|charging"), stored);
+        waiting.clear();
+        because.clear();
+        Schedules.restore(waiting, because, stored, T0 + 5 * H);
+        assertTrue(waiting.containsKey("b"));
+        assertEquals("charging", because.get("b"));
+        // another chat's cancel leaves it alone; its own start clears it
+        assertEquals(stored, Schedules.kept(stored, waiting, because, "a"));
+        waiting.clear();
+        assertEquals(Collections.emptySet(), Schedules.kept(stored, waiting, because, "b"));
+    }
+
+    @Test public void anOldIdOnlyEntryRestoresAsATimedRun() {
+        Schedules.restore(waiting, because, set("b"), T0);
+        assertTrue(waiting.containsKey("b"));
+        assertTrue(because.isEmpty());
+    }
+
+    private static Sessions.Session member(String id, String parent) {
+        Sessions.Session m = new Sessions.Session(id, "claude");
+        m.parent = parent;
+        m.member = id;
+        return m;
+    }
+
+    @Test public void aDueEventWaitsForItsOwnTeamAndTheLeadersContinuation() {
+        Sessions.Session mine = member("m", "b"), theirs = member("n", "a");
+        b.team = new Team();
+        a.team = new Team();
+        List<Sessions.Session> chats = Arrays.asList(a, b, mine, theirs);
+        // another chat that is busy, and its team, don't hold it up
+        a.running = true;
+        theirs.running = true;
+        a.carrySoonUntil = T0 + 4000;
+        assertFalse(Schedules.atWork(chats, b, T0));
+        // its own member works
+        mine.running = true;
+        because.put("b", "the charger is connected");
+        waiting.put("b", T0 + H);
+        assertEquals(Schedules.Due.WAIT, Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0), false, false, true, T0));
+        // the member answered: the leader is about to carry on
+        mine.running = false;
+        b.carrySoonUntil = T0 + 4000;
+        assertEquals(Schedules.Due.WAIT,
+                Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0 + 1000), false, false, true, T0 + 1000));
+        // the leader's turn
+        b.carrySoonUntil = 0;
+        b.running = true;
+        assertEquals(Schedules.Due.WAIT,
+                Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0 + 3 * H), false, false, true, T0 + 3 * H));
+        assertEquals(T0 + 4 * H, (long) waiting.get("b")); // its hour starts again
+        b.running = false;
+        assertEquals(Schedules.Due.START,
+                Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0 + 3 * H), false, false, true, T0 + 3 * H));
+        assertEquals("the charger is connected", because.get("b"));
+    }
+
+    @Test public void aRefusedChargerRunAtACapOfOneIsRetriedWithItsReasonAndCountsOnce() {
+        android.content.Context c = FakePrefs.context();
+        b.schedule = new Schedules.Plan();
+        b.schedule.text = "check in";
+        b.schedule.cap = 1;
+        Schedules.Plan sent = b.schedule.copy();
+        assertTrue(Events.allowed(c, b));
+        Events.ran(c, b.id); // the first send counts
+        assertFalse(Events.allowed(c, b));
+        // refused as busy: given back, and it waits with its reason
+        assertEquals("b", Schedules.refused(c, b, null, sent, "the charger is connected", true, waiting, because, T0));
+        assertEquals(0, Events.runsToday(c, b.id));
+        assertEquals("the charger is connected", because.get("b"));
+        assertEquals(set("b|the charger is connected"), Schedules.kept(Collections.emptySet(), waiting, because, "b"));
+        assertEquals(Schedules.Due.START, look("b", false, false, true, T0 + 1000));
+        Events.ran(c, b.id); // the retry counts when it starts
+        assertEquals(1, Events.runsToday(c, b.id));
+        // edited meanwhile: nothing waits, and the count is still given back
+        because.clear();
+        b.schedule.text = "other";
+        assertEquals(null, Schedules.refused(c, b, null, sent, "the charger is connected", true, waiting, because, T0));
+        assertEquals(0, Events.runsToday(c, b.id));
+        assertTrue(waiting.isEmpty() && because.isEmpty());
     }
 
     @Test public void editingAScheduleEndsTheOldRunThatWaits() throws Exception {
         // supersede() takes the key out of waiting and out of the stored set; pump() drops what it doesn't find
         waiting.put("b", T0 + H);
         waiting.remove("b");
-        assertEquals(Collections.emptySet(), Schedules.kept(set("b"), waiting, "b"));
+        assertEquals(Collections.emptySet(), Schedules.kept(set("b"), waiting, because, "b"));
         String hub = src("ChatHub.java");
         int sup = hub.indexOf("Schedules.supersede(app, ses.id)");
         assertTrue("setSchedule clears the old run", sup > 0);
@@ -193,7 +277,7 @@ public class SchedulesWaitTest {
         // the change notification comes after start() has claimed the chat, not before
         String s = src("Schedules.java");
         int pump = s.indexOf("private static void pump()");
-        int start = s.indexOf("else start(s, l);", pump);
+        int start = s.indexOf("else start(s, l, event);", pump);
         assertTrue(start > 0 && s.indexOf("hub.changed()", start) > start && s.indexOf("hub.changed()", start) < s.indexOf("main.removeCallbacks(look)", pump));
         assertFalse(s.substring(pump, start).contains("hub.changed()"));
     }
@@ -206,8 +290,8 @@ public class SchedulesWaitTest {
         String s = src("Schedules.java");
         String why = " - an upstream sync brought back a wait or skip that feature 027 removed, see "
                 + "docs/features/027-missed-schedules";
-        assertFalse("runningCount(" + why, s.contains("runningCount("));
-        assertFalse("confirming(" + why, s.contains("confirming("));
+        // (busy(hub, svc), with runningCount, is upstream's and still holds notification rules' runs: ChatHub)
+        assertFalse("hub.runningCount in pump" + why, s.substring(s.indexOf("private static void pump()"), s.indexOf("enum Due")).contains("runningCount"));
         assertFalse("schedule_skip_running" + why, s.contains("schedule_skip_running"));
     }
 }

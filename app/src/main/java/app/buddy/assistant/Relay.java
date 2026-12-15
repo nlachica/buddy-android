@@ -12,7 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * An agent's requests to another service's API with an API key saved in Buddy (Settings → API keys): the agent is
+ * An agent's requests to a service saved in Buddy (Settings → Agents and models), with its API key: the agent is
  * pointed at http://127.0.0.1:8765/llm/&lt;service&gt;/a/… (its Anthropic-style address) or …/o/… (its OpenAI-style one),
  * with Buddy's per-install token, and this sends each request on with the real key, streaming the reply back. The key
  * stays in Buddy's encrypted storage (Secrets) and never enters Buddy's Linux, so no agent, command or page it reads
@@ -34,13 +34,14 @@ final class Relay {
     }
 
     /** Anthropic's own API takes the key as x-api-key; other services (and OpenAI) as a bearer token. */
-    private static boolean xApiKey(boolean anthropic, String base) {
+    static boolean xApiKey(boolean anthropic, String base) {
         return anthropic && "api.anthropic.com".equals(Uri.parse(base).getHost());
     }
 
     /**
-     * The service's models, straight from the app (the key is here): [{id, name, window, efforts}], window the context
-     * size in tokens (0 if not said), efforts the reasoning levels it lists. Services keep the list in different places
+     * The service's models, straight from the app (the key is here): [{id, name, window, efforts, image}], window the
+     * context size in tokens (0 if not said), efforts the reasoning levels it lists, image when it says the model takes
+     * pictures. Services keep the list in different places
      * (DeepSeek's Anthropic-style address has none, its main one has), so the usual ones are tried in turn. Throws with
      * the service's own error when none answers.
      */
@@ -48,8 +49,11 @@ final class Relay {
         String b = trim(given);
         Uri u = Uri.parse(b);
         String origin = u.getScheme() + "://" + u.getEncodedAuthority();
+        boolean aiml = isAimlApi(b);
+        // AI/ML API says each model's type and capabilities only in its full list (see parseModels)
+        String all = aiml ? "?include=all" : "";
         java.util.Set<String> tries = new java.util.LinkedHashSet<>(java.util.Arrays.asList(
-                b + "/v1/models", b + "/models", origin + "/v1/models", origin + "/models"));
+                b + "/v1/models" + all, b + "/models" + all, origin + "/v1/models" + all, origin + "/models" + all));
         String error = null;
         for (String t : tries) {
             HttpURLConnection con = (HttpURLConnection) new URL(t).openConnection();
@@ -62,12 +66,13 @@ final class Relay {
             try {
                 int code = con.getResponseCode();
                 InputStream in = code >= 400 ? con.getErrorStream() : con.getInputStream();
-                String body = in == null ? "" : read(in);
+                // (AI/ML API's full list, prices and all, is already 3.6 MB: cut short, it wouldn't read as a list)
+                String body = in == null ? "" : read(in, 32 << 20);
                 if (code >= 400) {
                     if (error == null || code != 404) error = code + " " + hideKey(body.trim(), key);
                     continue;
                 }
-                org.json.JSONArray list = parseModels(body);
+                org.json.JSONArray list = parseModels(body, aiml);
                 if (list.length() > 0) {
                     runningContext(list, origin, anthropic, key, b);
                     return list;
@@ -191,7 +196,7 @@ final class Relay {
     }
 
     /** The error a service's JSON answer states, "" if it isn't one: a web page's words about models mean nothing. */
-    private static String errorText(String body) {
+    static String errorText(String body) {
         try {
             org.json.JSONObject o = new org.json.JSONObject(body.trim());
             org.json.JSONObject e = o.optJSONObject("error");
@@ -209,15 +214,23 @@ final class Relay {
     }
 
     private static String read(InputStream in) throws Exception {
+        return read(in, 4 << 20);
+    }
+
+    private static String read(InputStream in, int most) throws Exception {
         java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
         byte[] buf = new byte[16 * 1024];
         int n;
-        while ((n = in.read(buf)) > 0 && o.size() < 4 << 20) o.write(buf, 0, n);
+        while ((n = in.read(buf)) > 0 && o.size() < most) o.write(buf, 0, n);
         return o.toString("UTF-8");
     }
 
-    /** {data: [...]} (OpenAI, Anthropic, most others), {models: [...]} or a bare array, as [{id, name, window, efforts}]. */
-    private static org.json.JSONArray parseModels(String body) throws org.json.JSONException {
+    /**
+     * {data: [...]} (OpenAI, Anthropic, most others), {models: [...]} or a bare array, as [{id, name, window, efforts}].
+     * aiml: AI/ML API's full list, which has its picture, video and speech models too, and each model once per API it
+     * serves it by: only the Chat Completions entries of models that take tools, which is what the agents need.
+     */
+    private static org.json.JSONArray parseModels(String body, boolean aiml) throws org.json.JSONException {
         String t = body.trim();
         org.json.JSONArray a;
         if (t.startsWith("[")) a = new org.json.JSONArray(t);
@@ -228,22 +241,45 @@ final class Relay {
         }
         org.json.JSONArray out = new org.json.JSONArray();
         if (a == null) return out;
-        for (int i = 0; i < a.length() && out.length() < 300; i++) {
+        // (a cap only against a runaway list: at 300 a service with many models, such as an Azure AI Foundry with its
+        // whole catalogue or OpenRouter, lost the rest, and the agents' files were rewritten without them)
+        for (int i = 0; i < a.length() && out.length() < 5000; i++) {
             org.json.JSONObject m = a.optJSONObject(i);
             String id = m == null ? "" : m.optString("id", "");
             if (id.isEmpty()) continue;
-            String name = m.optString("display_name", m.optString("name", id));
-            long window = 0;
-            for (String k : new String[]{"context_window", "context_length", "max_input_tokens", "max_context_length"}) {
-                window = m.optLong(k, 0);
+            if (aiml && !("openai/chat-completions".equals(m.optString("type"))
+                    && has(m.optJSONArray("capabilities"), "tools"))) continue;
+            // (AI/ML API keeps the name and context size under "info")
+            org.json.JSONObject info = m.optJSONObject("info");
+            String name = m.optString("display_name", m.optString("name", info != null ? info.optString("name", id) : id));
+            long window = info == null ? 0 : info.optLong("contextLength", 0);
+            for (String k : new String[]{"context_window", "context_length", "max_input_tokens", "max_context_length", "max_ctx"}) {
                 if (window > 0) break;
+                window = m.optLong(k, 0);
             }
             org.json.JSONObject effort = m.optJSONObject("effort");
             org.json.JSONArray levels = effort == null ? null : effort.optJSONArray("supported_levels");
-            out.put(new org.json.JSONObject().put("id", id).put("name", name.isEmpty() ? id : name).put("window", window)
-                    .put("efforts", levels == null ? new org.json.JSONArray() : levels));
+            org.json.JSONObject o = new org.json.JSONObject().put("id", id).put("name", name.isEmpty() ? id : name)
+                    .put("window", window).put("efforts", levels == null ? new org.json.JSONArray() : levels);
+            // what it takes in, where the service says (OpenRouter: architecture.input_modalities, AI/ML API:
+            // modalities.input)
+            org.json.JSONObject arch = m.optJSONObject("architecture"), modes = m.optJSONObject("modalities");
+            if (has(arch == null ? null : arch.optJSONArray("input_modalities"), "image")
+                    || has(modes == null ? null : modes.optJSONArray("input"), "image")) o.put("image", true);
+            out.put(o);
         }
         return out;
+    }
+
+    private static boolean has(org.json.JSONArray a, String s) {
+        for (int i = 0; a != null && i < a.length(); i++) if (s.equals(a.optString(i))) return true;
+        return false;
+    }
+
+    /** AI/ML API (aimlapi.com): its model list needs sorting out (see parseModels). */
+    static boolean isAimlApi(String base) {
+        String h = Uri.parse(base).getHost();
+        return h != null && (h.equals("aimlapi.com") || h.endsWith(".aimlapi.com"));
     }
 
     /**
@@ -255,7 +291,8 @@ final class Relay {
         Providers.P p = parts.length >= 2 ? Providers.find(parts[0]) : null;
         if (p == null || !"o".equals(parts[1])) return false;
         // a model on this phone: which one the engine runs comes from the chat (or, for no chat, the request itself)
-        if (OnPhone.ID.equals(p.id)) return McpServer.CALLER_CHAT.get() == null;
+        // (and a warm-up's, whose answer is cut short)
+        if (OnPhone.ID.equals(p.id)) return McpServer.CALLER_CHAT.get() == null || Lite.WARM_ID.equals(McpServer.CALLER_CHAT.get());
         return parts.length == 3 && ("/" + parts[2]).startsWith("/responses") && !isOpenAi(p.openai);
     }
 
@@ -280,6 +317,17 @@ final class Relay {
         }
     }
 
+    /** The request with an answer of one token at most; null when it can't be read. */
+    private static byte[] oneToken(byte[] body) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(new String(body, StandardCharsets.UTF_8));
+            o.remove("max_completion_tokens");
+            return o.put("max_tokens", 1).toString().getBytes(StandardCharsets.UTF_8);
+        } catch (org.json.JSONException | RuntimeException e) {
+            return null;
+        }
+    }
+
     private static void handle0(Context c, String method, String rawPath, Map<String, String> headers, byte[] body,
                                 InputStream from, long length, OutputStream out) throws Exception {
         String[] parts = rawPath.substring(PATH.length()).split("/", 3);
@@ -287,22 +335,24 @@ final class Relay {
         boolean anthropic = parts.length >= 2 && "a".equals(parts[1]);
         String base = p == null ? "" : anthropic ? p.anthropic : "o".equals(parts[1]) ? p.openai : "";
         String key = p == null ? null : Secrets.get(c, Providers.secretName(p.id));
-        if (p != null && p.off) { // the user switched this service off (Settings → API keys): nothing goes to it
+        if (p != null && p.off) { // the user switched this service off (on its screen): nothing goes to it
             if (body == null) drain(from, length);
             error(out, 403, "permission_error", p.name + " is switched off in Buddy. Switch it on in Buddy's Settings, "
-                    + "under API keys, or pick another model for this chat.");
+                    + "under Agents and models, or pick another model for this chat.");
             return;
         }
         if (key == null || base.isEmpty()) {
             if (body == null) drain(from, length); // the caller reads the answer only once its request is through
-            error(out, 401, "No API key saved in Buddy for this service. Add one in Buddy's Settings, under API keys.");
+            error(out, 401, "No key saved in Buddy for this service. Add it in Buddy's Settings, under Agents and models.");
             return;
         }
         String rest = parts.length == 3 ? "/" + parts[2] : "";
         if (OnPhone.ID.equals(p.id)) { // a model on this phone: Buddy runs it, started now if need be
             String model = "";
             String chat = McpServer.CALLER_CHAT.get();
-            Sessions.Session ses = chat == null ? null : ChatHub.get(c).sessions.find(chat);
+            Sessions.Session warm = Lite.warm; // (the warm-up's chat isn't in the list: see WarmUp)
+            Sessions.Session ses = chat == null ? null
+                    : warm != null && Lite.WARM_ID.equals(chat) ? warm : ChatHub.get(c).sessions.find(chat);
             String ref = ses == null ? "" : Models.effective(ses);
             if (OnPhone.ID.equals(Providers.idOf(ref))) model = Providers.model(ref);
             try {
@@ -314,8 +364,15 @@ final class Relay {
             String err = model.isEmpty() // (the chat moved to another model meanwhile: the engine may be stopped)
                     ? "This chat's model isn't one on this phone anymore. Send your message again."
                     : OnPhone.ensure(c, model);
+            if (chat != null && Lite.WARM_ID.equals(chat)) {
+                if (err == null && (warm == null || WarmUp.givingWay())) err = "The preload was stopped."; // (while the model loaded)
+                // one word of an answer is all it may write: the run only makes the engine read the prompt, and has the
+                // tools of a real chat in it, which the model must never get to call
+                if (err == null) body = oneToken(body);
+                if (err == null && body == null) err = "The preload's request couldn't be read.";
+            }
             if (err != null) {
-                if (body == null) drain(from, length); // the caller reads the answer only once its request is through
+                if (body == null && from != null) drain(from, length); // the caller reads the answer only once its request is through
                 error(out, 503, "api_error", err);
                 return;
             }
@@ -367,6 +424,13 @@ final class Relay {
             }
         }
         int code = con.getResponseCode();
+        // a service at its limit: Auto (issue #32) moves the chat on if the run then fails, until the time it gave
+        // (any other answer after it means the agent's retry got through: only a run whose last answer was 429 counts)
+        // (402: out of credits, as OpenRouter says it; no time given)
+        if (code == 429 || code == 402) Auto.relayLimited(McpServer.CALLER_CHAT.get(), p.id, con.getHeaderFields());
+        // (502, 503, 529: the service or the model behind it overloaded right now: the message moves on, nothing marked)
+        else if (code == 502 || code == 503 || code == 529) Auto.relayBusy(McpServer.CALLER_CHAT.get(), p.id);
+        else Auto.relayAnswered(McpServer.CALLER_CHAT.get(), p.id);
         StringBuilder h = new StringBuilder("HTTP/1.1 ").append(code).append(" Relayed\r\n");
         for (Map.Entry<String, List<String>> e : con.getHeaderFields().entrySet()) {
             String n = e.getKey();

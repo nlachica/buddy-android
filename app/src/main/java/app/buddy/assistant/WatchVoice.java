@@ -90,7 +90,8 @@ final class WatchVoice {
     /** quiet: Watch isn't the user's pick, so it is Auto's step (016): no notice when the watch can't play it. */
     static void speak(Context c, String clean, boolean quiet) {
         if (queue == null) queue = new ReadQueue(new Phone(c.getApplicationContext()));
-        queue.speak(clean, Voice.chatgptVoice(c), quiet);
+        boolean chatgpt = Voice.chatgptVoice(c);
+        queue.speak(clean, chatgpt, chatgpt || Voice.elevenVoice(c), quiet);
     }
 
     static boolean active() {

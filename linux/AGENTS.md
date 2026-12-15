@@ -3,7 +3,7 @@
 This folder is where Buddy (the phone's chat bubble) builds things for the user. One folder per project.
 
 To create, build, install or update an Android app, read and follow
-`.claude/skills/android-app/SKILL.md` in this folder. It has the on-phone toolchain, the
+`~/.agents/skills/android-app/SKILL.md`. It has the on-phone toolchain, the
 project layout, `build-apk.sh`, and the install steps using the phone tools.
 
 ## Running Codex from a shell here (fork)
@@ -28,7 +28,8 @@ shows in Settings and every agent (Claude, Codex, OpenCode) gets it:
   it). One approval card. Not `~/.claude.json`: chats run with `--strict-mcp-config`, so servers there are ignored.
   Example: Composio is `mcp/composio`. Local stdio servers and plain CLIs (Bitwarden `bws`, Eight Sleep) can't go
   there; keep them as CLIs under `bin/`.
-- **API keys:** `buddy_settings` `service/<id>/key` with `key_file`. Every new key also goes into Bitwarden.
+- **API keys:** `buddy_settings` `service/<id>/key` (ElevenLabs: `elevenlabs/key`) with `key_file`. Every new key also
+  goes into Bitwarden.
 - **Skills:** a folder with `SKILL.md` in `~/.agents/skills/<name>` (Buddy links it into Claude Code). Links in
   there must be relative: Buddy reads the folder from Android, where `/root/...` paths don't resolve. Don't install
   skills only into `~/.claude/skills` or as user-scope Claude plugins; a plugin with hooks stays scoped (`pipe

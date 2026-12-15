@@ -17,7 +17,7 @@ final class WakeLoop {
 
     interface Sink {
         /** Audio of a capture, 16 kHz mono PCM16 little-endian; false when it is not wanted any more. */
-        boolean feed(int capture, byte[] pcm);
+        boolean feed(MicServer.Capture capture, byte[] pcm);
     }
 
     /** What counts as a wake: {@code hops} consecutive scored hops (120 ms each) at or above {@code threshold}. */
@@ -72,7 +72,8 @@ final class WakeLoop {
     private final Host host;
     private Mode mode = Mode.DETECT;
     private final ArrayList<byte[]> held = new ArrayList<>();
-    private int heldBytes, fedBytes, capture, seq;
+    private int heldBytes, fedBytes, seq;
+    private MicServer.Capture capture;
     private boolean failed;
     private Rule rule;
     private int run;
@@ -148,7 +149,7 @@ final class WakeLoop {
     }
 
     /** Main thread: send what is held, and from now on every block, to {@code capture}. False when nothing was waiting. */
-    synchronized boolean feedTo(int capture) {
+    synchronized boolean feedTo(MicServer.Capture capture) {
         if (mode == Mode.DETECT) return false;
         this.capture = capture;
         fedBytes = 0;

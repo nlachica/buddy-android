@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import org.json.JSONObject;
 import org.junit.Test;
 
 import java.util.ArrayList;
@@ -137,5 +138,152 @@ public class LeftoverTest {
         assertEquals("B\nC", ChatHub.turnEndNotes(x));
         assertTrue(x.notes.isEmpty());
         assertNull(ChatHub.turnEndNotes(x));
+    }
+
+    /** 038: a limit error with a correction queued on Auto: the next agent gets it once, in its first prompt. */
+    @Test public void aFailedAutoTurnKeepsTheNotesForWhoTakesOver() {
+        Sessions.Session x = s(true, "failed");
+        x.turnOver = true;
+        x.autoRun = true;
+        x.autoPrompt = "do the thing";
+        x.notes.add("no, the other thing");
+        assertFalse(ChatHub.liveInput(x)); // nothing goes to the failed agent, at its turn's end or later
+        assertNull(ChatHub.turnEndNotes(x));
+        assertEquals(1, x.notes.size());
+
+        assertNull(ChatHub.endNotes(x, true));
+        assertTrue(x.notes.isEmpty());
+        assertEquals(x.autoPrompt.indexOf("no, the other thing"), x.autoPrompt.lastIndexOf("no, the other thing"));
+        assertTrue(x.autoPrompt, x.autoPrompt.startsWith("do the thing") && x.autoPrompt.contains("no, the other thing"));
+        assertNull(ChatHub.endNotes(x, true)); // only once
+    }
+
+    /** 038: a rule's "Check again" may have the shell: a follow-up never reaches its process or its tool results. */
+    @Test public void nothingOfTheUsersGoesIntoARechecksProcess() {
+        Sessions.Session x = new Sessions.Session("checked", "claude");
+        x.running = true;
+        x.runId = 1;
+        Triggers.recheckStarted("checked");
+        try {
+            x.notes.add("mid-turn");
+            assertFalse(ChatHub.takesNotes(x, "checked")); // no tool result carries it
+            assertFalse(ChatHub.takesNotes(x, null));
+            ChatHub.trackTurn(x, "result", "success"); // a background job keeps the process alive
+            assertFalse(ChatHub.liveInput(x));
+            assertNull(ChatHub.turnEndNotes(x));
+            assertEquals(ChatHub.LEFT_NOTES, ChatHub.placeLeftover(x, "later", true, 0)); // nor a late one
+        } finally {
+            Triggers.recheckEnded(chat -> false);
+        }
+        x.running = false; // buddy_done: all of it is sent once, as a run of the chat's own
+        assertEquals("mid-turn\nlater", ChatHub.endNotes(x, false));
+        assertNull(ChatHub.endNotes(x, false));
+    }
+
+    /** 038 (F24): given up on as not answering, a rule's helper lives on: its late events get nothing of the user's. */
+    @Test public void aRuleRunThatAnswersLateStillGetsNothingOfTheUsers() {
+        String token = McpServer.grant("late", true);
+        Sessions.Session x = new Sessions.Session("late", "claude");
+        x.running = false; // the watchdog's failRun; the rule's and recheck's own markers are gone with it
+        x.outcome = "failed";
+        assertTrue(Triggers.outsideRun("late"));
+
+        x.running = true; // a late init: startRun
+        x.outcome = null;
+        ChatHub.trackTurn(x, "system", "init");
+        x.notes.add("follow-up"); // typed while the chat shows as working again
+        assertFalse(ChatHub.takesNotes(x, "late")); // a late tool result
+        ChatHub.trackTurn(x, "result", "success"); // and the turn's
+        assertFalse(ChatHub.liveInput(x));
+        assertNull(ChatHub.turnEndNotes(x));
+
+        x.running = false; // its buddy_done: sent once, as a run of the chat's own
+        assertEquals("follow-up", ChatHub.endNotes(x, false));
+        McpServer.revoke(token); // the helper has ended
+        assertFalse(Triggers.outsideRun("late"));
+    }
+
+    /** 038 (F24): a follow-up queued when the watchdog gives up doesn't stay queued, whatever the helper says later. */
+    @Test public void aFollowUpToATimedOutRuleRunGoesBackToTheBox() throws Exception {
+        String token = McpServer.grant("timedOut", true);
+        Sessions.Session x = new Sessions.Session("timedOut", "claude");
+        x.running = true;
+        x.notes.add("follow-up");
+        ChatHub hub = hub(x);
+
+        x.running = false; // the watchdog's failRun (the rest of it needs a phone)
+        x.outcome = "failed";
+        ChatHub.boxLimitedNotes(x);
+        hub.onEvent(new JSONObject().put("buddy_session", "timedOut").put("type", "result").put("subtype", "success"));
+        hub.onEvent(new JSONObject().put("buddy_session", "timedOut").put("type", "buddy_done"));
+        assertEquals("follow-up", hub.takeUnsent(x));
+
+        McpServer.revoke(token); // the helper has ended
+        x.running = true; // the next, unrelated run
+        assertFalse(hub.hasNotes("timedOut"));
+    }
+
+    /** A hub with this one chat and nothing of the phone's, which its constructor needs. */
+    private static ChatHub hub(Sessions.Session ses) throws Exception {
+        ChatHub hub = bare(ChatHub.class);
+        Sessions sessions = bare(Sessions.class);
+        set(sessions, "all", new ArrayList<>(java.util.Collections.singletonList(ses)));
+        set(hub, "sessions", sessions);
+        set(hub, "listeners", new ArrayList<>());
+        return hub;
+    }
+
+    private static <T> T bare(Class<T> type) throws Exception {
+        java.lang.reflect.Field f = Class.forName("sun.misc.Unsafe").getDeclaredField("theUnsafe");
+        f.setAccessible(true);
+        Object unsafe = f.get(null);
+        return type.cast(unsafe.getClass().getMethod("allocateInstance", Class.class).invoke(unsafe, type));
+    }
+
+    private static void set(Object o, String field, Object value) throws Exception {
+        java.lang.reflect.Field f = o.getClass().getDeclaredField(field);
+        f.setAccessible(true);
+        f.set(o, value);
+    }
+
+    /** 038 (F24): the same for a rule's helper that outlived Buddy, until a newer run's agent shows it is gone. */
+    @Test public void aRuleRunThatOutlivedBuddyIsStillLimited() {
+        android.content.Context before = FakePrefs.context(), after = FakePrefs.context();
+        McpServer.load(before);
+        String old = McpServer.grant("restored", true);
+        String saved = before.getSharedPreferences("runs", 0).getString(old, null);
+        McpServer.revoke(old); // (the process ends: only what was saved stays)
+        after.getSharedPreferences("runs", 0).edit().putString("run-old", saved).apply();
+        McpServer.load(after);
+        assertTrue(Triggers.outsideRun("restored"));
+        McpServer.agentStarted("run-old"); // the old run's own calls
+        assertTrue(Triggers.outsideRun("restored"));
+
+        String fresh = McpServer.grant("restored", false);
+        assertTrue(Triggers.outsideRun("restored")); // only granted: buddy-run may still refuse it as busy
+        McpServer.agentStarted(fresh);
+        assertFalse(Triggers.outsideRun("restored"));
+        McpServer.revoke(fresh);
+    }
+
+    @Test public void anOrdinaryRunStillTakesThemLive() {
+        Sessions.Session x = s(true, null);
+        assertTrue(ChatHub.takesNotes(x, "a"));
+        assertTrue(ChatHub.takesNotes(x, null));
+        assertFalse(ChatHub.takesNotes(x, "b"));
+        ChatHub.trackTurn(x, "result", "success");
+        assertTrue(ChatHub.liveInput(x));
+    }
+
+    @Test public void notesAreSentAsATurnWhenNobodyTakesOver() {
+        Sessions.Session x = s(true, "failed");
+        x.turnOver = true;
+        assertTrue(ChatHub.liveInput(x)); // not on Auto: as before
+        x.notes.add("a");
+        x.notes.add("b");
+        x.autoPrompt = "p";
+        assertEquals("a\nb", ChatHub.endNotes(x, false));
+        assertEquals("p", x.autoPrompt);
+        assertTrue(x.notes.isEmpty());
     }
 }

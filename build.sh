@@ -17,8 +17,11 @@ OUT=build
 rm -rf "$OUT"
 mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
-# proot and the other native libraries are built from source, not kept in git
-[[ -f $SRC/jniLibs/arm64-v8a/libproot.so ]] || native/build.sh
+# proot and the other native libraries are built from source, not kept in git (a checkout that has them but not the
+# newer speech helper builds just that)
+if [[ ! -f $SRC/jniLibs/arm64-v8a/libproot.so ]]; then bash native/build.sh
+elif [[ ! -f $SRC/jniLibs/arm64-v8a/libbuddystt.so ]]; then bash native/build.sh stt; fi
+if [[ ! -f $SRC/jniLibs/arm64-v8a/libbuddyopencl.so ]]; then bash native/build.sh clshim; fi
 
 echo "1/6 Compiling resources"
 aapt2 compile --dir "$SRC/res" -o "$OUT/res.zip"
@@ -33,7 +36,7 @@ aapt2 link -I "$SDK_JAR" --manifest "$OUT/AndroidManifest.xml" \
 
 echo "3/6 Compiling Java"
 javac --release 8 -classpath "$SDK_JAR" -Xlint:-options -encoding UTF-8 \
-  -d "$OUT/classes" $(find "$SRC/java" "app/src/$FLAVOR/java" "$OUT/gen" -name '*.java')
+  -d "$OUT/classes" $(find "$SRC/java" "app/src/$FLAVOR/java" third_party/jlatexmath/java "$OUT/gen" -name '*.java')
 
 echo "4/6 Dexing"
 d8 --release --min-api 30 --lib "$SDK_JAR" --output "$OUT/dex" $(find "$OUT/classes" -name '*.class')
@@ -51,6 +54,15 @@ with zipfile.ZipFile(sys.argv[1], "a", zipfile.ZIP_DEFLATED) as z:
             for name in sorted(os.listdir(os.path.join(jni, abi))):
                 z.write(os.path.join(jni, abi, name), "lib/%s/%s" % (abi, name))
 EOF
+# Local Qwen4 developer builds only. Leave jniLibs and normal packages untouched.
+if [[ -n ${BUDDY_ENGINE_DIR:-} ]]; then
+  engine_args=("$OUT/unaligned.apk" "$BUDDY_ENGINE_DIR" "${BUDDY_ENGINE_SRC:?Set BUDDY_ENGINE_SRC to the engine checkout}")
+  if [[ -n ${BUDDY_DSP_DIR:-} ]]; then engine_args+=(--dsp "$BUDDY_DSP_DIR"); fi
+  python3 tools/pack_buddy_engine.py "${engine_args[@]}"
+elif [[ -n ${BUDDY_DSP_DIR:-} ]]; then
+  echo "BUDDY_DSP_DIR requires BUDDY_ENGINE_DIR" >&2
+  exit 1
+fi
 python3 tools/zipalign.py "$OUT/unaligned.apk" "$OUT/aligned.apk"
 
 echo "6/6 Signing"

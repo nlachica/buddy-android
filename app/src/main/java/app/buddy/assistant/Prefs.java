@@ -13,6 +13,21 @@ final class Prefs {
         return c.getSharedPreferences("buddy", Context.MODE_PRIVATE);
     }
 
+    /** Each chat's unsent text, kept when Android closes the chat or the app (#133). */
+    static SharedPreferences drafts(Context c) {
+        return c.getSharedPreferences("drafts", Context.MODE_PRIVATE);
+    }
+
+    /** The chat that was on the screen when Buddy was left (Home, another app), and when: Buddy's icon opens it again. */
+    static void setLeftChat(Context c, String id) {
+        sp(c).edit().putString("left_chat", id).putLong("left_chat_at", System.currentTimeMillis()).apply();
+    }
+
+    static String leftChat(Context c) {
+        long at = sp(c).getLong("left_chat_at", 0);
+        return System.currentTimeMillis() - at < 6 * 3600_000L ? sp(c).getString("left_chat", null) : null;
+    }
+
     /** Shared secret for the local MCP server; generated once per install. */
     static synchronized String token(Context c) {
         String t = sp(c).getString("token", null);
@@ -34,6 +49,38 @@ final class Prefs {
 
     static void setBackgroundPaired(Context c, boolean paired) {
         sp(c).edit().putBoolean("bg_paired", paired).apply();
+    }
+
+    /**
+     * On this phone a chat's hidden screen sleeps and wakes with the phone's own (the helper said so when a step met
+     * a dark screen): what "Keep the screen on while it works" goes by when the phone is locked (issue #91).
+     */
+    static boolean backgroundSharedPower(Context c) {
+        return sp(c).getBoolean("bg_shared_power", false);
+    }
+
+    static void setBackgroundSharedPower(Context c) {
+        if (!backgroundSharedPower(c)) sp(c).edit().putBoolean("bg_shared_power", true).apply();
+    }
+
+    /** Why background mode's last set-up, Pair again or Start now didn't work (null: the last one worked). */
+    static String backgroundWhy(Context c) {
+        return sp(c).getString("bg_why", null);
+    }
+
+    static long backgroundWhyAt(Context c) {
+        return sp(c).getLong("bg_why_at", 0);
+    }
+
+    /** Whether that reason calls for Pair again (a pairing that failed, or one the phone forgot). */
+    static boolean backgroundWhyPair(Context c) {
+        return sp(c).getBoolean("bg_why_pair", false);
+    }
+
+    static void setBackgroundWhy(Context c, String why, boolean pair) {
+        if (why == null) sp(c).edit().remove("bg_why").remove("bg_why_at").remove("bg_why_pair").apply();
+        else sp(c).edit().putString("bg_why", why).putLong("bg_why_at", System.currentTimeMillis())
+                .putBoolean("bg_why_pair", pair).apply();
     }
 
     /** The secret the background helper is started with and asks for; generated once per install. */
@@ -95,6 +142,18 @@ final class Prefs {
         sp(c).edit().putBoolean("bg_shell", on).apply();
     }
 
+    /**
+     * Apps from Buddy's Linux, and Buddy's own updates, are installed by background mode's helper after the user's yes
+     * in Buddy (a card, the Update button): Android's installer doesn't open. Off unless the user turns it on.
+     */
+    static boolean quietInstall(Context c) {
+        return sp(c).getBoolean("bg_install", false);
+    }
+
+    static void setQuietInstall(Context c, boolean on) {
+        sp(c).edit().putBoolean("bg_install", on).apply();
+    }
+
     /** An approval card shows each phone command first. On unless the user turns it off. */
     static boolean phoneShellAsk(Context c) {
         return sp(c).getBoolean("bg_shell_ask", true);
@@ -111,6 +170,80 @@ final class Prefs {
 
     static void setBackgroundAdbPort(Context c, int port) {
         sp(c).edit().putInt("bg_adb_port", port).apply();
+    }
+
+    /** Background mode: Wireless debugging goes back on when the phone switches it off (see DebugLock). */
+    static boolean debugLock(Context c) {
+        return sp(c).getBoolean("debug_lock", true);
+    }
+
+    static void setDebugLock(Context c, boolean on) {
+        sp(c).edit().putBoolean("debug_lock", on).apply();
+    }
+
+    /** Apps in front on a hidden screen are silenced while they're there (see HiddenMute). On unless switched off. */
+    static boolean muteHidden(Context c) {
+        return sp(c).getBoolean("bg_mute", true);
+    }
+
+    static void setMuteHidden(Context c, boolean on) {
+        sp(c).edit().putBoolean("bg_mute", on).apply();
+    }
+
+    /**
+     * Apps an older Buddy left silent (an explicit PLAY_AUDIO "default", issue #121) have been given "allow" back on
+     * this phone (see HiddenMute.repair). Kept here: every key in HiddenMute's own list is an app.
+     */
+    static boolean muteRepaired(Context c) {
+        return sp(c).getBoolean("bg_mute_repaired", false);
+    }
+
+    static void setMuteRepaired(Context c) {
+        sp(c).edit().putBoolean("bg_mute_repaired", true).commit();
+    }
+
+    /** Background mode's helper is started again by Buddy itself after a restart of the phone (see Background.afterRestart). */
+    static boolean backgroundRestart(Context c) {
+        return sp(c).getBoolean("bg_restart", false);
+    }
+
+    static void setBackgroundRestart(Context c, boolean on) {
+        sp(c).edit().putBoolean("bg_restart", on).apply();
+    }
+
+    /** The boot (Android's count of them) Buddy last tried that in, and how often: at most a few tries per boot. */
+    static int backgroundRestartBoot(Context c) {
+        return sp(c).getInt("bg_restart_boot", -1);
+    }
+
+    static int backgroundRestartTries(Context c) {
+        return sp(c).getInt("bg_restart_tries", 0);
+    }
+
+    static void setBackgroundRestartTries(Context c, int boot, int tries) {
+        sp(c).edit().putInt("bg_restart_boot", boot).putInt("bg_restart_tries", tries).apply();
+    }
+
+    /**
+     * The user has Buddy's accessibility service on: set when it connects, cleared when Android unbinds it in an
+     * orderly way, which is what turning it off in Settings does. A force stop, an update or a crash ends Buddy's
+     * process without that, so this stays set and Buddy may switch the service back on (see BuddyService.restoreAccess).
+     */
+    static boolean accessWanted(Context c) {
+        return sp(c).getBoolean("a11y_wanted", false);
+    }
+
+    static void setAccessWanted(Context c, boolean on) {
+        if (accessWanted(c) != on) sp(c).edit().putBoolean("a11y_wanted", on).commit(); // (at once: the process may end right after)
+    }
+
+    /** When Buddy last switched its accessibility service back on by itself (not again for a while: never in a loop). */
+    static long accessRestoredAt(Context c) {
+        return sp(c).getLong("a11y_restored_at", 0);
+    }
+
+    static void setAccessRestoredAt(Context c, long at) {
+        sp(c).edit().putLong("a11y_restored_at", at).apply();
     }
 
     static int[] bubblePos(Context c) {
@@ -130,7 +263,7 @@ final class Prefs {
         sp(c).edit().putString("helper", status).putLong("helper_at", System.currentTimeMillis()).apply();
     }
 
-    /** Which agent answers the bubble: "claude" (default), "codex", "opencode", "agy" or "grok". */
+    /** Which agent answers the bubble: "claude" (default), "codex", "opencode", "agy", "grok", "copilot" or "pi". */
     static String backend(Context c) {
         return sp(c).getString("backend", "claude");
     }
@@ -149,6 +282,42 @@ final class Prefs {
 
     static void setAgentsTapBuddy(Context c, boolean on) {
         sp(c).edit().putBoolean("agents_tap_buddy", on).apply();
+    }
+
+    /** Settings → Routines: routines started there run on a hidden screen of their own (background mode set up). */
+    /** Other devices: paired devices may look at the phone's screen and the hidden screens (Settings → Other devices). */
+    static boolean webScreens(Context c) {
+        return sp(c).getBoolean("web_screens", true);
+    }
+
+    static void setWebScreens(Context c, boolean on) {
+        sp(c).edit().putBoolean("web_screens", on).apply();
+    }
+
+    static boolean routinesHidden(Context c) {
+        return sp(c).getBoolean("routines_hidden", true);
+    }
+
+    static void setRoutinesHidden(Context c, boolean on) {
+        sp(c).edit().putBoolean("routines_hidden", on).apply();
+    }
+
+    /** Files: dot-files are listed too. */
+    static boolean filesHidden(Context c) {
+        return sp(c).getBoolean("files_hidden", false);
+    }
+
+    static void setFilesHidden(Context c, boolean on) {
+        sp(c).edit().putBoolean("files_hidden", on).apply();
+    }
+
+    /** The part of a file LinuxFiles is copying into Buddy's Linux now ("": none), to remove if Buddy is closed meanwhile. */
+    static String linuxPart(Context c) {
+        return sp(c).getString("linux_part", "");
+    }
+
+    static void setLinuxPart(Context c, String path) {
+        sp(c).edit().putString("linux_part", path).commit(); // (written before the copy starts: it may be cut short)
     }
 
     /** Sessions outside Buddy (Claude Code in Termux, a PC over Tailscale) work on a hidden screen (see Background). */
@@ -248,6 +417,15 @@ final class Prefs {
         sp(c).edit().putBoolean("dev", on).apply();
     }
 
+    /** Whether New chat uses the default agent automatically or asks every time. */
+    static boolean newChatDefaultAgent(Context c) {
+        return sp(c).getBoolean("new_chat_default_agent", false);
+    }
+
+    static void setNewChatDefaultAgent(Context c, boolean on) {
+        sp(c).edit().putBoolean("new_chat_default_agent", on).apply();
+    }
+
     /** The user agreed to the accessibility disclosure (shown before Android's accessibility settings). */
     static boolean a11yConsent(Context c) {
         return sp(c).getBoolean("a11y_consent_v3", false);
@@ -281,6 +459,15 @@ final class Prefs {
 
     static void setBubbleEnabled(Context c, boolean on) {
         sp(c).edit().putBoolean("bubble", on).apply();
+    }
+
+    /** The bubble keeps out of the way while one of Buddy's own screens is open (issue #73); cards still bring it up. */
+    static boolean bubbleHideInApp(Context c) {
+        return sp(c).getBoolean("bubble_hide_in_app", true);
+    }
+
+    static void setBubbleHideInApp(Context c, boolean on) {
+        sp(c).edit().putBoolean("bubble_hide_in_app", on).apply();
     }
 
     /**
@@ -331,6 +518,24 @@ final class Prefs {
 
     static void setAssistMode(Context c, String mode) {
         sp(c).edit().putString("assist_mode", mode).apply();
+    }
+
+    /** Fork 038: a notification rule's agent has shell and files (default on); off: the phone's tools only, as upstream. */
+    static boolean ruleFiles(Context c) {
+        return sp(c).getBoolean("rule_files", true);
+    }
+
+    static void setRuleFiles(Context c, boolean on) {
+        sp(c).edit().putBoolean("rule_files", on).apply();
+    }
+
+    /** The assistant gesture does nothing while the phone is locked (issue #80: power held in a pocket or on standby). */
+    static boolean assistUnlockedOnly(Context c) {
+        return sp(c).getBoolean("assist_unlocked_only", false);
+    }
+
+    static void setAssistUnlockedOnly(Context c, boolean on) {
+        sp(c).edit().putBoolean("assist_unlocked_only", on).apply();
     }
 
     /** Buddy's face on the bubble and in the chats: "buddy" (the drawn one) or "picture" (one the user picked). */
@@ -389,6 +594,15 @@ final class Prefs {
 
     static void setVoiceCards(Context c, boolean on) {
         sp(c).edit().putBoolean("voice_cards", on).apply();
+    }
+
+    /** The tab of Add a connection that was open last ("": never opened, so the first one). */
+    static String connectionTab(Context c) {
+        return sp(c).getString("connection_tab", "");
+    }
+
+    static void setConnectionTab(Context c, String tab) {
+        sp(c).edit().putString("connection_tab", tab).apply();
     }
 
     /**
@@ -572,6 +786,33 @@ final class Prefs {
         sp(c).edit().putString("opencode_models", json).apply();
     }
 
+    /** OpenCode is signed in to an OpenCode account (OpenCode Console), as its last list said (Account.consoleIn). */
+    static boolean opencodeAccount(Context c) {
+        return sp(c).getBoolean("opencode_account", false);
+    }
+
+    /** OpenCode has an OpenCode Go key, the user's own or Buddy's (Account.goIn). */
+    static boolean opencodeGo(Context c) {
+        return sp(c).getBoolean("opencode_go", false);
+    }
+
+    /** What OpenCode's last list said, for the screens that show it before the next check (this phone's own: Backup). */
+    static void setOpencodeAccounts(Context c, boolean account, boolean go) {
+        sp(c).edit().putBoolean("opencode_account", account).putBoolean("opencode_go", go).apply();
+    }
+
+    /**
+     * OpenCode's last check showed it has no OpenCode account or Zen key (OpenCode 2's list answered without one;
+     * 1.x's auth.json has no "opencode" key): every one of its own models it lists is free (Auto). False until shown, and after a check that shows nothing.
+     */
+    static boolean opencodeFreeOnly(Context c) {
+        return sp(c).getBoolean("opencode_free_only", false);
+    }
+
+    static void setOpencodeFreeOnly(Context c, boolean on) {
+        sp(c).edit().putBoolean("opencode_free_only", on).apply();
+    }
+
     /** Antigravity's model list (`agy models`), as JSON [[id, name], …]. */
     static String agyModels(Context c) {
         return sp(c).getString("agy_models", "[]");
@@ -588,6 +829,43 @@ final class Prefs {
 
     static void setGrokModels(Context c, String json) {
         sp(c).edit().putString("grok_models", json).apply();
+    }
+
+    /** Copilot's model list (the ids `copilot help config` lists), as JSON [[id, name], …]. */
+    static String copilotModels(Context c) {
+        return sp(c).getString("copilot_models", "[]");
+    }
+
+    static void setCopilotModels(Context c, String json) {
+        sp(c).edit().putString("copilot_models", json).apply();
+    }
+
+    /** Pi's model list (`pi --list-models`: the connected providers' models), as JSON [["provider/model", name], …]. */
+    static String piModels(Context c) {
+        return sp(c).getString("pi_models", "[]");
+    }
+
+    static void setPiModels(Context c, String json) {
+        sp(c).edit().putString("pi_models", json).apply();
+    }
+
+    /** Mistral Vibe's model list (the ones it accepts with the key, named from its catalog), as JSON [[id, name,
+     *  thinking levels], …]. */
+    static String vibeModels(Context c) {
+        return sp(c).getString("vibe_models", "[]");
+    }
+
+    static void setVibeModels(Context c, String json) {
+        sp(c).edit().putString("vibe_models", json).apply();
+    }
+
+    /** Muse Code's model list (`muse exec --list-models`), as JSON [[id, id, effort levels], …]. */
+    static String museModels(Context c) {
+        return sp(c).getString("muse_models", "[]");
+    }
+
+    static void setMuseModels(Context c, String json) {
+        sp(c).edit().putString("muse_models", json).apply();
     }
 
     /** First-run guide finished (or skipped). */
@@ -618,7 +896,8 @@ final class Prefs {
         sp(c).edit().putInt("onboard_step", step).apply();
     }
 
-    /** Which agents the user wants: "claude", "codex", "opencode", "agy", "grok" or "both" (Claude Code and Codex). */
+    /** Which agents the user wants: "claude", "codex", "opencode", "agy", "grok", "copilot", "pi" or "both" (Claude Code and
+     *  Codex). */
     static String agents(Context c) {
         return sp(c).getString("agents", "claude");
     }
@@ -664,7 +943,7 @@ final class Prefs {
         sp(c).edit().putStringSet("schedules_held", held).commit();
     }
 
-    /** The API key services (see Providers), as JSON, without their keys. */
+    /** The services saved in Buddy (see Providers), as JSON, without their keys. */
     static String providers(Context c) {
         return sp(c).getString("providers", "[]");
     }
@@ -776,6 +1055,16 @@ final class Prefs {
         sp(c).edit().putBoolean("sms_codes", on).apply();
     }
 
+    /** A tool's switch carried over to the tools that took its place (from, when it was set; once). */
+    static void carryTool(Context c, String from, String... to) {
+        SharedPreferences p = sp(c);
+        if (!p.contains("tool_on:" + from)) return;
+        boolean on = p.getBoolean("tool_on:" + from, true);
+        SharedPreferences.Editor e = p.edit().remove("tool_on:" + from);
+        for (String t : to) if (!p.contains("tool_on:" + t)) e.putBoolean("tool_on:" + t, on);
+        e.apply();
+    }
+
     /** Settings → Tools and connections → Tools: one phone tool on or off (see ToolSwitch). */
     static boolean toolOn(Context c, String tool, boolean byDefault) {
         return sp(c).getBoolean("tool_on:" + tool, byDefault);
@@ -803,7 +1092,10 @@ final class Prefs {
         sp(c).edit().putBoolean("term_awake", on).apply();
     }
 
-    /** Voice input engine: "phone" (Android's recognizer), "claude" (Claude Code's dictation) or "chatgpt". */
+    /**
+     * Voice input engine: "phone" (Android's recognizer), "parakeet" (Parakeet on this phone), "claude" (Claude Code's
+     * dictation) or "chatgpt".
+     */
     static String voiceEngine(Context c) {
         return sp(c).getString("voice_engine", "phone");
     }
@@ -883,13 +1175,41 @@ final class Prefs {
         sp(c).edit().putInt("menu_tips", tipCount(c) + 1).apply();
     }
 
-    /** Who reads replies aloud: "phone" (Android's voices) or "chatgpt" (ChatGPT's voice through Codex). */
+    /** The ElevenLabs voice that reads replies: its id ("" = the account's first) and name. */
+    static String elevenVoiceId(Context c) {
+        return sp(c).getString("eleven_voice", "");
+    }
+
+    static String elevenVoiceName(Context c) {
+        return sp(c).getString("eleven_voice_name", "");
+    }
+
+    static void setElevenVoice(Context c, String id, String name) {
+        sp(c).edit().putString("eleven_voice", id).putString("eleven_voice_name", name).apply();
+    }
+
+    /**
+     * Who reads replies aloud: "phone" (Android's voices), "chatgpt" (ChatGPT's voice through Codex) or "elevenlabs"
+     * (an ElevenLabs voice, from the user's ElevenLabs account: issue #98).
+     */
     static String speechEngine(Context c) {
         return sp(c).getString("speech_engine", "phone");
     }
 
     static void setSpeechEngine(Context c, String e) {
         sp(c).edit().putString("speech_engine", e).apply();
+    }
+
+    /**
+     * The phone's TTS engine Buddy speaks with ("": the phone's default, so a new default is followed). A package name
+     * ("app.marmalade.tts") pins it for people whose phone default is changed by other apps.
+     */
+    static String ttsEngine(Context c) {
+        return sp(c).getString("tts_engine", "");
+    }
+
+    static void setTtsEngine(Context c, String pkg) {
+        sp(c).edit().putString("tts_engine", pkg == null ? "" : pkg).apply();
     }
 
     /** Which ChatGPT voice reads replies. */
