@@ -187,7 +187,7 @@ final class WakeWord {
             }
         }
         if (!turnFed) s.loop().drop(); // Voice.listen's hook then closes the microphone
-        bubble.talk(t, w);
+        bubble.talk(false, t, w);
     }
 
     private static boolean stale(Turn t, int w) {

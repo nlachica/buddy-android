@@ -22,7 +22,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Accessibility service: draws the Buddy bubble, hosts the local MCP server,
- * and performs the screen actions the agent (Claude Code, Codex, OpenCode, Antigravity or Grok) asks for.
+ * and performs the screen actions the agent (Claude Code, Codex, OpenCode, Antigravity, Grok, Copilot, Pi, Mistral Vibe or Muse Code) asks
+ * for.
  */
 public class BuddyService extends AccessibilityService implements McpServer.Handler {
     private static volatile BuddyService instance;
@@ -54,6 +55,10 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         android.widget.Toast.makeText(this, R.string.service_pause_expired, android.widget.Toast.LENGTH_LONG).show();
     };
     private Tools tools;
+
+    Tools tools() {
+        return tools;
+    }
     private McpServer server;
     private AutoPause autoPause;
     private final KeepAwake keepAwake = new KeepAwake(this);
@@ -85,6 +90,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         super.onServiceConnected();
         instance = this;
         A11yWatch.connected(this);
+        Prefs.setAccessWanted(this, true); // the user has it on (see restoreAccess)
         Theme.load(this);
         orientation = getResources().getConfiguration().orientation;
         Models.set("claude", Prefs.claudeModels(this));
@@ -93,8 +99,12 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         Models.set("opencode", Prefs.opencodeModels(this));
         Models.set("agy", Prefs.agyModels(this));
         Models.set("grok", Prefs.grokModels(this));
+        Models.set("copilot", Prefs.copilotModels(this));
+        Models.set("pi", Prefs.piModels(this));
+        Models.set("vibe", Prefs.vibeModels(this));
+        Models.set("muse", Prefs.museModels(this));
         new Thread(() -> Attachments.cleanup(this)).start();
-        new Thread(() -> { // API key services: the key saved per agent by earlier builds, then fresh model lists
+        new Thread(() -> { // the services saved in Buddy: the key saved per agent by earlier builds, then fresh model lists
             Providers.migrate(this);
             Providers.rewrite(this); // fields added by this build, before any run reads them
             OnPhone.sync(this); // models on this phone as this build lists them (a context size changed)
@@ -135,6 +145,15 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         main.postDelayed(() -> CodexRemote.ensure(this), 4000);
         main.postDelayed(updateCheck, 20_000);
         Schedules.serviceStarted(this); // scheduled tasks' alarms, again after an update or a restart
+        WarmUp.start(this); // the on-phone engine reads an agent's saved instructions again after an update
+        Events.start(this); // and the events that start them (charger, Wi-Fi, Bluetooth, the day's first unlock)
+        HiddenMute.check(this); // apps an earlier Buddy silenced on a hidden screen are heard again
+        DebugLock.start(this); // Wireless debugging back on when the phone switches it off
+        // background mode's helper, when the phone was restarted and the user asked for that (not right away: the
+        // phone is still busy starting up, and Wi-Fi may not be there yet)
+        main.postDelayed(() -> Background.afterRestart(this), 20_000);
+        // after an update: the earlier version's helper, still running, starts this one's (issue #79)
+        main.postDelayed(() -> Background.afterUpdate(this), 5000);
         // the helper's answer refreshes Codex's model list
         main.postDelayed(() -> {
             if (Linux.installed(this)) {
@@ -152,10 +171,11 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
             keepAwake.update(); // locked: the screen may sleep; unlocked: a long task keeps it on again
             if (bubble == null) return;
             if (Intent.ACTION_USER_PRESENT.equals(i.getAction())) {
+                Background.afterRestart(BuddyService.this); // (it waits for the phone to be unlocked)
                 bubble.setLocked(false);
                 bubble.replayFace(); // an animated picture plays once each time the phone is unlocked (issue #68)
             } else if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
-                bubble.setLocked(true);
+                bubble.screenOff();
                 bubble.noticeWaitingCard(); // a card that was on screen when it went dark: its notification now
             } else {
                 boolean locked = getSystemService(KeyguardManager.class).isKeyguardLocked();
@@ -195,7 +215,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
                     if (on) {
                         bubble.setLocked(getSystemService(KeyguardManager.class).isKeyguardLocked());
                     } else {
-                        bubble.setLocked(true);
+                        bubble.screenOff();
                         bubble.noticeWaitingCard();
                     }
                 }
@@ -232,20 +252,24 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
             return;
         }
         if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        if (!Background.hiddenChats().isEmpty()) HiddenMute.check(this); // another app in front on a hidden screen?
         recheckLock();
-        int top = 0;
+        int top = 0, bottom = 0;
         AccessibilityWindowInfo app = null;
         for (AccessibilityWindowInfo w : getWindows()) {
             if (w.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                 Rect r = new Rect();
                 w.getBoundsInScreen(r);
-                if (!r.isEmpty()) top = r.top;
+                if (!r.isEmpty()) {
+                    top = r.top;
+                    bottom = r.bottom;
+                }
             } else if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
                     && (app == null || w.getLayer() > app.getLayer())) {
                 app = w;
             }
         }
-        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) bubble.onKeyboardTop(top);
+        if (type == AccessibilityEvent.TYPE_WINDOWS_CHANGED) bubble.onKeyboardTop(top, bottom);
         // Opening Home or Recents folds the panel. Decided by the app actually in front changing: the home
         // screen also reports changes while it's already there (e.g. the keyboard opening or closing over it).
         android.view.accessibility.AccessibilityNodeInfo root = app == null ? null : app.getRoot();
@@ -313,16 +337,152 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
     public void onInterrupt() {
     }
 
+    /**
+     * Android unbinds the service in an orderly way when it is switched off in Settings: the user's own doing, so
+     * Buddy won't switch it back on. A force stop, an update or a crash ends the process without coming here.
+     */
     @Override
-    public boolean onUnbind(android.content.Intent intent) {
+    public boolean onUnbind(Intent intent) {
+        Prefs.setAccessWanted(this, false);
         A11yWatch.lost(this, "unbind");
         WakeWord.stop(this);
         return super.onUnbind(intent);
     }
 
+    private static final String SECURE = "android.permission.WRITE_SECURE_SETTINGS";
+    private static final long RESTORE_EVERY_MS = 3 * 60_000L;
+    /** When restoreAccess last wrote the setting (uptime ms): the service connects a moment later. */
+    private static volatile long restoredAt;
+
+    /**
+     * Android dropped Buddy's accessibility service although the user had it on (after a force stop; on some phones
+     * after an update or a crash): Buddy puts it back in Android's list itself. Only with the right background mode's
+     * set-up gave it (WRITE_SECURE_SETTINGS; without it this does nothing and the user is asked as before), only when
+     * the service last ended without the user switching it off (Prefs.accessWanted), and at most once every few
+     * minutes, so a service Android keeps dropping isn't fought over. The other services in the list stay as they are.
+     * True when it was put back: the service connects a moment later.
+     */
+    static boolean restoreAccess(Context c) {
+        try {
+            if (instance != null) return false;
+            if (!Prefs.accessWanted(c)) return not("it was switched off by you");
+            if (!Background.setUp(c)) return not("background mode isn't set up");
+            if (!stoppedFromOutside(c)) return not("Buddy last ended with reason " + lastEnd(c) + ", not a stop from outside");
+            long now = System.currentTimeMillis(), last = Prefs.accessRestoredAt(c);
+            if (last <= now && now - last < RESTORE_EVERY_MS) return not("it was put back less than 3 minutes ago");
+            if (c.checkSelfPermission(SECURE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                restoreThroughHelper(c.getApplicationContext());
+                return false; // (it answers a moment later: see accessRestoring)
+            }
+            android.content.ContentResolver cr = c.getContentResolver();
+            String me = new android.content.ComponentName(c, BuddyService.class).flattenToString();
+            String list = android.provider.Settings.Secure.getString(cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            boolean anyOn = android.provider.Settings.Secure.getInt(cr, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 0) == 1;
+            // no list although accessibility is on, or although Android names services that are: this phone doesn't
+            // let Buddy read it (issue #41), and writing one with only Buddy in it would switch the user's others off
+            if ((list == null || list.isEmpty()) && (anyOn || !c.getSystemService(android.view.accessibility.AccessibilityManager.class)
+                    .getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK).isEmpty())) {
+                return false;
+            }
+            if (list == null || list.isEmpty()) { // read as empty: Buddy doesn't trust that enough to write a list of its
+                restoreThroughHelper(c.getApplicationContext()); // own (early after a boot the checks above say nothing
+                return false;                                    // yet); the helper reads Android's real list
+            }
+            if (list != null) for (String s : list.split(":")) {
+                android.content.ComponentName n = android.content.ComponentName.unflattenFromString(s);
+                // listed: it's on and Android will bind it, or it's on and dead, which only off and on again mends
+                if (n != null && n.flattenToString().equals(me)) return false;
+            }
+            Prefs.setAccessRestoredAt(c, now); // (before writing: a write that fails isn't tried over and over either)
+            if (!android.provider.Settings.Secure.putString(cr, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+                    list + ":" + me)) return false;
+            android.provider.Settings.Secure.putInt(cr, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED, 1);
+            restoredAt = android.os.SystemClock.uptimeMillis();
+            return true;
+        } catch (Exception e) { // (a phone that refuses the write after all: as before, the user switches it on)
+            return false;
+        }
+    }
+
+    /**
+     * Did Buddy's process last end by a stop from outside (a force stop, the package stopped or updated)? That is when
+     * Android takes the service out of its list by itself. After a crash or a kill it stays listed, so "not listed"
+     * then means the user switched it off, in Settings, while Buddy wasn't running to notice (onUnbind never came):
+     * that choice stands. Unknown (an older Android, no record) counts as no.
+     */
+    private static boolean stoppedFromOutside(Context c) {
+        int why = lastEnd(c);
+        // REASON_USER_REQUESTED, REASON_USER_STOPPED, REASON_PACKAGE_STATE_CHANGE, REASON_PACKAGE_UPDATED
+        return why == 10 || why == 11 || why == 15 || why == 16;
+    }
+
+    /** Why Buddy's process last ended (ApplicationExitInfo's reason), or -1 when Android doesn't say. */
+    private static int lastEnd(Context c) {
+        if (android.os.Build.VERSION.SDK_INT < 30) return -1;
+        try {
+            java.util.List<android.app.ApplicationExitInfo> ends = c.getSystemService(android.app.ActivityManager.class)
+                    .getHistoricalProcessExitReasons(c.getPackageName(), 0, 1);
+            return ends.isEmpty() ? -1 : ends.get(0).getReason();
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private static volatile String notRestored;
+
+    /** Why Buddy didn't switch its service back on by itself, for Check Buddy's report (English, like other reasons). */
+    static String notRestored() {
+        return notRestored;
+    }
+
+    private static boolean not(String why) {
+        notRestored = why;
+        return false;
+    }
+
+    private static final java.util.concurrent.atomic.AtomicBoolean helperRestoring = new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * The same on phones that don't give Buddy that right (OxygenOS refuses the grant): background mode's helper runs
+     * as the shell user, which may write the setting, and it outlives the force stop or update that dropped the
+     * service. Only a helper that already runs is asked (starting one would open Settings on the user's screen), so
+     * not after a restart of the phone. The helper reads Android's real list, also where an app can't (issue #41).
+     */
+    private static void restoreThroughHelper(Context c) {
+        if (!helperRestoring.compareAndSet(false, true)) return;
+        new Thread(() -> {
+            try {
+                android.content.ComponentName n = new android.content.ComponentName(c, BuddyService.class);
+                String me = n.flattenToString(), brief = n.flattenToShortString(); // (Android lists either form)
+                String cmd = "l=$(settings get secure enabled_accessibility_services); "
+                        + "case \":$l:\" in *\":" + me + ":\"*|*\":" + brief + ":\"*) exit 3;; esac; "
+                        + "if [ -z \"$l\" ] || [ \"$l\" = null ]; then n='" + me + "'; else n=\"$l:" + me + "\"; fi; "
+                        + "settings put secure enabled_accessibility_services \"$n\" && settings put secure accessibility_enabled 1";
+                String[] r = Background.execIfRunning(c, cmd, 10);
+                // no helper, back meanwhile, or listed after all (exit 3): nothing was written, the limit isn't spent
+                not(r == null ? "background mode's helper isn't running" : "the helper answered " + r[0].trim() + " " + r[1].trim());
+                if (r == null || instance != null || "3".equals(r[0].trim())) return;
+                Prefs.setAccessRestoredAt(c, System.currentTimeMillis());
+                if ("0".equals(r[0].trim())) restoredAt = android.os.SystemClock.uptimeMillis();
+            } catch (Exception ignored) { // as before: the user switches it on
+            } finally {
+                helperRestoring.set(false);
+            }
+        }, "buddy-access").start();
+    }
+
+    /** restoreAccess put the service back within the last seconds: it may not have connected yet. */
+    static boolean accessRestoring() {
+        return instance == null && (helperRestoring.get() // (the helper is being asked: Check Buddy waits for it)
+                || (restoredAt > 0 && android.os.SystemClock.uptimeMillis() - restoredAt < 5000));
+    }
+
     @Override
     public void onDestroy() {
         try {
+            Background.stopWifiWait(this);
+            Events.stop(this);
+            DebugLock.stop(this);
             unregisterReceiver(lockReceiver);
             unregisterReceiver(cardReceiver);
             getSystemService(android.hardware.display.DisplayManager.class).unregisterDisplayListener(screenListener);
@@ -331,6 +491,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         RemoteSession.stop();
         SshServer.stop();
         CodexRemote.stop();
+        WarmUp.end(this);
         main.removeCallbacks(updateCheck);
         if (server != null) server.stop();
         if (autoPause != null) autoPause.stop();
@@ -414,6 +575,72 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
 
     /** While a Claude or Antigravity sign-in waits for its code, look for it on screen (the browser's confirmation page). */
     private long codeWatchUntil;
+
+    /**
+     * The same for another sign-in (Pi's to Claude, see SignInActivity): the first text on screen that matches, to
+     * found (main thread), for up to 10 minutes or until stopCodeWatch.
+     */
+    private java.util.regex.Pattern otherCode;
+    private java.util.function.Consumer<String> otherFound;
+    private long otherUntil;
+    private final Runnable otherWatch = new Runnable() {
+        @Override
+        public void run() {
+            java.util.regex.Pattern p = otherCode;
+            if (p == null || System.currentTimeMillis() > otherUntil) return;
+            String code = null;
+            try {
+                for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+                    android.view.accessibility.AccessibilityNodeInfo r = w.getRoot();
+                    if (r == null) continue;
+                    if (getPackageName().contentEquals(String.valueOf(r.getPackageName()))) {
+                        r.recycle();
+                        continue;
+                    }
+                    code = scanFor(p, r, new int[]{0});
+                    r.recycle();
+                    if (code != null) break;
+                }
+            } catch (Exception ignored) {
+            }
+            java.util.function.Consumer<String> f = otherFound;
+            if (code != null && f != null) {
+                otherCode = null;
+                otherFound = null;
+                f.accept(code);
+                return;
+            }
+            main.postDelayed(this, 700);
+        }
+    };
+
+    void watchForCode(java.util.regex.Pattern p, java.util.function.Consumer<String> found) {
+        otherCode = p;
+        otherFound = found;
+        otherUntil = System.currentTimeMillis() + 10 * 60_000L;
+        main.removeCallbacks(otherWatch);
+        main.postDelayed(otherWatch, 1500);
+    }
+
+    void stopCodeWatch() {
+        otherCode = null;
+        otherFound = null;
+        main.removeCallbacks(otherWatch);
+    }
+
+    private static String scanFor(java.util.regex.Pattern p, android.view.accessibility.AccessibilityNodeInfo n, int[] seen) {
+        if (n == null || ++seen[0] > 4000) return null;
+        for (CharSequence t : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+            if (t == null) continue;
+            java.util.regex.Matcher m = p.matcher(t);
+            if (m.find()) return m.group();
+        }
+        for (int i = 0; i < n.getChildCount(); i++) {
+            String c = scanFor(p, n.getChild(i), seen);
+            if (c != null) return c;
+        }
+        return null;
+    }
 
     void watchForLoginCode() {
         codeWatchUntil = System.currentTimeMillis() + 10 * 60_000L; // the old Termux watcher also gave up eventually
@@ -562,6 +789,26 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
             if (gm != null && gm.length() > 0) {
                 Prefs.setGrokModels(this, gm.toString());
                 Models.set("grok", gm.toString());
+            }
+            org.json.JSONArray pm = event.optJSONArray("copilot_models");
+            if (pm != null && pm.length() > 0) {
+                Prefs.setCopilotModels(this, pm.toString());
+                Models.set("copilot", pm.toString());
+            }
+            org.json.JSONArray im = event.optJSONArray("pi_models");
+            if (im != null && im.length() > 0) {
+                Prefs.setPiModels(this, im.toString());
+                Models.set("pi", im.toString());
+            }
+            org.json.JSONArray vm = event.optJSONArray("vibe_models");
+            if (vm != null && vm.length() > 0) {
+                Prefs.setVibeModels(this, vm.toString());
+                Models.set("vibe", vm.toString());
+            }
+            org.json.JSONArray um = event.optJSONArray("muse_models");
+            if (um != null && um.length() > 0) {
+                Prefs.setMuseModels(this, um.toString());
+                Models.set("muse", um.toString());
             }
             return;
         }
@@ -965,6 +1212,25 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
     private static final String TIMED_OUT = "\u0000timed out";
 
     /**
+     * How many cards of a chat wait for the user now (a chat with a team has its members' too): the one notification
+     * on a locked phone goes only once none waits.
+     */
+    private static final java.util.Map<String, Integer> openCards = new java.util.HashMap<>();
+
+    /** Does a card of this chat wait for the user now? (the team's Screens tab puts that member first) */
+    static synchronized boolean cardWaiting(String chat) {
+        return openCards.containsKey(String.valueOf(chat));
+    }
+
+    private static synchronized int cardsOpen(String chat, int by) {
+        String k = String.valueOf(chat);
+        int n = Math.max(0, (openCards.containsKey(k) ? openCards.get(k) : 0) + by);
+        if (n == 0) openCards.remove(k);
+        else openCards.put(k, n);
+        return n;
+    }
+
+    /**
      * As above. canAuto: the card may approve itself when its chat is a notification rule's run with a countdown
      * (sending a message may; paying, buying or deleting never does). In a rule's run the card waits a minute at most
      * after its countdown, and not at all while the phone is locked: then the answer is NOT_NOW.
@@ -980,7 +1246,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
     String askConfirm(final String summary, boolean canAuto, boolean bypass) throws InterruptedException {
         final String chat = McpServer.CALLER_CHAT.get();
         // a helper only looks things up: no card for it, whatever the step
-        if (Helpers.is(this, chat)) return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
+        if (Helpers.lookOnly(this, chat)) return "DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things");
         if (Bypass.skips(bypass, ChatHub.get(this).approvalsFor(chat), Triggers.ruleRun(chat))) {
             noteBypassed(chat, summary);
             return BYPASSED;
@@ -1003,7 +1269,9 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
             return RULE_APPROVED;
         }
         if (rule && cd == 0 && Triggers.locked(this)) return NOT_NOW;
-        String answer = card(shown, chat, cd, rule ? (cd + 60) * 1000L : Math.max(5 * 60_000L, (cd + 60) * 1000L), null);
+        // (a team member's or a working sub-agent's: in the chat the user talks to, saying who wants it)
+        String answer = card(Helpers.cardText(this, chat, shown), Helpers.cardChat(this, chat), cd,
+                rule ? (cd + 60) * 1000L : Math.max(5 * 60_000L, (cd + 60) * 1000L), null);
         if (!TIMED_OUT.equals(answer)) return answer;
         return rule ? NOT_NOW : "DENIED: the user did not answer within 5 minutes. Do not do it.";
     }
@@ -1069,8 +1337,10 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         // from outside Buddy: the card says which computer asks, and Stop on that session denies it
         final String key = Background.outsideCaller();
         final String from = McpServer.CALLER_REMOTE.get();
+        final boolean phoneOnly = WebDevices.cardShown(text); // (before it shows: a paired browser never sees it)
         main.post(() -> bubble.askConfirm(text, chat, countdown, cb, key, from));
         Triggers.approvalShown(this, chat, text, countdown, true, null);
+        cardsOpen(chat, 1);
         String ended = null;
         try {
             java.util.function.BooleanSupplier gone = McpServer.CALLER_GONE.get();
@@ -1080,13 +1350,17 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
                 else if (System.currentTimeMillis() >= end || gone != null && gone.getAsBoolean()) ended = TIMED_OUT;
             }
         } finally {
-            Triggers.approvalDone(this, chat);
+            if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
         }
         if (cardTouches != touches) rereadNeeded = true; // they used the screen meanwhile: ids may be stale
         if (ended != null) {
-            main.post(() -> bubble.cancelConfirm(cb));
+            main.post(() -> {
+                bubble.cancelConfirm(cb);
+                if (phoneOnly) WebDevices.cardGone(text);
+            });
             return ended;
         }
+        if (phoneOnly) WebDevices.cardGone(text); // (answered: it's off the bubble)
         if (auto.get()) return AUTO_APPROVED;
         if (change.get() != null) {
             return "CHANGES REQUESTED by the user: \u201c" + change.get() + "\u201d. Don't do it as it was; "
@@ -1127,11 +1401,12 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         final String from = McpServer.CALLER_REMOTE.get();
         main.post(() -> bubble.askQuestion(question, options, chat, handsOn, cb, key, from));
         Triggers.approvalShown(this, chat, question, 0, false, handsOn ? null : options);
+        cardsOpen(chat, 1);
         boolean answered;
         try {
             answered = awaitAnswer(done, rule ? 60_000L : 5 * 60_000L, stepDone);
         } finally {
-            Triggers.approvalDone(this, chat);
+            if (cardsOpen(chat, -1) == 0) Triggers.approvalDone(this, chat);
         }
         boolean usedScreen = handsOn || cardTouches != touches;
         if (usedScreen) rereadNeeded = true;

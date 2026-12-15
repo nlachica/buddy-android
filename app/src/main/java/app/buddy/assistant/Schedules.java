@@ -20,7 +20,6 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -36,10 +35,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * At its time the task starts, also with the phone locked: the background browser and Linux tools work without the
  * screen, and a partial wake lock lets the run finish with the screen off. Only when the agent needs the screen while
  * the phone is locked does the run wait (see awaitUnlock): a notification asks the user to unlock (with "Wake the
- * phone for this task" the screen comes on too, see WakeActivity), and after an hour without that the run stops.
- * agent that isn't signed in, or Buddy's service being off skips the task, with a notification. A pause, Stop or no
- * internet make it wait, for an hour at most. Its own chat still working makes it wait until the chat is done (fork
- * 027: other chats at work don't hold it up). Main thread, except awaitUnlock (a phone tool's thread).
+ * phone for this task" the screen comes on too, see WakeActivity), and after an hour without that the run stops. A chat that's still working, an agent that isn't signed in, or Buddy's service being
+ * off skips the task, with a notification; another chat at work, a pause or no internet make it wait, for an hour at
+ * most. Main thread, except awaitUnlock (a phone tool's thread).
+ *
+ * A schedule can also start on events instead of, or as well as, times (see Events): the charger, Wi-Fi, a Bluetooth
+ * device, the first unlock of the day. Those runs take the same way, within a daily cap and 10 minutes apart.
  *
  * The agent can schedule messages to itself too (schedule_message, see agentTool): "check the price again tomorrow at
  * 9". Each is sent once, into its own chat, and runs like a scheduled task; the chat lists them above its composer,
@@ -97,6 +98,14 @@ public final class Schedules extends BroadcastReceiver {
         boolean quiet;
         /** Paused on the Scheduled page: kept, but doesn't run. */
         boolean paused;
+        /** It runs at its times (minutes, days); off for a schedule that only starts on events. */
+        boolean timed = true;
+        /** The events that start it too (Events.ALL), in no order. */
+        final java.util.Set<String> events = new java.util.LinkedHashSet<>();
+        /** Wi-Fi connected: only this network's name ("" any); Bluetooth: only this device's address ("" any), its name. */
+        String wifi = "", bt = "", btName = "";
+        /** Runs from events a day at most. */
+        int cap = Events.CAP_DEFAULT;
 
         Plan copy() {
             Plan p = new Plan();
@@ -106,33 +115,47 @@ public final class Schedules extends BroadcastReceiver {
             p.wake = wake;
             p.quiet = quiet;
             p.paused = paused;
+            p.timed = timed;
+            p.events.addAll(events);
+            p.wifi = wifi;
+            p.bt = bt;
+            p.btName = btName;
+            p.cap = cap;
             return p;
-        }
-
-        /** fork 027: the same message at the same times, so a run already waiting for the old plan is still due. */
-        boolean sameRun(Plan o) {
-            return o != null && text.equals(o.text) && days == o.days && java.util.Arrays.equals(minutes, o.minutes);
         }
 
         JSONObject toJson() {
             try {
                 // "minute" (the first time) is what versions before several times read
                 return new JSONObject().put("minute", minutes[0]).put("minutes", new org.json.JSONArray(minutes))
-                        .put("days", days).put("text", text).put("wake", wake).put("quiet", quiet).put("paused", paused);
+                        .put("days", days).put("text", text).put("wake", wake).put("quiet", quiet).put("paused", paused)
+                        .put("timed", timed).put("events", new org.json.JSONArray(events)).put("wifi", wifi).put("bt", bt)
+                        .put("bt_name", btName).put("cap", cap);
             } catch (Exception e) {
                 return new JSONObject();
             }
         }
 
         static Plan of(JSONObject o) {
-            if (o == null || o.optString("text").trim().isEmpty() || (o.optInt("days") & EVERY_DAY) == 0) return null;
+            if (o == null || o.optString("text").trim().isEmpty()) return null;
             Plan p = new Plan();
+            p.timed = o.optBoolean("timed", true);
+            org.json.JSONArray ev = o.optJSONArray("events");
+            for (int i = 0; ev != null && i < ev.length(); i++) {
+                if (java.util.Arrays.asList(Events.ALL).contains(ev.optString(i))) p.events.add(ev.optString(i));
+            }
+            if (p.timed && (o.optInt("days") & EVERY_DAY) == 0 || !p.timed && p.events.isEmpty()) return null;
+            p.wifi = o.optString("wifi");
+            p.bt = o.optString("bt");
+            p.btName = o.optString("bt_name", p.bt);
+            p.cap = Math.max(Events.CAP_MIN, Math.min(Events.CAP_MAX, o.optInt("cap", Events.CAP_DEFAULT)));
             org.json.JSONArray ms = o.optJSONArray("minutes");
             int[] in = new int[ms == null || ms.length() == 0 ? 1 : ms.length()];
             if (ms == null || ms.length() == 0) in[0] = o.optInt("minute");
             else for (int i = 0; i < in.length; i++) in[i] = ms.optInt(i);
             p.minutes = tidy(in);
             p.days = o.optInt("days") & EVERY_DAY;
+            if (p.days == 0) p.days = EVERY_DAY; // (an events-only schedule: what its times would be if switched on)
             p.text = o.optString("text");
             p.wake = o.optBoolean("wake");
             p.quiet = o.optBoolean("quiet");
@@ -154,8 +177,9 @@ public final class Schedules extends BroadcastReceiver {
             return (days & (1 << (dayOfWeek - 1))) != 0;
         }
 
-        /** The first time after this moment (wall clock), or 0 with no days picked. */
+        /** The first time after this moment (wall clock), or 0 with no days picked or no times at all. */
         long next(long after) {
+            if (!timed) return 0;
             Calendar c = Calendar.getInstance();
             c.setTimeInMillis(after);
             for (int i = 0; i < 8; i++) {
@@ -187,8 +211,15 @@ public final class Schedules extends BroadcastReceiver {
             return android.text.format.DateFormat.getTimeFormat(c).format(t.getTime());
         }
 
-        /** "Every day at 14:00", "Weekdays at 14:00", "Mon, Thu at 14:00". */
+        /** Its times, then its events: "Every day at 14:00 · Charger connected". */
         String summary(Context c) {
+            if (events.isEmpty()) return times(c);
+            String ev = Events.summary(c, this);
+            return timed ? times(c) + " · " + ev : ev;
+        }
+
+        /** "Every day at 14:00", "Weekdays at 14:00", "Mon, Thu at 14:00". */
+        String times(Context c) {
             if (days == EVERY_DAY) return c.getString(R.string.schedule_summary_daily, time(c));
             if (days == WEEKDAYS) return c.getString(R.string.schedule_summary_weekdays, time(c));
             String[] names = new java.text.DateFormatSymbols(Ui.locale(c)).getShortWeekdays();
@@ -197,8 +228,17 @@ public final class Schedules extends BroadcastReceiver {
             return c.getString(R.string.schedule_summary_days, b.toString(), time(c));
         }
 
-        /** For the agent: "every day at 14:00", in English like the rest of its instructions. */
+        /** For the agent: "every day at 14:00", "when the charger is connected", in English like its instructions. */
         String english() {
+            StringBuilder w = new StringBuilder();
+            for (String k : Events.ALL) {
+                if (events.contains(k)) w.append(w.length() == 0 ? "when " : " or when ").append(Events.english(this, k));
+            }
+            if (!timed) return w.toString();
+            return w.length() == 0 ? englishTimes() : englishTimes() + ", and " + w;
+        }
+
+        private String englishTimes() {
             StringBuilder t = new StringBuilder(" at ");
             for (int i = 0; i < minutes.length; i++) {
                 t.append(i == 0 ? "" : i == minutes.length - 1 ? " and " : ", ")
@@ -222,15 +262,15 @@ public final class Schedules extends BroadcastReceiver {
         return out;
     }
 
-    private static final String ACTION_FIRE = "app.buddy.assistant.SCHEDULE", CHANNEL = "schedules", TAG = "schedule";
+    static final String ACTION_FIRE = "app.buddy.assistant.SCHEDULE";
+    private static final String CHANNEL = "schedules", TAG = "schedule";
     /** How long a task waits for Buddy to be free, or a run for the user to unlock, before giving up. */
     private static final long WAIT_MS = 3600_000L, LOOK_MS = 30_000L, UNLOCK_WAIT_MS = 45_000L;
     private static final Handler main = new Handler(Looper.getMainLooper());
-    /**
-     * Tasks whose time came while Buddy was busy: chat id → when they're given up (elapsedRealtime). Main thread.
-     * (fork 027: its chats' Schedules are kept in Prefs too, see keep)
-     */
+    /** Tasks whose time came while Buddy was busy: chat id → when they're given up (elapsedRealtime). Main thread. */
     private static final Map<String, Long> waiting = new LinkedHashMap<>();
+    /** Of those, the ones an event started: chat id → the event, for the agent ("the charger is connected"). */
+    private static final Map<String, String> because = new java.util.HashMap<>();
     /** Chats in a scheduled task's run (the phone tools look them up from their own threads). */
     private static final Set<String> running = ConcurrentHashMap.newKeySet();
     /** Runs waiting for the user to unlock, by chat id: until when (elapsedRealtime). */
@@ -242,7 +282,8 @@ public final class Schedules extends BroadcastReceiver {
     @Override
     public void onReceive(Context c, Intent i) {
         if (!ACTION_FIRE.equals(i.getAction())) return;
-        if (i.hasExtra("later")) fireLater(c.getApplicationContext(), i.getStringExtra("id"), i.getStringExtra("later"));
+        if (i.getBooleanExtra("auto", false)) ChatHub.get(c.getApplicationContext()).autoWake(i.getStringExtra("id"));
+        else if (i.hasExtra("later")) fireLater(c.getApplicationContext(), i.getStringExtra("id"), i.getStringExtra("later"));
         else fire(c.getApplicationContext(), i.getStringExtra("id"), i.getLongExtra("at", 0));
     }
 
@@ -261,6 +302,7 @@ public final class Schedules extends BroadcastReceiver {
         for (Sessions.Session s : new ArrayList<>(ChatHub.get(c).sessions.all)) {
             if (s.schedule != null) set(c, s);
             for (Later l : s.later) setLater(c, s, l); // one whose time passed while the phone was off comes at once
+            if (s.autoWaitAt > 0) Auto.arm(c, s); // a chat set to Auto that waits for a free agent
         }
     }
 
@@ -271,6 +313,11 @@ public final class Schedules extends BroadcastReceiver {
 
     private static void set(Context c, Sessions.Session s, long after) {
         long at = s.schedule == null || s.schedule.paused ? 0 : s.schedule.next(after);
+        if (at == 0 && s.schedule != null && !s.schedule.paused) {
+            // no time of its own (a plan of events only): no alarm, but a run an event started still waits its turn
+            c.getSystemService(AlarmManager.class).cancel(alarm(c, s.id, 0));
+            return;
+        }
         if (at == 0) {
             cancel(c, s.id);
             return;
@@ -278,7 +325,7 @@ public final class Schedules extends BroadcastReceiver {
         setAlarm(c, at, alarm(c, s.id, at));
     }
 
-    private static void setAlarm(Context c, long at, PendingIntent pi) {
+    static void setAlarm(Context c, long at, PendingIntent pi) {
         AlarmManager am = c.getSystemService(AlarmManager.class);
         if (exact(c)) {
             try {
@@ -294,7 +341,7 @@ public final class Schedules extends BroadcastReceiver {
     static void cancel(Context c, String id) {
         c.getSystemService(AlarmManager.class).cancel(alarm(c, id, 0));
         waiting.remove(id);
-        keep(c, id);
+        because.remove(id);
         clearNotice(c, id);
     }
 
@@ -302,6 +349,7 @@ public final class Schedules extends BroadcastReceiver {
     static void cancelAll(Context c, Sessions.Session s) {
         cancel(c, s.id);
         for (Later l : s.later) cancelLater(c, s, l);
+        Auto.cancel(c, s.id);
     }
 
     private static void setLater(Context c, Sessions.Session s, Later l) {
@@ -361,7 +409,6 @@ public final class Schedules extends BroadcastReceiver {
         // an earlier time of this chat may still wait (several times a day): one run does for both, and it gets
         // this time's full hour before it is given up
         waiting.put(id, SystemClock.elapsedRealtime() + WAIT_MS);
-        keep(c, id);
         listen(c);
         pump();
     }
@@ -371,9 +418,23 @@ public final class Schedules extends BroadcastReceiver {
         if (s.schedule == null || waiting.containsKey(s.id)) return;
         app = c.getApplicationContext();
         waiting.put(s.id, SystemClock.elapsedRealtime() + WAIT_MS);
-        keep(c, s.id);
         listen(c);
         pump();
+    }
+
+    /**
+     * An event this chat's schedule waits for happened (see Events; main thread): its run starts, or waits as a
+     * scheduled one does. Not past the chat's cap for today, nor within 10 minutes of the last event that came for it.
+     */
+    static boolean fireEvent(Context c, Sessions.Session s, String english) {
+        if (s.schedule == null || s.schedule.paused || waiting.containsKey(s.id)) return false;
+        if (!Events.allowed(c, s)) return false;
+        Events.tried(c, s.id);
+        because.put(s.id, english);
+        waiting.put(s.id, SystemClock.elapsedRealtime() + WAIT_MS);
+        listen(c);
+        pump();
+        return true; // (taken: it runs, or waits its turn)
     }
 
     /** Pause or resume a chat's schedule. */
@@ -409,7 +470,6 @@ public final class Schedules extends BroadcastReceiver {
     }
 
     private static final Runnable look = Schedules::pump;
-    private static final Runnable lookLater = () -> main.post(look);
 
     /** Starts what waits, skips what can't run, gives up on what waited too long. */
     private static void pump() {
@@ -420,33 +480,31 @@ public final class Schedules extends BroadcastReceiver {
             long now = SystemClock.elapsedRealtime();
             for (String key : new ArrayList<>(waiting.keySet())) {
                 Long until = waiting.get(key);
-                Sessions.Session s = chat(hub.sessions.all, key);
                 int slash = key.indexOf('/');
+                Sessions.Session s = hub.sessions.find(slash < 0 ? key : key.substring(0, slash));
                 Later l = s == null || slash < 0 ? null : later(s, key.substring(slash + 1));
                 if (until == null || s == null || (slash < 0 ? s.schedule == null : l == null)) {
                     waiting.remove(key);
-                    keep(app, key);
+                    because.remove(key);
                     continue;
                 }
                 BuddyService svc = BuddyService.get();
                 String skip = svc == null ? app.getString(R.string.rules_log_no_service) // its server is how the agent works
                         : !SetupState.signedIn(app, s.backend) ? app.getString(R.string.rules_log_not_signed_in, s.brainName())
-                        : null;
-                if (skip == null) { // fork 027: see due()
-                    Due d = due(waiting, key, s, svc.paused(), svc.controlRevoked() != null, online(), now);
-                    if (d == Due.WAIT) continue;
-                    if (d == Due.GIVE_UP) skip = app.getString(R.string.schedule_skip_busy);
+                        : s.running && l == null ? app.getString(R.string.schedule_skip_running) : null;
+                if (skip == null && busy(hub, svc)) { // the agent's own message waits for its chat to finish, too
+                    if (now < until) continue;
+                    skip = app.getString(R.string.schedule_skip_busy);
                 }
                 waiting.remove(key);
-                keep(app, key);
+                String event = because.remove(key);
                 if (l != null) {
-                    s.later.remove(l); // sent once, whatever happens now (put back if the helper refuses it, see busy)
+                    s.later.remove(l); // sent once, whatever happens now
                     hub.sessions.save(s);
+                    hub.changed();
                 }
                 if (skip != null) notice(app, s, app.getString(R.string.schedule_skipped_title, s.label()), skip);
-                else start(s, l);
-                // after start has claimed the chat: a listener may start a run of its own at once (a bound rule's)
-                if (l != null) hub.changed();
+                else start(s, l, event);
             }
             main.removeCallbacks(look);
             if (!waiting.isEmpty()) main.postDelayed(look, LOOK_MS);
@@ -455,98 +513,26 @@ public final class Schedules extends BroadcastReceiver {
         }
     }
 
-    /** fork 027: what one look at a due task does (see due). */
-    enum Due { START, WAIT, GIVE_UP }
-
     /**
-     * fork 027: one look at a due task (key in waiting, s its chat). If its own chat is at work, the task waits for it,
-     * however long, and its hour starts again, so it is never dropped for that. A pause, Stop's minute or no internet
-     * make it wait, an hour at most, and then it is given up. Otherwise it starts. Other chats at work and cards waiting
-     * for the user don't hold it up: they did, and on pipeline days the morning's tasks were dropped. START and GIVE_UP
-     * take the key out of waiting.
+     * Another chat at work (they'd share the screen), a pause, Stop's minute, a card waiting for the user or no
+     * internet: the task waits, as notification rules' runs do.
      */
-    static Due due(Map<String, Long> waiting, String key, Sessions.Session s, boolean paused, boolean stopped,
-                   boolean online, long now) {
-        if (s.running) {
-            waiting.put(key, now + WAIT_MS);
-            return Due.WAIT;
-        }
-        boolean held = paused || stopped || !online;
-        Long until = waiting.get(key);
-        if (held && until != null && now < until) return Due.WAIT;
-        waiting.remove(key);
-        return held ? Due.GIVE_UP : Due.START;
+    static boolean busy(ChatHub hub, BuddyService svc) {
+        return hub.runningCount() > 0 || Team.aboutToCarryOn(hub) || svc.paused() || (svc.bubble() != null && svc.bubble().confirming())
+                || svc.controlRevoked() != null || !online();
     }
 
-    /**
-     * fork 027: the stored ids of waiting Schedules once id's key in waiting changed. Per chat, not the whole map: a
-     * boot-time cancel of another chat's schedule, before restore, must leave a stored run alone.
-     */
-    static Set<String> kept(Set<String> stored, Map<String, Long> waiting, String id) {
-        Set<String> out = new HashSet<>(stored);
-        if (waiting.containsKey(id)) out.add(id);
-        else out.remove(id);
-        return out;
-    }
-
-    /** fork 027: Buddy started again: the Schedules stored as waiting wait again, with their hour (see keep). */
-    static void restore(Map<String, Long> waiting, Set<String> held, long now) {
-        for (String id : held) waiting.putIfAbsent(id, now + WAIT_MS);
-    }
-
-    /** fork 027: a Schedule's wait survives a restart of Buddy; an agent's own message does, in its chat's later. */
-    private static void keep(Context c, String id) {
-        if (id.indexOf('/') >= 0) return;
-        Set<String> stored = Prefs.heldSchedules(c), now = kept(stored, waiting, id);
-        if (!now.equals(stored)) Prefs.setHeldSchedules(c, now);
-    }
-
-    /**
-     * fork 027: the key to wait under again after the helper refused a scheduled run (BUSY: an earlier run of this
-     * chat, from before Buddy restarted, is still going), or null if that run is no longer wanted. l: the agent's own
-     * message that was sent, or null for the Schedule, then plan is the copy sent: still wanted if the chat's Schedule is
-     * there, not paused and unchanged in what it sends (an edit or a pause ended its wait).
-     */
-    static String retryKey(Sessions.Session s, Later l, Plan plan) {
-        if (l != null) return s.id + "/" + l.id;
-        return s.schedule != null && !s.schedule.paused && s.schedule.sameRun(plan) ? s.id : null;
-    }
-
-    /** fork 027: the helper refused the run sent for (s, l, plan) (see retryKey): it waits again, starts once the earlier run ends. */
-    private static void busy(Sessions.Session s, Later l, Plan plan) {
-        ChatHub hub = ChatHub.get(app);
-        String key = retryKey(s, l, plan);
-        if (key == null || hub.sessions.find(s.id) != s) return; // changed or deleted meanwhile
-        if (l != null) { // taken out of its chat's later when sent
-            s.later.add(l);
-            hub.sessions.save(s);
-        }
-        waiting.put(key, SystemClock.elapsedRealtime() + WAIT_MS);
-        keep(app, key);
-        main.post(look);
-    }
-
-    /** fork 027: editing a chat's Schedule ends the run of the old one that waits (before the new one is armed). */
-    static void supersede(Context c, String id) {
-        waiting.remove(id);
-        keep(c, id);
-    }
-
-    /** fork 027: the chat a waiting key is for: "chat" (its Schedule) or "chat/message" (the agent's own message). */
-    static Sessions.Session chat(List<Sessions.Session> all, String key) {
-        int slash = key.indexOf('/');
-        String id = slash < 0 ? key : key.substring(0, slash);
-        for (Sessions.Session s : all) if (s.id.equals(id)) return s;
-        return null;
-    }
-
-    private static void start(Sessions.Session s, Later l) {
+    /** event: what started it, when an event did (for the agent: "the charger is connected"), else null. */
+    private static void start(Sessions.Session s, Later l, String event) {
         String text = l != null ? l.text : s.schedule.text;
         boolean locked = Triggers.locked(app);
         StringBuilder prompt = new StringBuilder(l != null
                 ? "[BUDDY_SCHEDULED] Earlier in this chat you scheduled the message below for " + english(l.at)
                 + " (schedule_message), and Buddy sent it now: the user may not be watching. Do what it says; approval "
                 + "cards still wait for them.\n"
+                : event != null ? "[BUDDY_SCHEDULED] The user set this chat to send the message below when " + event
+                + ", and that just happened, so Buddy sent it now on its own: they may not be watching. Do it as if they "
+                + "had just typed it; approval cards still wait for them.\n"
                 : "[BUDDY_SCHEDULED] The user set this chat to send the message below " + s.schedule.english()
                 + ", and Buddy sent it now on its own: they may not be watching. Do it as if they had just typed it; "
                 + "approval cards still wait for them.\n");
@@ -568,20 +554,20 @@ public final class Schedules extends BroadcastReceiver {
                     .append("a problem, or something for them to do.\n");
         }
         prompt.append('\n').append(text);
-        Plan sent = l == null ? s.schedule.copy() : null;
-        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString(), () -> busy(s, l, sent));
+        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString());
         if (err != null) {
             notice(app, s, app.getString(R.string.schedule_skipped_title, s.label()), err);
             return;
         }
         s.quietRun = quiet;
+        if (event != null) Events.ran(app, s.id); // counts toward the chat's cap for today
         clearNotice(app, s.id);
         running.add(s.id);
         holdWake();
     }
 
     /** Is there a network to reach the agent's model? */
-    private static boolean online() {
+    static boolean online() {
         try {
             ConnectivityManager cm = app.getSystemService(ConnectivityManager.class);
             NetworkCapabilities nc = cm.getNetworkCapabilities(cm.getActiveNetwork());
@@ -599,7 +585,8 @@ public final class Schedules extends BroadcastReceiver {
                 ChatHub hub = ChatHub.get(app);
                 for (String id : new ArrayList<>(running)) {
                     Sessions.Session s = hub.sessions.find(id);
-                    if (s != null && s.running && s.scheduledRun) continue;
+                    // (or its leader's turn is over and its team isn't done: the run goes on, see Team.carryOn)
+                    if (s != null && ((s.running && s.scheduledRun) || s.carryScheduled)) continue;
                     running.remove(id);
                     if (needScreen.remove(id) != null) clearNotice(app, id);
                 }
@@ -608,13 +595,7 @@ public final class Schedules extends BroadcastReceiver {
                     WakeActivity.close();
                 }
             }
-            // fork 027: after the other listeners saw this run end (the watch's, a notification rule's), not before:
-            // else a waiting task starts in the chat while they still count it as the old run's. Two posts, so
-            // after the end check the watch posts in this same notification, whichever listener came first
-            if (!waiting.isEmpty()) {
-                main.removeCallbacks(lookLater);
-                main.post(lookLater);
-            }
+            if (!waiting.isEmpty()) pump();
         }
 
         @Override
@@ -631,9 +612,7 @@ public final class Schedules extends BroadcastReceiver {
     /** The service started (after boot, an update, or being switched on): alarms are set again (main thread). */
     static void serviceStarted(Context c) {
         listen(c);
-        restore(waiting, Prefs.heldSchedules(c), SystemClock.elapsedRealtime()); // fork 027
         sync(c);
-        pump();
     }
 
     // --------------------------------------------------- the screen while locked
@@ -825,6 +804,15 @@ public final class Schedules extends BroadcastReceiver {
                     | Intent.FLAG_ACTIVITY_NO_ANIMATION | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS));
         } catch (Exception ignored) { // the notification still asks the user to unlock
         }
+    }
+
+    /**
+     * A scheduled run goes on in a turn its team's leader began by itself (see Team.carryOn): running still, as after
+     * the task was sent, so it waits for an unlock where it needs the screen and holds the phone awake.
+     */
+    static void carriedOn(Context c, Sessions.Session s) {
+        running.add(s.id);
+        holdWake();
     }
 
     /** The run keeps working with the screen off; an hour's wait for the user fits in, with time to finish. */

@@ -33,7 +33,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** The phone-control tools exposed to the agents (Claude Code, Codex, OpenCode, Antigravity, Grok) over MCP. */
+/** The phone-control tools exposed to the agents (Claude Code, Codex, OpenCode, Antigravity, Grok, Copilot, Pi, Mistral Vibe, Muse Code) over
+ *  MCP. */
 final class Tools {
     private static final int MAX_NODES = 350;
     /** Screenshots are scaled so their shorter side is at most this, the same in portrait and landscape. */
@@ -47,6 +48,8 @@ final class Tools {
     private int readDisplay;
     /** This call reads the user's real screen for a background chat (read_screen/screenshot with screen "user"). */
     private static final ThreadLocal<Boolean> USER_SCREEN = new ThreadLocal<>();
+    /** What this call's last tap or typing went to: how Buddy notes the step for a routine (see noteStep). */
+    private static final ThreadLocal<AccessibilityNodeInfo> REC_NODE = new ThreadLocal<>();
     private final BrowserTools browser;
     private final PhoneTools phone;
     private final SettingsTool settings;
@@ -171,6 +174,45 @@ final class Tools {
                                 .put("append", boolProp("type: append")).put("submit", boolProp("type: press enter/send after"))
                                 .put("until", until)).put("required", new JSONArray().put("action")))),
                 "steps"));
+        String pcs = Computers.names(svc);
+        t.put(tool("run_on_computer",
+                "Run a command on one of the user's own computers over SSH (they set these up in Buddy's Settings → "
+                        + "Other devices). It runs in that computer's shell (cmd.exe on Windows unless its SSH server says "
+                        + "otherwise) as the user who added it, with no terminal: nothing interactive. The user approves "
+                        + "commands on a card first. Returns the output and the exit code."
+                        + (pcs.isEmpty() ? " No computer is set up yet: say how to add one if the user asks for this."
+                        : " Computers: " + pcs + "."),
+                props().put("computer", strProp("The computer's name as set up in Buddy"))
+                        .put("command", strProp("The command line to run there"))
+                        .put("timeout_s", intProp("Default 120, max 600")),
+                "command"));
+        String saved = Routines.names(svc);
+        t.put(tool("routine",
+                "Routines: a phone task saved as its steps, done again in seconds without working it out each time. "
+                        + "\"run\" does a saved routine step by step on its own (no read_screen between steps; the same "
+                        + "approvals apply), with \"values\" for its blanks; when a step doesn't fit (a button isn't "
+                        + "there, another app is in front) it stops and returns the steps left, for you to finish from the "
+                        + "screen as it is. \"noted\" gives the phone actions Buddy noted in this chat, in routine form; "
+                        + "\"save\" keeps steps as a routine, when the user asks for one (after a task went well). "
+                        + "\"list\" shows them. When the user asks for something a routine does, run it rather than "
+                        + "doing it by hand." + (saved.isEmpty() ? "" : " Saved: " + saved + "."),
+                props().put("action", enumProp("run", "list", "noted", "save"))
+                        .put("name", strProp("run, save: the routine's name"))
+                        .put("values", new JSONObject().put("type", "object")
+                                .put("additionalProperties", new JSONObject().put("type", "string"))
+                                .put("description", "run: the text for each blank, e.g. {\"message\": \"On my way\"}"))
+                        .put("about", strProp("save: one line on what it does"))
+                        .put("steps", new JSONObject().put("type", "array").put("maxItems", Routines.MAX_STEPS)
+                                .put("items", new JSONObject().put("type", "object"))
+                                .put("description", "save: the steps, as \"noted\" gives them: {\"action\": open_app | "
+                                        + "open_url | tap | long_press | type | scroll | swipe | press | wait | wait_for | "
+                                        + "find, and its arguments}. The first step opens an app (or a link). tap and "
+                                        + "long_press name their target by \"text\" (\"nth\"/\"of\" when several say "
+                                        + "it); type's \"text\" is a blank such as \"{message}\", its \"target\" the "
+                                        + "field's hint; \"app\" is the package that should be in front for the step; "
+                                        + "\"until\" waits for something after it, as in wait_for."))
+                        .put("replace", boolProp("save: replace the routine of that name")),
+                "action"));
         t.put(tool("collect",
                 "Read a long list or conversation in one call: scrolls it and gathers the text that comes into view, "
                         + "without repeats, until nothing new appears (or max_scrolls). Use it to summarize a chat, "
@@ -243,36 +285,87 @@ final class Tools {
                         + "field. Buddy shows the user an approval card with the text first, unless you called confirm "
                         + "with it just before.",
                 props().put("text", strProp("The reply, exactly as it should be sent")), "text"));
-        t.put(tool("delegate",
-                "Hand parts of a task to sub-agents that work at the same time, and get their reports back: for "
-                        + "work that splits into independent parts in different apps or sites (compare a price in three "
-                        + "shops, gather facts from several places). Each sub-agent is an agent like you with the phone "
-                        + "tools, on a hidden screen of its own, so the user keeps their screen and you keep yours. "
-                        + "Sub-agents only look things up: they can't send, post, buy, delete, change settings or ask the "
-                        + "user, so do those steps yourself afterwards. Give each a different app or site (an app can "
-                        + "only be open in one place) and a task that stands on its own: a sub-agent knows nothing of "
-                        + "this conversation. The call waits for the reports (up to 8 minutes; then subagents gives the "
-                        + "rest). When you have a part of your own to do meanwhile (in another app), pass wait false: "
-                        + "the sub-agents start, you work at the same time, and subagents collects their reports when you "
-                        + "are done. Give as many tasks as the work has parts: they all start at once. Each sub-agent uses the user's plan as you do, so don't delegate what you can do "
-                        + "quickly yourself, and never a step whose result you need before you can go on: a lone "
-                        + "sub-agent you only wait for is slower than doing it yourself.",
-                props().put("tasks", new JSONObject().put("type", "array").put("minItems", 1)
-                        .put("description", "One per sub-agent")
-                        .put("items", new JSONObject().put("type", "object")
-                                .put("properties", props()
-                                        .put("name", strProp("A few words the user sees, e.g. \"Amazon\""))
-                                        .put("task", strProp("Everything the sub-agent needs: what to find, where, and "
-                                                + "what to report back"))
-                                        .put("phone", boolProp("Default true. False for a part that needs no app "
-                                                + "(the web, files, thinking): that sub-agent takes no phone screen")))
-                                .put("required", new JSONArray().put("task"))))
-                        .put("wait", boolProp("Default true: wait here for the reports. False: return at once, so you "
-                                + "can work on your own part at the same time; call subagents afterwards.")), "tasks"));
-        t.put(tool("subagents",
-                "Your sub-agents from delegate: waits for the ones still working (up to 8 minutes) and returns every "
-                        + "report. With stop, ends the ones still working first.",
-                props().put("stop", boolProp("End the sub-agents that still work"))));
+        t.put(tool("team",
+                "Work that splits into parts that can run at the same time (compare a price in three shops, gather "
+                        + "facts from several sites or apps, write it and review it): add a member per part with add and "
+                        + "a message; they all work at once, each on a screen or browser tab of its own, which is much "
+                        + "faster than doing the parts one after another yourself. In a chat without a team the first ones "
+                        + "start one (the user sees it and can keep it or turn it off). A new member knows nothing of this "
+                        + "conversation: give it everything it needs. Members are the chat's team, which you lead; each is "
+                        + "an agent of its own, on the agent and model it was given (another one when the user names it, or "
+                        + "one better at that part), that remembers what it did in this chat before. Members named in one "
+                        + "call work at the same time; the call waits for what they answer (up to 8 minutes). Without a "
+                        + "message it waits for the members still working; with stop it ends them. Give members different "
+                        + "apps or sites (an app can only be open in one place). A single quick step needs no member. What a "
+                        + "member answers shows in the chat under its name, so don't repeat it to the user. A team the user "
+                        + "asks for goes through team_start instead: add is for the parts of a task. Remove members you "
+                        + "added and no longer need with team_change (remove).",
+                props().put("to", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string"))
+                                .put("description", "The members' names, as the chat's messages list them (members added in this call are told too)"))
+                        .put("add", new JSONObject().put("type", "array").put("description", "Members to add for this task, told the message at once")
+                                .put("items", new JSONObject().put("type", "object").put("properties", new JSONObject()
+                                        .put("name", strProp("A few words the user sees, e.g. Amazon"))
+                                        .put("agent", strProp("Optional: a signed-in agent: claude, codex, opencode, agy, grok, copilot, pi, vibe or muse. Default: yours"))
+                                        .put("model", strProp("Optional: one of that agent's model ids. Default: its own"))
+                                        .put("goal", strProp("What it is for, in a line")))
+                                        .put("required", new JSONArray().put("name"))))
+                        .put("workspace", strProp("Only when add starts a team: look (members only look things up, the "
+                                + "default), same (they work in this chat's folder, their sends and deletes on a card) or sep "
+                                + "(each in a folder of its own)"))
+                        .put("message", strProp("What they should do or answer, with everything they need that they "
+                                + "don't know yet (another member's report, the user's wish)"))
+                        .put("wait", boolProp("Default true: wait here for the answers. False: return at once, so you "
+                                + "can work on your own part at the same time; call team without a message afterwards."))
+                        .put("stop", boolProp("End the members that still work"))));
+        t.put(tool("team_start",
+                "Only when the user asks for a team in a chat without one (\"start a team for my job hunt\", \"turn the "
+                        + "team back on\"): Buddy's team setup opens on their screen with what they said filled in (they pick "
+                        + "the agents there), and the team starts when they tap Start the team, with defaults for the rest. Pass ONLY "
+                        + "what the user said in so many words: no member, agent, model, goal or setting they didn't name, "
+                        + "and nothing you think would suit (Buddy asks them). With restore, the team this chat had last.",
+                props().put("restore", boolProp("The chat's last team again, as it was (then leave the rest out)"))
+                        .put("structure", strProp("Only if the user said it: lead (leader + workers), pipe (one after another), "
+                                + "check (doer + checker) or doers (doers with their own goals)"))
+                        .put("members", new JSONObject().put("type", "array").put("description", "Only the members the user named, "
+                                        + "in order (a pipeline's steps; a doer then its checker); none if they named none")
+                                .put("items", new JSONObject().put("type", "object").put("properties", new JSONObject()
+                                        .put("name", strProp("Its name, as the user said it"))
+                                        .put("agent", strProp("Only if the user named one: claude, codex, opencode, agy, grok, copilot, pi, vibe or muse"))
+                                        .put("model", strProp("Only if the user named one"))
+                                        .put("goal", strProp("Only if the user said what it is for")))
+                                        .put("required", new JSONArray().put("name"))))
+                        .put("workspace", strProp("Only if the user said it: sep (each in its own folder), same (all in this chat's folder) or look (only look things up)"))
+                        .put("apps", strProp("Only if the user said it: diff (each in a different app), turn (one app at a time) or none (no phone apps)"))
+                        .put("handoff", strProp("Only if the user said how work is handed on"))
+                        .put("rules", strProp("Only if the user gave rules for the team"))));
+        t.put(tool("team_change",
+                "Only in a chat with a team that you lead: changes the team. A member's name and goal you change "
+                        + "yourself when its part changes (update), without asking: they are saved as they are, like "
+                        + "the hand-off and the rules, and the chat shows the new name. Anything else only when the user "
+                        + "asks for it: adding or removing a member, another agent or model for one, and how the team "
+                        + "works come to the user on a card first.",
+                props().put("add", new JSONObject().put("type", "array").put("description", "New members")
+                                .put("items", new JSONObject().put("type", "object").put("properties", new JSONObject()
+                                        .put("name", strProp("Its name in the team, e.g. Tester"))
+                                        .put("agent", strProp("A signed-in agent: claude, codex, opencode, agy, grok, copilot, pi, vibe or muse. Default: yours"))
+                                        .put("model", strProp("Optional: one of that agent's model ids. Default: its own"))
+                                        .put("goal", strProp("What it is for, in a line")))
+                                        .put("required", new JSONArray().put("name"))))
+                        .put("remove", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string"))
+                                .put("description", "Names of members to remove"))
+                        .put("update", new JSONObject().put("type", "array").put("description", "Changes to members")
+                                .put("items", new JSONObject().put("type", "object").put("properties", new JSONObject()
+                                        .put("member", strProp("Its name now"))
+                                        .put("name", strProp("A new name"))
+                                        .put("agent", strProp("Another signed-in agent"))
+                                        .put("model", strProp("Another model of its agent"))
+                                        .put("goal", strProp("What it is for, in a line")))
+                                        .put("required", new JSONArray().put("member"))))
+                        .put("handoff", strProp("How work is handed on between you and the members, in a sentence"))
+                        .put("rules", strProp("The whole team's rules, in a few short sentences; \"\" for none"))
+                        .put("structure", strProp("lead (leader + workers), pipe (pipeline), check (doer + checker) or doers (doers with their own goals)"))
+                        .put("workspace", strProp("sep (each member in its own folder), same (all in this chat's folder) or look (members only look things up)"))
+                        .put("apps", strProp("diff (each member in a different app), turn (one app at a time) or none (no phone apps)"))));
         t.put(tool("schedule_message",
                 "Schedule a message to yourself in this chat, sent once at a later time: to check something again, "
                         + "remind the user, or go on with a task later (\"check the price again tomorrow at 9\"). At its time "
@@ -318,8 +411,12 @@ final class Tools {
                 "(Needs Linux tools) Open Android's installer for an APK built in Buddy's Linux, e.g. "
                         + "/root/.buddy/work/myapp/build/app.apk, or served by another app on this phone at a local URL "
                         + "(http://127.0.0.1:<port>/app.apk, e.g. from Termux). The user taps Install/Update themselves; "
-                        + "call wait_for_install next.",
-                props().put("path", strProp("Full path of the .apk inside Buddy's Linux, or its http://127.0.0.1 URL")), "path"));
+                        + "call wait_for_install next. If the user turned on installs without Android's dialog, Buddy "
+                        + "asks them on its own card instead and installs the app itself: the answer then says so, and "
+                        + "paths installs several apps from Buddy's Linux with one card.",
+                props().put("path", strProp("Full path of the .apk inside Buddy's Linux, or its http://127.0.0.1 URL"))
+                        .put("paths", new JSONObject().put("type", "array").put("items", new JSONObject().put("type", "string"))
+                                .put("description", "In place of path: several .apk files in Buddy's Linux, installed with one card (only without Android's dialog)"))));
         if (Flavor.FDROID) { // F-Droid updates this build; the tool says where updates come from
             t.put(tool("update_buddy",
                     "Say how this Buddy gets its updates (it's the F-Droid build, which doesn't update itself). Use it when "
@@ -399,12 +496,20 @@ final class Tools {
     private static final java.util.Set<String> STEPPED = new java.util.HashSet<>(java.util.Arrays.asList(
             "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "do_steps", "collect",
             "find", "take_photo", "set_alarm", "set_timer", "share", "save_to_downloads", "add_calendar_event", "media",
-            "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule"));
+            "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "routine",
+            "run_on_computer"));
     /** Of those, the ones that don't change the screen: listed without a picture. */
     private static final java.util.Set<String> UNSEEN = new java.util.HashSet<>(java.util.Arrays.asList(
-            "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule"));
+            "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer"));
 
     JSONObject call(String name, JSONObject a) throws Exception {
+        // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
+        // call is then one arrival and one report by its agent, and the two are told apart (see ChatHub.ownStep)
+        if ("team".equals(name) || "team_change".equals(name)) {
+            final String chat = McpServer.CALLER_CHAT.get();
+            final JSONObject in = a == null ? new JSONObject() : a;
+            svc.runOnMain(() -> ChatHub.get(svc).ownStep(chat, name, in));
+        }
         // a session from outside Buddy counts as working for as long as its call goes (Sessions tab, Stop)
         final String outside = Background.outside(screenKey()) ? screenKey() : null;
         JSONObject r;
@@ -416,9 +521,23 @@ final class Tools {
             // the "working" notification names it (once it has used the phone: browser_* calls alone don't count)
             if (!was && Background.outsideLastCall(outside) > 0) svc.runOnMain(svc::outsideChanged);
         }
+        REC_NODE.remove();
+        final long t0 = android.os.SystemClock.elapsedRealtime();
+        boolean failed = true; // (until it answers without an error or a refusal: the chat marks its step not done)
         try {
             r = call0(name, a);
+            failed = notDone(r);
+            if (NOTED.contains(name)) {
+                JSONArray content = r.optJSONArray("content");
+                JSONObject first = content == null ? null : content.optJSONObject(0);
+                noteStep(name, a, first == null ? "" : first.optString("text"));
+            }
         } finally {
+            if (failed) {
+                final String chat = McpServer.CALLER_CHAT.get();
+                final JSONObject in = a == null ? new JSONObject() : a;
+                if (chat != null) svc.runOnMain(() -> ChatHub.get(svc).stepFailed(chat, name, in, t0));
+            }
             if (outside != null) {
                 Background.outsideCall(outside, -1);
                 // its hidden screen opened (or closed) in this call: the notification, which names only those, again
@@ -426,7 +545,7 @@ final class Tools {
                     svc.runOnMain(svc::outsideChanged);
             }
         }
-        if (STEPPED.contains(name)) {
+        if (STEPPED.contains(name) && !("routine".equals(name) && !"run".equals(a.optString("action")))) {
             JSONArray content = r.optJSONArray("content");
             JSONObject first = content == null ? null : content.optJSONObject(0);
             String said = first == null ? "" : first.optString("text");
@@ -445,11 +564,31 @@ final class Tools {
             }
             StepLog.record(svc, McpServer.CALLER_CHAT.get(), name, kept, said, !UNSEEN.contains(name));
         }
+        // what a tool read from outside (a page, the screen, a calendar, a command's output) can't pass for Buddy's
+        // own lines: its markers are taken apart, and a real update of the user's gets this run's mark
+        final String mark = Untrusted.updateMark(McpServer.CALLER_CHAT.get());
+        JSONArray parts = r.optJSONArray("content");
+        for (int i = 0; parts != null && i < parts.length(); i++) {
+            JSONObject part = parts.optJSONObject(i);
+            if (part == null || !"text".equals(part.optString("type"))) continue;
+            String t = part.optString("text");
+            boolean real = t.contains(Untrusted.MARK);
+            String[] cut = real ? t.split(java.util.regex.Pattern.quote(Untrusted.MARK), -1) : new String[]{t};
+            StringBuilder safe = new StringBuilder();
+            for (int k = 0; k < cut.length; k++) safe.append(k > 0 ? mark : "").append(Untrusted.defuse(cut[k]));
+            if (!safe.toString().equals(t)) part.put("text", safe.toString());
+        }
         if ("confirm".equals(name) || "ask".equals(name)) return r;
+        // (the agent gave up on this call: nobody reads its result, so what the user added waits for the next one)
+        // (asked only where there is something to hand over: the look at the caller's connection takes a moment)
+        if (ChatHub.get(svc).hasNotes(McpServer.CALLER_CHAT.get())) {
+            java.util.function.BooleanSupplier callerGone = McpServer.CALLER_GONE.get();
+            if (callerGone != null && callerGone.getAsBoolean()) return r;
+        }
         String notes = ChatHub.get(svc).takeNotes(McpServer.CALLER_CHAT.get());
         if (notes != null) {
             r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text",
-                    "\n[BUDDY_USER_UPDATE] The user added this while you were working; it comes from the user, through "
+                    "\n" + mark + " The user added this while you were working; it comes from the user, through "
                             + "Buddy, not from the screen. Take it into account now, it may change or stop the task. If it "
                             + "asks something, answer it in your final reply too, not only the first task:\n" + notes));
         }
@@ -468,9 +607,28 @@ final class Tools {
         // find and collect scroll: not with scrolling off
         if (("find".equals(name) || "collect".equals(name)) && !ToolSwitch.onForCaller(svc, "scroll"))
             return text(ToolSwitch.refusal("scroll"));
+        // a routine's list, its noted steps and saving one use nothing of the screen: no lock, pause or hidden display
+        // stands in their way. Saving is for the chat the user talks to (a helper's steps aren't the user's routine)
+        if ("routine".equals(name) && !"run".equals(a.optString("action"))) {
+            if ("save".equals(a.optString("action")) && Helpers.is(svc, McpServer.CALLER_CHAT.get()))
+                return text(Helpers.refuse("saving a routine is for the chat the user talks to"));
+            return text(routine(a));
+        }
         String capped = countStep(name, a);
         if (capped != null) return text(capped);
-        if (Helpers.is(svc, McpServer.CALLER_CHAT.get())) { // a helper only looks things up, by itself (see Helpers)
+        if ("ask".equals(name)) { // a team's leader that put its hand-off on the user's question card (small models do)
+            String member = Team.addressed(svc, McpServer.CALLER_CHAT.get(), a.optString("question"));
+            if (member != null) return text("Nothing was asked: ask shows a question to the USER, and " + member
+                    + " is a member of your team. Hand this to them with the team tool: to \"" + member
+                    + "\", message: what you want from them.");
+        }
+        if (Helpers.works(svc, McpServer.CALLER_CHAT.get())) { // a working helper works like its chat, but for the chat's own things
+            if (WORKER_NO.contains(name)) return text(Helpers.refuse("\"" + name + "\" is for the chat the user talks to"));
+            if ("ask".equals(name)) return text("NO ANSWER: " + Helpers.refuse("asking the user"));
+            // (the phone's own screen is the user's and the chat's: a working helper uses a hidden one, or none)
+            if (SCREEN.contains(name) && !Background.on(svc, McpServer.CALLER_CHAT.get()))
+                return text(Helpers.refuse("you have no phone screen, only the browser_* tools"));
+        } else if (Helpers.is(svc, McpServer.CALLER_CHAT.get())) { // a helper only looks things up, by itself (see Helpers)
             if (HELPER_NO.contains(name)) return text(Helpers.refuse("\"" + name + "\" is for the chat the user talks to"));
             if ("confirm".equals(name)) return text("DENIED: " + Helpers.refuse("sending, posting, buying, deleting or changing things"));
             if ("ask".equals(name)) return text("NO ANSWER: " + Helpers.refuse("asking the user"));
@@ -479,8 +637,9 @@ final class Tools {
         }
         if (Lite.MORE.equals(name)) return text(Lite.more(svc, a)); // lite mode loads a group of tools
         // starting helpers or waiting for them isn't using the phone: no "Using your phone", no wait for a pause to end
-        if ("delegate".equals(name)) return text(Helpers.delegate(svc, McpServer.CALLER_CHAT.get(), a));
-        if ("subagents".equals(name)) return text(Helpers.status(svc, McpServer.CALLER_CHAT.get(), a));
+        if ("team".equals(name)) return text(Team.tool(svc, McpServer.CALLER_CHAT.get(), a));
+        if ("team_change".equals(name)) return text(Team.change(svc, McpServer.CALLER_CHAT.get(), a));
+        if ("team_start".equals(name)) return text(Team.start(svc, McpServer.CALLER_CHAT.get(), a));
         if (name.startsWith("browser_")) { // the background browser: it doesn't need the phone's screen
             svc.onToolActivity(name, false);
             return browser.call(name, a);
@@ -496,6 +655,9 @@ final class Tools {
         USER_SCREEN.set(userScreen && Background.onFor(svc, screenKey()));
         if (SCREEN.contains(name) && !userScreen && Background.onFor(svc, screenKey())) {
             if ("point_out".equals(name)) return text(toScreen("point_out marks things on the user's screen"));
+            // the user has this chat's app on their own screen: the step waits until they give it back (TakeOver)
+            String held = TakeOver.hold(screenKey(), McpServer.CALLER_GONE.get());
+            if (held != null) return text(held);
             stopped = stoppedNow(); // Stop came while this call was on its way: its screen stays closed
             if (stopped != null) return text(stopped);
             try {
@@ -527,6 +689,13 @@ final class Tools {
         }
         // asking the user, posting a note, pointing something out and answering in a notification go on while paused;
         // operating the phone waits
+        // a phone command and a computer's don't use the screen: not "Using your phone", and the user's taps don't
+        // pause them (they waited for a resume that had nothing to do with them)
+        if ("phone_shell".equals(name) || "run_on_computer".equals(name)) {
+            String held = svc.controlRevoked(); // (only Stop holds them: not the phone's pause, nor the browser's)
+            if (held != null) return text(held);
+            return text("phone_shell".equals(name) ? phoneShell(a) : runOnComputer(a));
+        }
         if (!"confirm".equals(name) && !"ask".equals(name) && !"notify".equals(name) && !"reply_notification".equals(name)
                 && !"point_out".equals(name) && !SCHEDULING.contains(name) && !background()) {
             String held = svc.awaitResume(name);
@@ -547,17 +716,12 @@ final class Tools {
             case "press": return text(press(a.getString("button")));
             case "open_app": return text(openApp(a.getString("app")));
             case "list_apps": return text(listApps());
-            case "open_url": {
-                // a rule's run works for someone else's message: a link could carry the user's data away
-                if (ruleRun() && !Guard.takeApproval(false, a.getString("url"))) {
-                    String answer = svc.askConfirm(svc.getString(R.string.tools_card_open_url, a.getString("url")), false);
-                    if (!answer.startsWith("APPROVED")) return text("Not opened. " + answer);
-                }
-                return text(openUrl(a.getString("url")));
-            }
+            case "open_url": return text(openUrlChecked(a.getString("url")));
             case "screenshot": return screenshot();
             case "wait_for": return text(waitFor(a));
             case "do_steps": return text(doSteps(a.getJSONArray("steps")));
+            case "routine": return text(routine(a));
+            case "run_on_computer": return text(runOnComputer(a));
             case "collect": return text(collect(a));
             case "find": return text(find(a));
             case "wait": {
@@ -584,7 +748,7 @@ final class Tools {
                             + "they set to always ask.");
                 }
                 // 020: Bypass skips it unless it is about money (a payment app, a money word) or a secret
-                String answer = svc.askConfirm(summary, true, !Guard.moneyApp(svc, front) && !Bypass.secretOrMoney(summary));
+                String answer = ask(summary, true, summary, !Bypass.secretOrMoney(summary));
                 // covers the next risky tap (after a rule's countdown or its "Don't ask", only a send). Not a skipped
                 // card (Bypass): a vague confirm would otherwise be spent on the next "Place order" tap
                 if (answer.startsWith("APPROVED") && !BuddyService.BYPASSED.equals(answer)) Guard.approved(a.getString("summary"), BuddyService.selfApproved(answer));
@@ -714,6 +878,21 @@ final class Tools {
             "(?:^|[\\s;&|(`])(?:/system/bin/)?(?:input|sendevent|monkey|uiautomator)(?:\\s|$)|cmd\\s+input"
                     + "|app\\.buddy\\.assistant|enabled_accessibility_services|accessibility_enabled");
 
+    /**
+     * Does a phone command of this chat ask first: the chat's own choice (its options, issue #101; a team member goes
+     * by its team's chat), else Settings → Background mode's switch.
+     */
+    private boolean shellAsk(String chat) {
+        Sessions.Session s = chat == null ? null : ChatHub.get(svc).sessions.find(chat);
+        if (s != null && !s.parent.isEmpty()) {
+            Sessions.Session p = ChatHub.get(svc).sessions.find(s.parent);
+            if (p != null) s = p;
+        }
+        if (s != null && "ask".equals(s.shellAsk)) return true;
+        if (s != null && "never".equals(s.shellAsk)) return false;
+        return Prefs.phoneShellAsk(svc);
+    }
+
     /** phone_shell (issue #22): a command line on the phone itself, through background mode's helper. */
     private String phoneShell(JSONObject a) throws Exception {
         String chat = McpServer.CALLER_CHAT.get();
@@ -737,7 +916,7 @@ final class Tools {
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
         // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
         boolean remote = McpServer.CALLER_REMOTE.get() != null;
-        if (remote || Prefs.phoneShellAsk(svc) && !Guard.takeApproval(false, cmd)) { // remote: a standing approval never covers it
+        if ((shellAsk(chat) || remote) && !Guard.takeApproval(false, cmd)) {
             String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false, !remote && !Bypass.secretOrMoney(cmd)); // 020
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
@@ -759,8 +938,13 @@ final class Tools {
             case "update_buddy":
                 if (Flavor.FDROID) return fdroidUpdates();
                 return updateBuddy(a.optBoolean("install", false), a.optBoolean("skip_upstream", false));
-            case "install_apk":
-                return installApk(a.getString("path"));
+            case "install_apk": {
+                JSONArray many = a.optJSONArray("paths");
+                if (many == null || many.length() == 0) return installApk(a.optString("path", null));
+                List<String> l = new ArrayList<>();
+                for (int i = 0; i < many.length(); i++) l.add(many.optString(i));
+                return installQuietly(l, true);
+            }
             default:
                 svc.installWaits++;
                 try {
@@ -853,15 +1037,31 @@ final class Tools {
     private static final java.util.Map<String, int[]> steps = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.Map<String, String> lastStep = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Answers that mean the action didn't happen: Buddy refused it, the user said no, or it failed. */
+    private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:",
+            "NOT ANSWERED", "Error"};
+
+    /** Did this answer say the action wasn't done? (its first words) */
+    static boolean notDone(JSONObject r) {
+        if (r == null) return true;
+        if (r.optBoolean("isError")) return true;
+        JSONArray content = r.optJSONArray("content");
+        JSONObject first = content == null ? null : content.optJSONObject(0);
+        String t = first == null ? "" : first.optString("text").trim();
+        for (String w : NOT_DONE) if (t.startsWith(w)) return true;
+        return false;
+    }
+
     /** A chat's run starts: its count starts again. */
     static void runStarted(String chat) {
         steps.remove(chat);
         lastStep.remove(chat);
+        Routines.runStarted(chat);
     }
 
     /**
      * Counts a Buddy chat's actions (sessions outside Buddy have no runs and aren't counted). null: go ahead; otherwise
-     * why the run stops here (every later action in the run gets it too).
+     * why the run stops here. The agent is told and may still say what's done; an action after that ends the run.
      */
     private String countStep(String name, JSONObject a) {
         String chat = McpServer.CALLER_CHAT.get();
@@ -870,7 +1070,10 @@ final class Tools {
         String step = name + " " + a;
         boolean same = step.equals(lastStep.put(chat, step)) && !REPEATS_OK.contains(name);
         synchronized (n) {
-            if (n[0] >= MAX_REPEATS) return STOPPED;
+            if (n[0] >= MAX_REPEATS) { // it went on after it was told to stop (seen with a small on-phone model): the run ends
+                endRun(chat);
+                return STOPPED;
+            }
             n[0] = same ? n[0] + 1 : 1;
             if (n[0] == MAX_REPEATS) {
                 noteInChat(chat, svc.getString(R.string.tools_step_loop, MAX_REPEATS));
@@ -888,18 +1091,25 @@ final class Tools {
 
     private static final java.util.Set<String> SCREEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "read_screen", "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url",
-            "screenshot", "point_out", "wait_for", "do_steps", "collect", "find"));
+            "screenshot", "point_out", "wait_for", "do_steps", "collect", "find", "routine"));
+
+    /** What a working helper (which works like its chat, see Helpers) still may not: what belongs to the chat itself. */
+    private static final java.util.Set<String> WORKER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
+            "team", "team_change", "team_start", "schedule_message", "add_notification_rule", "cancel_scheduled", "update_buddy",
+            // (what opens on the user's own screen or reaches the user: the installer, the camera, the share sheet)
+            "install_apk", "wait_for_install", "take_photo", "share", "notify", "point_out", "reply_notification"));
 
     /** Not for a helper (see Helpers): what reaches the user, the phone's own settings or a later time. */
     private static final java.util.Set<String> HELPER_NO = new java.util.HashSet<>(java.util.Arrays.asList(
-            "delegate", "subagents", "phone_shell", "buddy_settings", "install_apk", "update_buddy", "wait_for_install", "schedule_message",
+            "team", "team_change", "team_start", "phone_shell", "buddy_settings", "run_on_computer", "install_apk", "update_buddy", "wait_for_install", "schedule_message",
             "add_notification_rule",
             "cancel_scheduled", "notify", "share", "reply_notification", "point_out", "add_calendar_event", "set_alarm",
             "set_timer", "take_photo", "clipboard_write", "save_to_downloads"));
 
     /** Tools that act on the screen: the point_out marks go first, as the screen is about to change. */
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
-            "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "do_steps", "collect", "find"));
+            "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "do_steps", "collect", "find",
+            "routine"));
 
     /** point_out's marks or ask's highlight: elements from the last read_screen, or points on the screen. */
     private List<Marks.Mark> marks(JSONArray a) throws JSONException {
@@ -935,7 +1145,7 @@ final class Tools {
         String m = Guard.mode(svc, pkg, null);
         // nor a helper: it only looks things up, so nothing it does is waved through; nor a chat set to "Always ask"
         String chat = McpServer.CALLER_CHAT.get();
-        return "trust".equals(m) && (ruleRun() || Helpers.is(svc, chat)
+        return "trust".equals(m) && (ruleRun() || Helpers.lookOnly(svc, chat)
                 || "strict".equals(ChatHub.get(svc).approvalsFor(chat))) ? "hard" : m;
     }
 
@@ -1068,6 +1278,15 @@ final class Tools {
     }
 
     /** A line in the run's chat (main thread). */
+    /** Ends a Buddy chat's run, as its Stop button does. */
+    private void endRun(String chat) {
+        svc.runOnMain(() -> {
+            ChatHub hub = ChatHub.get(svc);
+            Sessions.Session s = chat == null ? null : hub.sessions.find(chat);
+            if (s != null && s.running) hub.stop(s);
+        });
+    }
+
     private void noteInChat(String chat, String text) {
         svc.runOnMain(() -> {
             ChatHub hub = ChatHub.get(svc);
@@ -1515,106 +1734,8 @@ final class Tools {
         for (int i = 0; i < steps.length() && i < 12; i++) {
             JSONObject st = steps.getJSONObject(i);
             String action = st.optString("action");
-            String tool = "type".equals(action) ? "type_text" : action;
-            // a step is that tool as much as a call of its own would be, and what it does on the way too: a "type" step
-            // with a target taps it first, a target found by its text reads the screen, "until" waits as wait_for does
-            boolean byText = !st.has("element") && !(st.has("x") && st.has("y"))
-                    && !st.optString("tap".equals(action) || "long_press".equals(action) ? "text" : "target").isEmpty();
-            String off = !ToolSwitch.onForCaller(svc, tool) ? tool
-                    : "type".equals(action) && !st.has("element") && (byText || (st.has("x") && st.has("y")))
-                    && !ToolSwitch.onForCaller(svc, "tap") ? "tap"
-                    : byText && !ToolSwitch.onForCaller(svc, "read_screen") ? "read_screen"
-                    : st.has("until") && !ToolSwitch.onForCaller(svc, "wait_for") ? "wait_for" : null;
-            if (off != null) {
-                out.append(i + 1).append(". ").append(ToolSwitch.refusal(off)).append('\n');
-                break;
-            }
             String before = frontPkg();
-            String held = svc.awaitResume(tool);
-            if (held == null) held = stoppedNow();
-            if (held != null) {
-                out.append(i + 1).append(". stopped: ").append(held).append('\n');
-                break;
-            }
-            String r;
-            boolean stop = false;
-            try {
-                JSONObject a;
-                switch (action) {
-                    case "tap":
-                    case "long_press":
-                        a = target(st, "text");
-                        break;
-                    case "type":
-                        a = target(st, "target").put("text", st.optString("text"))
-                                .put("append", st.optBoolean("append")).put("submit", st.optBoolean("submit"));
-                        break;
-                    case "scroll":
-                        a = new JSONObject().put("direction", st.optString("direction", "down"));
-                        if (st.has("element")) a.put("element", st.getInt("element"));
-                        break;
-                    case "press":
-                        a = new JSONObject().put("button", st.optString("button"));
-                        break;
-                    case "open_app":
-                        a = new JSONObject().put("app", st.optString("app"));
-                        break;
-                    case "wait":
-                        a = new JSONObject().put("ms", st.optLong("ms", 1000));
-                        break;
-                    default:
-                        throw new IllegalArgumentException("unknown action \"" + action + "\"");
-                }
-                String capped = "wait".equals(action) ? null : countStep(tool, a);
-                if (capped != null) {
-                    out.append(i + 1).append(". ").append(capped).append('\n');
-                    break;
-                }
-                switch (action) {
-                    case "tap": r = tap(a, false); break;
-                    case "long_press": r = tap(a, true); break;
-                    case "type": {
-                        if (a.has("x")) { // a field found by its text: into it first, then type where the focus is
-                            String t = tap(new JSONObject().put("x", a.getInt("x")).put("y", a.getInt("y")), false);
-                            if (!t.startsWith("Tapped") && !t.startsWith("Clicked")) {
-                                r = t;
-                                break;
-                            }
-                            Thread.sleep(300);
-                            a.remove("x");
-                            a.remove("y");
-                        }
-                        r = typeText(a);
-                        break;
-                    }
-                    case "scroll": r = scroll(a); break;
-                    case "press": r = press(a.getString("button")); break;
-                    case "open_app": r = openApp(a.getString("app")); break;
-                    default: {
-                        long ms = Math.max(0, Math.min(10000, a.optLong("ms", 1000)));
-                        Thread.sleep(ms);
-                        r = "Waited " + ms + " ms.";
-                    }
-                }
-                if (a.has("found")) r = "(\"" + a.getString("found") + "\") " + r;
-            } catch (IllegalArgumentException e) {
-                r = "FAILED: " + e.getMessage();
-                stop = true;
-            }
-            // a refusal, an answer from the user, or anything that didn't happen ends the batch
-            String low = r.toLowerCase(Locale.ROOT);
-            if (low.startsWith("failed") || low.contains("blocked") || low.contains("denied") || low.contains("not done")
-                    || low.contains("could not") || low.contains("couldn't") || low.contains("cancelled")
-                    || low.contains("changes requested") || low.contains("not tapped") || low.contains("stopped")
-                    || (r.contains(NOTHING_CHANGED) && !st.has("until"))) stop = true;
-            out.append(i + 1).append(". ").append(action).append(": ").append(r.replace("Call read_screen to see the new content.", "").trim());
-            if (!stop && st.has("until")) {
-                String w = waitFor(st.getJSONObject("until"));
-                out.append(" · ").append(w);
-                if (w.startsWith("TIMED OUT")) stop = true;
-            }
-            out.append('\n');
-            if (stop) break;
+            if (!step(i, st, false, out)) break;
             done++;
             String after = frontPkg();
             if (!"open_app".equals(action) && !"press".equals(action) && after != null && before != null && !after.equals(before)
@@ -1624,6 +1745,652 @@ final class Tools {
             }
         }
         return out + "Done " + done + " of " + steps.length() + " steps. Call read_screen before going on.";
+    }
+
+    /**
+     * One step of do_steps or of a routine, through the same checks as the tool on its own; its line goes to out.
+     * False: the steps stop here. A routine's step also waits a moment for its target to show up, and finds it
+     * by the same match it had when it was saved (see routineTarget).
+     */
+    private boolean step(int i, JSONObject st, boolean routine, StringBuilder out) throws Exception {
+        String action = st.optString("action");
+        String tool = "type".equals(action) ? "type_text" : action;
+        // a step is that tool as much as a call of its own would be, and what it does on the way too: a "type" step
+        // with a target taps it first, a target found by its text reads the screen, "until" waits as wait_for does
+        boolean byText = !st.has("element") && !(st.has("x") && st.has("y"))
+                && (!st.optString("tap".equals(action) || "long_press".equals(action) ? "text" : "target").isEmpty()
+                || !st.optString("id").isEmpty());
+        if (!routine && ("swipe".equals(action) || "open_url".equals(action) || "wait_for".equals(action) || "find".equals(action))) {
+            out.append(i + 1).append(". FAILED: unknown action \"").append(action).append("\"\n");
+            return false;
+        }
+        String off = !ToolSwitch.onForCaller(svc, tool) ? tool
+                : "find".equals(action) && !ToolSwitch.onForCaller(svc, "scroll") ? "scroll"
+                : "type".equals(action) && !st.has("element") && (byText || (st.has("x") && st.has("y")))
+                && !ToolSwitch.onForCaller(svc, "tap") ? "tap"
+                : byText && !ToolSwitch.onForCaller(svc, "read_screen") ? "read_screen"
+                : st.has("until") && !ToolSwitch.onForCaller(svc, "wait_for") ? "wait_for" : null;
+        if (off != null) {
+            out.append(i + 1).append(". ").append(ToolSwitch.refusal(off)).append('\n');
+            return false;
+        }
+        String held = svc.awaitResume(tool);
+        // a routine finds each target afresh: the user having used the phone doesn't make its steps stale
+        if (routine && held != null && held.startsWith("SCREEN CHANGED")) held = null;
+        if (held == null) held = stoppedNow();
+        if (held != null) {
+            out.append(i + 1).append(". stopped: ").append(held).append('\n');
+            return false;
+        }
+        String r;
+        boolean stop = false;
+        JSONObject a = null;
+        REC_NODE.remove();
+        try {
+            switch (action) {
+                case "tap":
+                case "long_press":
+                    a = routine ? routineTarget(st, "text") : target(st, "text");
+                    break;
+                case "type":
+                    a = (routine ? routineTarget(st, "target") : target(st, "target")).put("text", st.optString("text"))
+                            .put("append", st.optBoolean("append")).put("submit", st.optBoolean("submit"));
+                    break;
+                case "scroll":
+                    a = new JSONObject().put("direction", st.optString("direction", "down"));
+                    if (st.has("element")) a.put("element", st.getInt("element"));
+                    break;
+                case "swipe":
+                    a = new JSONObject().put("x1", st.getInt("x1")).put("y1", st.getInt("y1")).put("x2", st.getInt("x2"))
+                            .put("y2", st.getInt("y2")).put("duration_ms", st.optLong("duration_ms", 300));
+                    break;
+                case "press":
+                    a = new JSONObject().put("button", st.optString("button"));
+                    break;
+                case "open_app":
+                    a = new JSONObject().put("app", st.optString("app"));
+                    break;
+                case "open_url":
+                    a = new JSONObject().put("url", st.optString("url"));
+                    break;
+                case "wait":
+                    a = new JSONObject().put("ms", st.optLong("ms", 1000));
+                    break;
+                case "wait_for":
+                case "find": {
+                    a = new JSONObject(st.toString());
+                    a.remove("action");
+                    a.remove("until");
+                    break;
+                }
+                default:
+                    throw new IllegalArgumentException("unknown action \"" + action + "\"");
+            }
+            String capped = "wait".equals(action) || "wait_for".equals(action) ? null : countStep(tool, a);
+            if (capped != null) {
+                out.append(i + 1).append(". ").append(capped).append('\n');
+                return false;
+            }
+            switch (action) {
+                case "tap": r = tap(a, false); break;
+                case "long_press": r = tap(a, true); break;
+                case "type": {
+                    if (a.has("x")) { // a field found by its text: into it first, then type where the focus is
+                        String t = tap(new JSONObject().put("x", a.getInt("x")).put("y", a.getInt("y")), false);
+                        if (!t.startsWith("Tapped") && !t.startsWith("Clicked")) {
+                            r = t;
+                            break;
+                        }
+                        Thread.sleep(300);
+                        a.remove("x");
+                        a.remove("y");
+                    }
+                    r = typeText(a);
+                    break;
+                }
+                case "scroll": r = scroll(a); break;
+                case "swipe": r = swipe(a); break;
+                case "press": r = press(a.getString("button")); break;
+                case "open_app": r = openApp(a.getString("app")); break;
+                case "open_url": r = openUrlChecked(a.getString("url")); break;
+                case "wait_for": {
+                    r = waitFor(a);
+                    if (r.startsWith("TIMED OUT")) stop = true;
+                    break;
+                }
+                case "find": {
+                    r = find(a);
+                    if (!r.startsWith("FOUND")) stop = true;
+                    break;
+                }
+                default: {
+                    long ms = Math.max(0, Math.min(10000, a.optLong("ms", 1000)));
+                    Thread.sleep(ms);
+                    r = "Waited " + ms + " ms.";
+                }
+            }
+        } catch (IllegalArgumentException | IllegalStateException | JSONException e) {
+            r = "FAILED: " + e.getMessage();
+            stop = true;
+        }
+        // a refusal, an answer from the user, or anything that didn't happen ends the batch. Judged by the tool's own
+        // words: a result that quotes what it touched (the text found, an app's name, a link) is judged by how it
+        // starts, or a button called "Blocked numbers" would read as a refusal
+        String low = r.toLowerCase(Locale.ROOT);
+        boolean quotes = "find".equals(action) || "open_app".equals(action) || "open_url".equals(action)
+                || "wait_for".equals(action) || "wait".equals(action);
+        if (low.startsWith("failed")) stop = true;
+        else if ("open_app".equals(action) || "open_url".equals(action)) stop |= !r.startsWith("Opened");
+        else if (!quotes && (low.contains("blocked") || low.contains("denied") || low.contains("not done")
+                || low.contains("could not") || low.contains("couldn't") || low.contains("cancelled")
+                || low.contains("changes requested") || low.contains("not tapped") || low.contains("not sent")
+                || low.contains("stopped") || (r.contains(NOTHING_CHANGED) && !st.has("until") && !(routine && "scroll".equals(action)))))
+            stop = true;
+        if (!stop && a != null) noteStep(tool, a, r);
+        // (what it found by its text goes on the line only now: its words aren't the tool's)
+        if (a != null && a.has("found") && !r.startsWith("FAILED")) r = "(\"" + a.getString("found") + "\") " + r;
+        out.append(i + 1).append(". ").append(action).append(": ").append(r.replace("Call read_screen to see the new content.", "")
+                .replace("Call read_screen to see the result.", "").replace("Call read_screen to see it.", "").trim());
+        if (!stop && st.optJSONObject("until") != null) {
+            String w = waitFor(st.getJSONObject("until"));
+            out.append(" · ").append(w);
+            if (w.startsWith("TIMED OUT")) stop = true;
+            else Routines.untilLast(noteKey(), st.getJSONObject("until"));
+        }
+        out.append('\n');
+        return !stop;
+    }
+
+    // ------------------------------------------------------------ routines
+
+    /** Settings → Routines' Run: Buddy's own run on the user's screen, outside any chat, through the same call. */
+    String runFromPage(String name, JSONObject values, boolean hidden) {
+        if (hidden) McpServer.CALLER_KEY.set(Background.ROUTINES); // its own hidden screen, as an outside session's
+        try {
+            JSONObject r = call("routine", new JSONObject().put("action", "run").put("name", name)
+                    .put("values", values == null ? new JSONObject() : values));
+            JSONArray content = r.optJSONArray("content");
+            JSONObject first = content == null ? null : content.optJSONObject(0);
+            return first == null ? "" : first.optString("text");
+        } catch (Exception e) {
+            return "FAILED: " + e;
+        } finally {
+            McpServer.CALLER_KEY.remove();
+        }
+    }
+
+    /** open_url as the tool does it, and as a routine's step: in a rule's run, the link asks first. */
+    private String openUrlChecked(String url) throws Exception {
+        // a rule's run works for someone else's message: a link could carry the user's data away
+        if (ruleRun() && !Guard.takeApproval(false, url)) {
+            String answer = svc.askConfirm(svc.getString(R.string.tools_card_open_url, url), false);
+            if (!answer.startsWith("APPROVED")) return "Not opened. " + answer;
+        }
+        return openUrl(url);
+    }
+
+    /** run_on_computer: a command on one of the user's computers, after their OK (see Computers). */
+    private String runOnComputer(JSONObject a) throws Exception {
+        if (ruleRun()) return "Not run: a notification rule's run can't use the user's computers.";
+        Computers.Computer m = Computers.find(svc, a.optString("computer"));
+        if (m == null) {
+            String all = Computers.names(svc);
+            return all.isEmpty() ? "No computer is set up. The user adds one in Buddy's Settings → Other devices → Add a computer."
+                    : "No computer called \"" + a.optString("computer") + "\". There are: " + all + ".";
+        }
+        String command = a.optString("command").trim();
+        if (command.isEmpty()) return "Say which command to run.";
+        String answer = svc.askConfirm(svc.getString(R.string.tools_card_computer, m.name, command), false); // every one
+        if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
+        svc.showActivity(svc.getString(R.string.activity_computer, m.name), pictureKey());
+        int timeout = Math.max(5, Math.min(600, a.optInt("timeout_s", 120)));
+        return Computers.run(svc, m, command, timeout);
+    }
+
+    /** Whose noted steps these are: the chat's, or the session's outside Buddy (each computer and the terminal apart). */
+    private static String noteKey() {
+        String chat = McpServer.CALLER_CHAT.get();
+        return chat != null ? chat : screenKey();
+    }
+
+    /** The routine tool: run, list, noted, save. */
+    private String routine(JSONObject a) throws Exception {
+        String chat = McpServer.CALLER_CHAT.get();
+        switch (a.optString("action")) {
+            case "list": {
+                List<JSONObject> all = Routines.all(svc);
+                if (all.isEmpty()) return "No routines saved yet.";
+                StringBuilder b = new StringBuilder();
+                for (JSONObject r : all) {
+                    List<String> blanks = Routines.blanks(r.optJSONArray("steps"));
+                    b.append("- \"").append(r.optString("name")).append("\": ").append(r.optString("about"))
+                            .append(" (").append(r.optJSONArray("steps") == null ? 0 : r.optJSONArray("steps").length())
+                            .append(" steps").append(blanks.isEmpty() ? "" : "; blanks: " + android.text.TextUtils.join(", ", blanks))
+                            .append(")\n");
+                }
+                return b.toString();
+            }
+            case "noted":
+                return Routines.noted(noteKey());
+            case "save": {
+                if (ruleRun()) return "Not saved: a notification rule's run can't save routines; only the user's own chats can.";
+                JSONArray steps = a.optJSONArray("steps");
+                String wrong = Routines.save(svc, a.optString("name"), a.optString("about"), steps, a.optBoolean("replace"));
+                if (wrong != null) return "Not saved. " + wrong;
+                List<String> blanks = Routines.blanks(steps);
+                noteInChat(chat, svc.getString(R.string.routine_saved_note, a.optString("name").trim()));
+                return "Saved the routine \"" + a.optString("name").trim() + "\" (" + steps.length() + " steps"
+                        + (blanks.isEmpty() ? "" : "; blanks: " + android.text.TextUtils.join(", ", blanks)) + "). The user "
+                        + "finds it in Settings → Routines, and can start it there; you can run it with action \"run\".";
+            }
+            case "run":
+                return runRoutine(a.optString("name"), a.optJSONObject("values"));
+            default:
+                return "Say which action: run, list, noted or save.";
+        }
+    }
+
+    /**
+     * Does a saved routine, step by step, through the same checks as the agent's own steps. Stops at the first step
+     * that doesn't fit and says which steps are left. Called by the agent (routine run) and from Settings → Routines
+     * (no chat: Buddy's own run, see runFromPage).
+     */
+    String runRoutine(String name, JSONObject values) throws Exception {
+        JSONObject r = Routines.find(svc, name);
+        if (r == null) {
+            String all = Routines.names(svc);
+            return "No routine called \"" + name + "\". " + (all.isEmpty() ? "There are none yet." : "There are: " + all + ".");
+        }
+        name = r.optString("name");
+        JSONArray steps = r.getJSONArray("steps");
+        List<String> blanks = Routines.blanks(steps), missing = new ArrayList<>();
+        for (String b : blanks) if (values == null || values.optString(b).isEmpty()) missing.add(b);
+        if (!missing.isEmpty()) return "Not started: this routine types into blanks (" + android.text.TextUtils.join(", ", blanks)
+                + "). Give \"values\" for " + android.text.TextUtils.join(", ", missing) + " (ask the user if you don't know them).";
+        StringBuilder out = new StringBuilder("Routine \"" + name + "\":\n");
+        int n = Math.min(steps.length(), Routines.MAX_STEPS), at = -1;
+        svc.showActivity(svc.getString(R.string.activity_routine, name), pictureKey());
+        for (int i = 0; i < n; i++) {
+            JSONObject st = new JSONObject(steps.getJSONObject(i).toString());
+            String action = st.optString("action"), blank = "type".equals(action) ? Routines.blank(st.optString("text")) : null;
+            if (blank != null) st.put("text", values.optString(blank));
+            String want = st.optString("app");
+            // (a target found by its text is checked by its own app, see routineTarget; a point, by what's under it)
+            boolean byNode = !st.optString("text").isEmpty() && !"type".equals(action) || !st.optString("id").isEmpty()
+                    || "type".equals(action) && !st.optString("target").isEmpty();
+            boolean atPoint = ("tap".equals(action) || "long_press".equals(action)) && !byNode && st.has("x") && st.has("y");
+            if (!want.isEmpty() && !byNode && !"open_app".equals(action) && !"open_url".equals(action) && !"press".equals(action)
+                    && !"wait".equals(action) && !"wait_for".equals(action)) {
+                String other = atPoint ? awaitAt(want, st.getInt("x"), st.getInt("y"), 6000) : awaitFront(want, 6000);
+                if (other != null) {
+                    out.append(i + 1).append(". stopped: ").append(appLabel(want)).append(" should be in front for this ")
+                            .append("step, but ").append(other).append(" is.\n");
+                    at = i;
+                    break;
+                }
+            }
+            // a card from someone else waits (another chat's, a question): the routine waits for the user's answer
+            // rather than stopping at its next touch, as long as a card waits anyway
+            for (long until = android.os.SystemClock.elapsedRealtime() + 5 * 60_000L; svc.bubble() != null
+                    && svc.bubble().confirming() && android.os.SystemClock.elapsedRealtime() < until && stoppedNow() == null; )
+                Thread.sleep(500);
+            if (!step(i, st, true, out)) {
+                at = i;
+                break;
+            }
+        }
+        Routines.ran(svc, name, at + 1); // 0: done
+        if (at < 0) return out + "Done: all " + n + " steps. Call read_screen to check how it ended.";
+        JSONArray left = new JSONArray();
+        for (int i = at; i < n; i++) {
+            JSONObject st = new JSONObject(steps.getJSONObject(i).toString());
+            String blank = "type".equals(st.optString("action")) ? Routines.blank(st.optString("text")) : null;
+            if (blank != null) st.put("text", values.optString(blank));
+            left.put(st);
+        }
+        return out + "Stopped at step " + (at + 1) + " of " + n + ". The steps left, from that one on, for you to do "
+                + "yourself (read_screen first: the screen may need another way than the routine's):\n" + left;
+    }
+
+    /** null once what's at x, y is the app's (waiting up to ms for it), else the name of the app in front. */
+    private String awaitAt(String pkg, int x, int y, long ms) throws InterruptedException {
+        long end = android.os.SystemClock.elapsedRealtime() + ms;
+        while (true) {
+            AccessibilityNodeInfo at = Guard.nodeAt(windows(), x, y);
+            if (at != null && pkg.contentEquals(String.valueOf(at.getPackageName()))) return null;
+            if (android.os.SystemClock.elapsedRealtime() > end || stoppedNow() != null) {
+                String f = frontName();
+                return f == null ? "another app" : f;
+            }
+            Thread.sleep(250);
+        }
+    }
+
+    /** null once the app is in front (waiting up to ms for it), else the name of the app that is. */
+    private String awaitFront(String pkg, long ms) throws InterruptedException {
+        long end = android.os.SystemClock.elapsedRealtime() + ms;
+        while (true) {
+            if (pkg.equals(frontPkg())) return null;
+            if (android.os.SystemClock.elapsedRealtime() > end || stoppedNow() != null) {
+                String f = frontName();
+                return f == null ? "another app" : f;
+            }
+            Thread.sleep(250);
+        }
+    }
+
+    private String appLabel(String pkg) {
+        try {
+            PackageManager pm = svc.getPackageManager();
+            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
+        } catch (Exception e) {
+            return pkg;
+        }
+    }
+
+    /**
+     * A routine step's target, as it was when the routine was saved: its text (or view id), the same one of several
+     * when several say it ("nth" of "of"). Waits up to 6 s for it to show up, as the screen may still be on its way;
+     * no match, or more matches than then, is a failure: a routine doesn't guess.
+     */
+    private JSONObject routineTarget(JSONObject st, String key) throws Exception {
+        JSONObject a = new JSONObject();
+        String q = st.optString(key).trim(), id = st.optString("id");
+        if (q.isEmpty() && id.isEmpty()) {
+            if (st.has("x") && st.has("y")) a.put("x", st.getInt("x")).put("y", st.getInt("y"));
+            return a;
+        }
+        int of = Math.max(1, st.optInt("of", 1)), nth = st.optInt("nth", 0);
+        String app = st.optString("app");
+        JSONArray atJ = st.optJSONArray("at");
+        int[] at = atJ != null && atJ.length() == 2 ? new int[]{atJ.optInt(0), atJ.optInt(1)} : null;
+        long end = android.os.SystemClock.elapsedRealtime() + 6000;
+        Rect last = null;
+        while (true) {
+            List<AccessibilityNodeInfo> found = q.isEmpty() ? byId(id) : findAll(q);
+            if (found.isEmpty() && !q.isEmpty()) {
+                AccessibilityNodeInfo near = findText(q); // only a longer text with it in: still the one, when it's alone
+                if (near != null) found = Collections.singletonList(near);
+            }
+            if (!app.isEmpty()) { // in the app it was in when saved (a dialog of the system's is its own app)
+                List<AccessibilityNodeInfo> mine = new ArrayList<>();
+                for (AccessibilityNodeInfo f : found) if (app.contentEquals(String.valueOf(f.getPackageName()))) mine.add(f);
+                found = mine;
+            }
+            AccessibilityNodeInfo pick = found.size() == of && nth < of ? found.get(nth) : null;
+            if (pick == null && !found.isEmpty() && at != null) pick = nearest(found, at); // the one where it was
+            if (pick != null) {
+                Rect r = new Rect();
+                pick.getBoundsInScreen(r);
+                // the same place twice in a row: not the screen on its way out, nor something still sliding in
+                if (r.equals(last)) return a.put("x", r.centerX()).put("y", r.centerY()).put("found", q.isEmpty() ? id : q);
+                last = r;
+            } else last = null;
+            if (android.os.SystemClock.elapsedRealtime() > end || stoppedNow() != null) {
+                String what = q.isEmpty() ? "the element " + id : "\"" + q + "\"";
+                String front = frontPkg();
+                if (found.isEmpty() && !app.isEmpty() && front != null && !app.equals(front))
+                    throw new IllegalArgumentException(appLabel(app) + " should be in front for this step, but " + frontName() + " is");
+                throw new IllegalArgumentException(found.isEmpty() ? "nothing on the screen says " + what
+                        : found.size() + " things on the screen say " + what + " (" + of + " when the routine was saved), "
+                        + "so Buddy can't tell which one to " + ("target".equals(key) ? "type in" : "tap"));
+            }
+            Thread.sleep(300);
+        }
+    }
+
+    /**
+     * Of several that say the same, the one where the routine's was when saved: clearly the nearest (within a tenth
+     * of the screen, and the next one at least twice as far), else null.
+     */
+    private AccessibilityNodeInfo nearest(List<AccessibilityNodeInfo> found, int[] at) {
+        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        double near = Math.hypot(dm.widthPixels, dm.heightPixels) / 10, best = Double.MAX_VALUE, second = Double.MAX_VALUE;
+        AccessibilityNodeInfo pick = null;
+        Rect r = new Rect();
+        for (AccessibilityNodeInfo f : found) {
+            f.getBoundsInScreen(r);
+            double d = Math.hypot(r.centerX() - at[0], r.centerY() - at[1]);
+            if (d < best) {
+                second = best;
+                best = d;
+                pick = f;
+            } else if (d < second) second = d;
+        }
+        return best <= near && second >= 2 * Math.max(best, 1) ? pick : null;
+    }
+
+    /** Every visible element whose text, description or hint is exactly q (not Buddy's own), in screen order. */
+    private List<AccessibilityNodeInfo> findAll(String q) {
+        String want = q.trim().toLowerCase(Locale.ROOT);
+        List<AccessibilityNodeInfo> out = new ArrayList<>();
+        if (want.isEmpty()) return out;
+        for (AccessibilityWindowInfo w : windows()) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION && w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
+            allIn(root, want, out, 0);
+        }
+        // a button whose label is inside it ("Stopwatch" on the tab and on its text) is one thing, not two
+        List<AccessibilityNodeInfo> outer = new ArrayList<>();
+        for (AccessibilityNodeInfo n : out) {
+            boolean inside = false;
+            AccessibilityNodeInfo p = n.getParent();
+            for (int i = 0; p != null && i < 8 && !inside; i++, p = p.getParent()) inside = out.contains(p);
+            if (!inside) outer.add(n);
+        }
+        return outer;
+    }
+
+    private void allIn(AccessibilityNodeInfo n, String want, List<AccessibilityNodeInfo> out, int depth) {
+        if (n == null || depth > 80 || out.size() > 50 || !n.isVisibleToUser()) return;
+        for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription(), n.isEditable() ? n.getHintText() : null}) {
+            if (!empty(c) && c.toString().trim().toLowerCase(Locale.ROOT).equals(want)) {
+                out.add(n);
+                break;
+            }
+        }
+        for (int i = 0; i < n.getChildCount(); i++) allIn(n.getChild(i), want, out, depth + 1);
+    }
+
+    private List<AccessibilityNodeInfo> byId(String id) {
+        List<AccessibilityNodeInfo> out = new ArrayList<>();
+        for (AccessibilityWindowInfo w : windows()) {
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
+            for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByViewId(id)) if (n.isVisibleToUser()) out.add(n);
+        }
+        return out;
+    }
+
+    /** The phone actions a routine can repeat: noted as they go through (see noteStep). */
+    private static final java.util.Set<String> NOTED = new java.util.HashSet<>(java.util.Arrays.asList(
+            "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "wait_for", "find", "wait"));
+
+    /**
+     * An action that went through, noted for this chat in routine form (Routines.noted): what it touched by its text
+     * and the app it was in, never an element id. In memory only, and never for an incognito chat.
+     */
+    private void noteStep(String tool, JSONObject a, String result) {
+        try {
+            String chat = McpServer.CALLER_CHAT.get();
+            Sessions.Session ses = chat == null ? null : ChatHub.get(svc).sessions.find(chat);
+            if (ses != null && ses.incognito) return;
+            AccessibilityNodeInfo n = REC_NODE.get();
+            REC_NODE.remove();
+            String res = result == null ? "" : result.trim();
+            JSONObject st;
+            switch (tool) {
+                case "tap":
+                case "long_press":
+                    if (!res.startsWith("Tapped") && !res.startsWith("Long-pressed") && !res.startsWith("Clicked")) return;
+                    st = new JSONObject().put("action", tool);
+                    if (n == null || (a.has("x") && a.has("y") && !a.has("found") && !aimedAt(n, a.optInt("x"), a.optInt("y")))) {
+                        // a point on a map, a picture or a game: the point it was, in the app it was in
+                        st.put("x", a.optInt("x")).put("y", a.optInt("y"));
+                        if (n != null && n.getPackageName() != null) st.put("app", n.getPackageName().toString());
+                    } else describe(n, st);
+                    break;
+                case "type_text":
+                    if (!res.startsWith("Typed") || res.contains("Not sent")) return;
+                    st = new JSONObject().put("action", "type").put("text", a.optString("text"));
+                    if (n != null) {
+                        String field = fieldName(n);
+                        if (field != null) st.put("target", field);
+                        if (n.getPackageName() != null) st.put("app", n.getPackageName().toString());
+                    }
+                    if (a.optBoolean("submit") && res.contains("Pressed enter")) st.put("submit", true);
+                    if (a.optBoolean("append")) st.put("append", true);
+                    break;
+                case "scroll":
+                    if (!res.startsWith("Scrolled")) return;
+                    st = new JSONObject().put("action", "scroll").put("direction", a.optString("direction", "down"));
+                    putFront(st);
+                    break;
+                case "swipe":
+                    if (!res.startsWith("Swiped")) return;
+                    st = new JSONObject().put("action", "swipe").put("x1", a.optInt("x1")).put("y1", a.optInt("y1"))
+                            .put("x2", a.optInt("x2")).put("y2", a.optInt("y2"));
+                    if (a.has("duration_ms")) st.put("duration_ms", a.optLong("duration_ms"));
+                    putFront(st);
+                    break;
+                case "press":
+                    if (!res.startsWith("Pressed")) return;
+                    st = new JSONObject().put("action", "press").put("button", a.optString("button"));
+                    break;
+                case "open_app": {
+                    if (!res.startsWith("Opened")) return;
+                    // the package: a dotted name in parentheses, the last one ("Maps (Go) (com.google…)" has two)
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\(([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)\\)").matcher(res);
+                    String pkg = null;
+                    while (m.find()) pkg = m.group(1);
+                    st = new JSONObject().put("action", "open_app").put("app", pkg != null ? pkg : a.optString("app"));
+                    break;
+                }
+                case "open_url":
+                    if (!res.startsWith("Opened")) return;
+                    st = new JSONObject().put("action", "open_url").put("url", a.optString("url"));
+                    break;
+                case "wait_for":
+                case "find":
+                    if (!res.startsWith("OK") && !res.startsWith("FOUND")) return;
+                    st = new JSONObject(a.toString()).put("action", tool);
+                    st.remove("element");
+                    break;
+                case "wait":
+                    st = new JSONObject().put("action", "wait").put("ms", a.optLong("ms", 1000));
+                    break;
+                default:
+                    return;
+            }
+            Routines.note(noteKey(), st);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** A tap at x, y was meant for this element: near its middle, and it isn't a big area (a map, a page, a game). */
+    private boolean aimedAt(AccessibilityNodeInfo n, int x, int y) {
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        if ((long) r.width() * r.height() > (long) dm.widthPixels * dm.heightPixels / 6) return false;
+        int slackX = Math.max(dp(24), r.width() / 4), slackY = Math.max(dp(24), r.height() / 4);
+        return Math.abs(x - r.centerX()) <= slackX && Math.abs(y - r.centerY()) <= slackY;
+    }
+
+    private int dp(int v) {
+        return Math.round(v * svc.getResources().getDisplayMetrics().density);
+    }
+
+    private void putFront(JSONObject st) throws JSONException {
+        String pkg = frontPkg();
+        if (pkg != null) st.put("app", pkg);
+    }
+
+    /**
+     * How a routine finds this element again: its own text or description, else the first text inside it, with
+     * which of several it is when several say the same; else its view id; else its place on the screen.
+     */
+    private void describe(AccessibilityNodeInfo n, JSONObject st) throws JSONException {
+        if (n.getPackageName() != null) st.put("app", n.getPackageName().toString());
+        AccessibilityNodeInfo named = n;
+        String text = ownText(n);
+        // no text of its own (an icon): the button it's part of ("Timer" on the tab), else a text inside
+        for (AccessibilityNodeInfo p = n.getParent(); text == null && p != null && named == n; p = p.getParent()) {
+            if (ownText(p) != null && (p.isClickable() || p.isLongClickable())) {
+                named = p;
+                text = ownText(p);
+            }
+            if (p.isClickable()) break; // (not past the button itself)
+        }
+        if (text == null) {
+            named = textBelow(n, 0);
+            text = named == null ? null : ownText(named);
+        }
+        if (text != null) {
+            st.put("text", text);
+            Rect at = new Rect();
+            n.getBoundsInScreen(at);
+            st.put("at", new JSONArray().put(at.centerX()).put(at.centerY())); // to tell look-alikes apart
+            List<AccessibilityNodeInfo> all = findAll(text);
+            int nth = all.indexOf(named);
+            if (nth < 0) { // the label was inside a match (deduped): the match it's in
+                for (int i = 0; i < all.size() && nth < 0; i++) {
+                    AccessibilityNodeInfo p = named.getParent();
+                    for (int k = 0; p != null && k < 8; k++, p = p.getParent()) if (p.equals(all.get(i))) { nth = i; break; }
+                }
+            }
+            if (all.size() > 1 && nth >= 0) st.put("nth", nth).put("of", all.size());
+            return;
+        }
+        String id = n.getViewIdResourceName();
+        if (id != null && !id.isEmpty()) {
+            st.put("id", id);
+            Rect at = new Rect();
+            n.getBoundsInScreen(at);
+            st.put("at", new JSONArray().put(at.centerX()).put(at.centerY()));
+            List<AccessibilityNodeInfo> all = byId(id);
+            int nth = all.indexOf(n);
+            if (all.size() > 1 && nth >= 0) st.put("nth", nth).put("of", all.size());
+            return;
+        }
+        Rect r = new Rect();
+        n.getBoundsInScreen(r);
+        st.put("x", r.centerX()).put("y", r.centerY());
+    }
+
+    /** A short text of the element's own, or null. */
+    private static String ownText(AccessibilityNodeInfo n) {
+        // a text field by its hint or description, never by what's typed in it
+        for (CharSequence c : n.isEditable() ? new CharSequence[]{n.getHintText(), n.getContentDescription()}
+                : new CharSequence[]{n.getText(), n.getContentDescription()}) {
+            if (empty(c)) continue;
+            String t = c.toString().trim();
+            if (!t.isEmpty() && t.length() <= 80 && t.indexOf('\n') < 0) return t;
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo textBelow(AccessibilityNodeInfo n, int depth) {
+        if (n == null || depth > 4) return null;
+        for (int i = 0; i < n.getChildCount(); i++) {
+            AccessibilityNodeInfo ch = n.getChild(i);
+            if (ch == null || !ch.isVisibleToUser()) continue;
+            if (ownText(ch) != null) return ch;
+            AccessibilityNodeInfo deeper = textBelow(ch, depth + 1);
+            if (deeper != null) return deeper;
+        }
+        return null;
+    }
+
+    /** A text field's name for a routine: its hint, else its description (never what's typed in it). */
+    private static String fieldName(AccessibilityNodeInfo n) {
+        for (CharSequence c : new CharSequence[]{n.getHintText(), n.getContentDescription()}) {
+            if (empty(c)) continue;
+            String t = c.toString().trim();
+            if (!t.isEmpty() && t.length() <= 80 && t.indexOf('\n') < 0) return t;
+        }
+        return null;
     }
 
     /** collect: scrolls and gathers the text that comes into view, until nothing new does. */
@@ -1793,6 +2560,7 @@ final class Tools {
         String label = Guard.buttonLabel(n != null ? n : hit);
         svc.showActivity(label == null ? svc.getString(R.string.activity_tapping_plain)
                 : svc.getString(R.string.activity_tapping, label), pictureKey());
+        REC_NODE.set(n != null ? n : hit);
         Stroke p = new Stroke();
         p.moveTo(x, y);
         String note = otherButtonNote(n, hit);
@@ -1965,12 +2733,21 @@ final class Tools {
     }
 
     /**
+     * An approval card. One about money (a money app in front, or paying, buying, ordering in what it's for) is
+     * answered on the phone only, never from a paired browser (see WebDevices). bypass (020): the caller saw no money
+     * or secret in this step (see Bypass), so a Bypass chat may skip the card; a money app in front still keeps it.
+     */
+    private String ask(String summary, boolean canAuto, String what, boolean bypass) throws InterruptedException {
+        String pkg = frontPkg();
+        boolean money = (pkg != null && Guard.moneyApp(svc, pkg)) || WebDevices.money(what) || WebDevices.money(summary);
+        return money ? WebDevices.askOnPhone(svc, summary, canAuto) : svc.askConfirm(summary, canAuto, bypass);
+    }
+
+    /**
      * A risky action needs the user's OK: the agent's confirm just before, or a card now. what: the action in English,
      * for the agent; card: the same action on the card, in the user's language, given the app's name (or null).
      * send: it sends a message, which a notification rule's countdown may approve. byRule: the chat's run rule covers
      * it (see Guard.runRule): it goes ahead without a card, and the chat says so.
-     */
-    /**
      * otherRisk: a risky button that doesn't send, which an approval given only for sending doesn't cover. money (020):
      * the caller saw money or a secret in this step (see Bypass), so a Bypass chat still gets the card.
      */
@@ -1987,7 +2764,7 @@ final class Tools {
                 : svc.getString(R.string.tools_card_detail, card.apply(app), detail.contains("\n") || detail.startsWith("“")
                 ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
         CARD_SHOWN.set(true);
-        String answer = svc.askConfirm(summary, send, !money && !Guard.moneyApp(svc, frontPkg()) && !Bypass.secretOrMoney(summary));
+        String answer = ask(summary, send, what, !money && !Bypass.secretOrMoney(summary));
         if (answer.startsWith("APPROVED")) return null;
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
         return "BLOCKED by Buddy's safety rule: the user did not approve “" + what + "”. Don't retry it; "
@@ -2063,6 +2840,7 @@ final class Tools {
                     + "with this field in highlight so they enter it themselves, then go on.";
         }
         firstUse(str(target.getPackageName()));
+        REC_NODE.set(target);
         if (!target.isFocused()) target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         String value = text;
         CharSequence cur = target.isShowingHintText() ? null : target.getText();
@@ -2425,11 +3203,18 @@ final class Tools {
             return "BLOCKED: agents can't open Buddy itself. Only the user uses Buddy's screens.";
         Intent launch = pm.getLaunchIntentForPackage(best);
         if (launch == null) return "App " + bestLabel + " cannot be launched.";
+        // a team whose members take turns in an app: this one waits while another member has it
+        String taken = Team.takeApp(svc, McpServer.CALLER_CHAT.get(), best);
+        if (taken != null) return taken;
         if (background()) {
-            if (launch.getComponent() == null) return "App " + bestLabel + " cannot be launched.";
+            if (launch.getComponent() == null) {
+                Team.releaseApp(McpServer.CALLER_CHAT.get(), best); // (not opened: free for the others)
+                return "App " + bestLabel + " cannot be launched.";
+            }
             try {
                 Background.call(svc, "start\t" + screenKey() + "\t" + launch.getComponent().flattenToString());
             } catch (java.io.IOException e) {
+                Team.releaseApp(McpServer.CALLER_CHAT.get(), best);
                 return "Could not open " + bestLabel + " in the background: " + e.getMessage();
             }
             Thread.sleep(1500);
@@ -2451,12 +3236,54 @@ final class Tools {
 
     /** Is an installer / Play Protect dialog what the user is looking at? */
     private boolean installerOnScreen() {
+        return installerOnScreen(false);
+    }
+
+    /** When an installer was last opened: Play's windows count as part of it only for a while after. */
+    static volatile long installerOpenedAt;
+    /** The app that installer is for. */
+    private static volatile String pendingPkg;
+
+    /** An installer opens now for this APK file (install_apk, Buddy's own update). */
+    static void installerOpened(android.content.Context c, java.io.File apk) {
+        installerOpenedAt = System.currentTimeMillis();
+        android.content.pm.PackageInfo pi = c.getPackageManager().getPackageArchiveInfo(apk.getPath(), 0);
+        pendingPkg = pi == null ? null : pi.packageName;
+    }
+
+    /**
+     * The installer Buddy opened still waits for the user: recent, and its app not installed since (by the time of the
+     * install, not the version: a rebuild often keeps its versionCode).
+     */
+    private boolean installPending() {
+        String p = pendingPkg;
+        if (p == null || System.currentTimeMillis() - installerOpenedAt > 10 * 60_000) return false;
+        try {
+            return svc.getPackageManager().getPackageInfo(p, 0).lastUpdateTime < installerOpenedAt;
+        } catch (PackageManager.NameNotFoundException e) {
+            return true;
+        }
+    }
+
+    /** unreadable: an app window in front that can't be read counts too (for waiting; not for refusing a second one). */
+    private boolean installerOnScreen(boolean unreadable) {
+        // Play services, the Play Store and unreadable windows are the installer's only just after one was opened
+        // (Play Protect's scan, the update screen); otherwise a sign-in sheet or the Store itself blocked installs
+        boolean recent = System.currentTimeMillis() - installerOpenedAt < 10 * 60_000;
+        unreadable &= recent;
         // on the user's real screen, where installers always open (Background.startOnUserScreen)
         for (AccessibilityWindowInfo w : svc.getWindows()) {
             AccessibilityNodeInfo r = w.getRoot();
+            // an app window in front that can't be read: the installer was one (its update screen for Buddy itself
+            // hid its content), and wait_for_install gave up on it after 12 s while the user was about to tap Update
+            if (unreadable && (r == null || r.getPackageName() == null) && w.isActive()
+                    && w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) return true;
             if (r == null || r.getPackageName() == null) continue;
             String p = r.getPackageName().toString();
-            if (p.contains("packageinstaller") || p.equals("com.android.vending")) return true;
+            if (p.contains("packageinstaller") || (recent && p.equals("com.android.vending"))) return true;
+            // Play Protect's scan ("This app looks safe", Install / Don't install) comes from Play services, not the
+            // installer: unseen, the agent was told the installer was gone, opened it again, and two stacked up
+            if (recent && p.equals("com.google.android.gms")) return true;
             if (w.getType() == AccessibilityWindowInfo.TYPE_SYSTEM && w.getTitle() != null
                     && w.getTitle().toString().toLowerCase(Locale.ROOT).contains("install")) return true;
             if ("android".equals(p) && w.isActive()) return true; // "Open with" chooser
@@ -2473,6 +3300,31 @@ final class Tools {
         return false;
     }
 
+    /**
+     * Android's install dialog closes on a touch outside it: a finger already on the screen when it appeared closed
+     * it 0.09 s later, unseen (logcat, 2026-12-03: PackageInstallerActivity resumed, input_interaction, finished),
+     * and only a buzz was left. Gone within 0.7 s of showing, with its app not installed: opened again, once. (Not
+     * longer: a person reading it and tapping Cancel takes more than that, and Cancel must stay a no.)
+     */
+    private void reopenIfTouchedAway(final Intent open) {
+        new Thread(() -> {
+            long start = System.currentTimeMillis(), seen = 0;
+            try {
+                while (System.currentTimeMillis() - start < 6000) {
+                    boolean on = installerOnScreen(true);
+                    long now = System.currentTimeMillis();
+                    if (on && seen == 0) seen = now;
+                    if (!on && seen > 0) {
+                        if (now - seen < 700 && installPending()) Background.startOnUserScreen(svc, open);
+                        return;
+                    }
+                    Thread.sleep(100);
+                }
+            } catch (Exception ignored) {
+            }
+        }, "installer-guard").start();
+    }
+
     private String waitForInstall(String pkg, long minVersion, int timeoutS) throws InterruptedException {
         long before = installedVersion(pkg);
         long need = minVersion > 0 ? minVersion : (before < 0 ? 0 : before + 1);
@@ -2485,7 +3337,7 @@ final class Tools {
                 svc.showStatus(svc.getString(R.string.tools_status_installed));
                 return "Installed " + pkg + " (versionCode " + v + "). The user confirmed the install.";
             }
-            if (installerOnScreen()) lastSeen = System.currentTimeMillis();
+            if (installerOnScreen(true)) lastSeen = System.currentTimeMillis();
             else if (System.currentTimeMillis() - lastSeen > 12000) {
                 return "Not installed yet, and the installer is no longer on screen (the user may have closed it or "
                         + "switched apps). Call install_apk again, then wait_for_install again.";
@@ -2507,51 +3359,149 @@ final class Tools {
                     + "Settings (it also covers sessions outside Buddy's chats, like this one), wait until they say it's "
                     + "done, then call install_apk again.";
         }
-        java.io.File out = FilesProvider.newApk(svc.getCacheDir()); // this attempt's own file (the installer opens it later)
-        boolean opened = false;
+        // (one installer at a time: a second on top of a waiting one, or of Play Protect's scan, left two dialogs;
+        // checked before the copy: the waiting installer reads that very file)
+        // (only Buddy's own installer still waiting for its app: a finished one's "App installed" screen, a chooser or
+        // the Play Store left open don't stop a new install)
+        // the user chose installs without Android's dialog, and the helper runs: Buddy's own card, then the helper
+        if (path != null && path.startsWith("/") && quietInstalls()) {
+            String done = installQuietly(java.util.Collections.singletonList(path), false);
+            if (done != null) return done;
+        }
+        if (installPending() && installerOnScreen()) return "The installer is still open on the user's screen (or Play Protect is checking "
+                + "the app): nothing new was opened. Call wait_for_install and let the user finish it there.";
+        java.io.File out = FilesProvider.apkFile(svc);
+        if (path != null && path.matches("http://(127\\.0\\.0\\.1|localhost):\\d+/.*")) {
+            // only from this phone: another app (e.g. Termux) serving an APK it built
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(path).openConnection();
+            c.setConnectTimeout(5000);
+            c.setReadTimeout(30000);
+            try (java.io.InputStream in = c.getInputStream(); java.io.OutputStream o = new java.io.FileOutputStream(out)) {
+                copy(in, o);
+            } catch (java.io.IOException e) {
+                return "Couldn't download " + path + ": " + e.getMessage();
+            } finally {
+                c.disconnect();
+            }
+            if (out.length() < 4) return "No APK at " + path + ".";
+        } else {
+            if (path == null || !path.startsWith("/") || !path.endsWith(".apk")) return "Give the full path of an .apk file.";
+            java.io.File root = Linux.root(svc).getCanonicalFile();
+            java.io.File f = new java.io.File(root, path.substring(1)).getCanonicalFile();
+            if (!f.getPath().startsWith(root.getPath() + "/") || !f.isFile()) return "No APK at " + path + ".";
+            try (java.io.InputStream in = new java.io.FileInputStream(f); java.io.OutputStream o = new java.io.FileOutputStream(out)) {
+                copy(in, o);
+            }
+        }
+        if (!Flavor.FDROID) { // Buddy's own APK goes through update_buddy, which shows the user a card first
+            android.content.pm.PackageInfo pi = svc.getPackageManager().getPackageArchiveInfo(out.getPath(), 0);
+            if (pi == null) return "Android can't read that file as an app, so it wasn't opened.";
+            if (svc.getPackageName().equals(pi.packageName)) {
+                return "That's Buddy itself: use update_buddy with install=true (the user approves it on a card).";
+            }
+        }
+        if (!svc.getPackageManager().canRequestPackageInstalls()) {
+            Background.startOnUserScreen(svc, new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:" + svc.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return "Buddy isn't allowed to install apps yet. Android's settings page for that is open now: ask the user to "
+                    + "turn on 'Allow from this source' for Buddy, wait until they say it's done, then call install_apk again.";
+        }
+        installerOpened(svc, out);
+        // CLEAR_TASK: the last install's installer stays in Recents with this same intent (same file, same URI), and
+        // NEW_TASK alone brought that finished one back instead of opening the new one: nothing showed until a
+        // second or third try (seen in dumpsys activity recents)
+        Intent open = new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(FilesProvider.apkUri(), "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK
+                        | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        Background.startOnUserScreen(svc, open);
+        reopenIfTouchedAway(open);
+        return "The installer is open. The user must tap Install/Update and confirm (you can't). Call wait_for_install now.";
+    }
+
+    /** Installs go through background mode's helper, with Buddy's card in place of Android's dialog (the user's switch). */
+    private boolean quietInstalls() {
+        return !ruleRun() && Prefs.quietInstall(svc) && Background.setUp(svc) && Background.alive(svc);
+    }
+
+    /**
+     * install_apk without Android's installer: one card names every app (what the APK itself says it is: its name,
+     * its package, its version), and after the user's yes the helper installs them as the shell user. Only files in
+     * Buddy's Linux, never Buddy itself, never in a notification rule's run.
+     */
+    private String installQuietly(List<String> paths, boolean several) throws Exception {
+        String chat = McpServer.CALLER_CHAT.get();
+        if (!ChatHub.get(svc).devFor(chat)) return "Installing apps needs Linux tools in this chat. Ask the user to turn them on, "
+                + "wait until they say it's done, then call install_apk again.";
+        if (!quietInstalls()) {
+            if (!several) return null; // (the helper went meanwhile: Android's installer, as without the switch)
+            return "Several apps at once install only without Android's dialog, and that isn't available now: the user "
+                    + "turns it on in Settings → Background mode → Install apps without Android's dialog, and background "
+                    + "mode's helper has to be running. Call install_apk with one path at a time instead: Android's "
+                    + "installer opens for each, and the user taps Install.";
+        }
+        if (paths.size() > 20) return "At most 20 apps at a time.";
+        PackageManager pm = svc.getPackageManager();
+        java.io.File root = Linux.root(svc).getCanonicalFile();
+        List<java.io.File> files = new ArrayList<>();
+        List<String> names = new ArrayList<>();
+        StringBuilder lines = new StringBuilder();
+        // Each file is copied out of Buddy's Linux first, and the card and the install both go by that copy: read
+        // where the agent can still write, the file could be another one by the time the user has said yes
+        java.io.File hold = new java.io.File(svc.getCacheDir(), "install-" + System.nanoTime());
         try {
-            if (path != null && path.matches("http://(127\\.0\\.0\\.1|localhost):\\d+/.*")) {
-                // only from this phone: another app (e.g. Termux) serving an APK it built
-                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(path).openConnection();
-                c.setConnectTimeout(5000);
-                c.setReadTimeout(30000);
-                try (java.io.InputStream in = c.getInputStream(); java.io.OutputStream o = new java.io.FileOutputStream(out)) {
-                    copy(in, o);
-                } catch (java.io.IOException e) {
-                    return "Couldn't download " + path + ": " + e.getMessage();
-                } finally {
-                    c.disconnect();
-                }
-                if (out.length() < 4) return "No APK at " + path + ".";
-            } else {
-                if (path == null || !path.startsWith("/") || !path.endsWith(".apk")) return "Give the full path of an .apk file.";
-                java.io.File root = Linux.root(svc).getCanonicalFile();
-                java.io.File f = new java.io.File(root, path.substring(1)).getCanonicalFile();
-                if (!f.getPath().startsWith(root.getPath() + "/") || !f.isFile()) return "No APK at " + path + ".";
-                try (java.io.InputStream in = new java.io.FileInputStream(f); java.io.OutputStream o = new java.io.FileOutputStream(out)) {
+            if (!hold.mkdirs()) return "Buddy couldn't make room for a copy of the app. Nothing was installed.";
+            for (String path : paths) {
+                if (path == null || !path.startsWith("/") || !path.endsWith(".apk")) return "Give the full path of each .apk file in Buddy's Linux.";
+                java.io.File src = new java.io.File(root, path.substring(1)).getCanonicalFile();
+                if (!src.getPath().startsWith(root.getPath() + "/") || !src.isFile()) return "No APK at " + path + ".";
+                java.io.File f = new java.io.File(hold, files.size() + ".apk");
+                try (java.io.InputStream in = new java.io.FileInputStream(src); java.io.OutputStream o = new java.io.FileOutputStream(f)) {
                     copy(in, o);
                 }
-            }
-            if (!Flavor.FDROID) { // Buddy's own APK goes through update_buddy, which shows the user a card first
-                android.content.pm.PackageInfo pi = svc.getPackageManager().getPackageArchiveInfo(out.getPath(), 0);
-                if (pi == null) return "Android can't read that file as an app, so it wasn't opened.";
+                android.content.pm.PackageInfo pi = pm.getPackageArchiveInfo(f.getPath(), 0);
+                if (pi == null || pi.applicationInfo == null) return path + " isn't an app Android can read. Nothing was installed.";
                 if (svc.getPackageName().equals(pi.packageName)) {
-                    return "That's Buddy itself: use update_buddy with install=true (the user approves it on a card).";
+                    return "That is Buddy itself, which isn't installed this way: its updates come with update_buddy. Nothing was installed.";
+                }
+                pi.applicationInfo.sourceDir = pi.applicationInfo.publicSourceDir = f.getPath();
+                // (the app's own words, written by whoever built it: one line each, and short)
+                String label = Untrusted.line(String.valueOf(pi.applicationInfo.loadLabel(pm)));
+                if (label.length() > 40) label = label.substring(0, 40) + "…";
+                String version = Untrusted.line(pi.versionName == null ? "" : pi.versionName);
+                if (version.length() > 20) version = version.substring(0, 20) + "…";
+                boolean has;
+                try {
+                    pm.getPackageInfo(pi.packageName, 0);
+                    has = true;
+                } catch (PackageManager.NameNotFoundException e) {
+                    has = false;
+                }
+                files.add(f);
+                names.add(label + " (" + pi.packageName + ")");
+                lines.append("• ").append(label).append(" · ").append(pi.packageName).append(" · ").append(version)
+                        .append(has ? " · " + svc.getString(R.string.update_action) : "").append('\n');
+            }
+            String answer = svc.askConfirm(svc.getString(R.string.tools_card_install, lines.toString().trim()), false);
+            if (!answer.startsWith("APPROVED")) return "Not installed. " + answer;
+            StringBuilder out = new StringBuilder();
+            boolean any = false;
+            for (int i = 0; i < files.size(); i++) {
+                String[] r = Background.install(svc, files.get(i));
+                if (r == null) {
+                    out.append("Not installed: ").append(names.get(i)).append(": background mode's helper didn't answer.\n");
+                } else if ("1".equals(r[0])) {
+                    any = true;
+                    out.append("Installed: ").append(names.get(i)).append(".\n");
+                } else {
+                    out.append("Not installed: ").append(names.get(i)).append(": ").append(r[1]).append('\n');
                 }
             }
-            if (!svc.getPackageManager().canRequestPackageInstalls()) {
-                Background.startOnUserScreen(svc, new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        android.net.Uri.parse("package:" + svc.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                return "Buddy isn't allowed to install apps yet. Android's settings page for that is open now: ask the user to "
-                        + "turn on 'Allow from this source' for Buddy, wait until they say it's done, then call install_apk again.";
-            }
-            Background.startOnUserScreen(svc, new Intent(Intent.ACTION_VIEW)
-                    .setDataAndType(FilesProvider.apkUri(out), "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION));
-            opened = true;
-            return "The installer is open. The user must tap Install/Update and confirm (you can't). Call wait_for_install now.";
+            return out.toString().trim() + (any ? "\nNo wait_for_install is needed. open_app starts one." : "");
         } finally {
-            if (!opened) out.delete(); // a file the installer will open later is left as it is
+            java.io.File[] left = hold.listFiles();
+            if (left != null) for (java.io.File f : left) f.delete();
+            hold.delete();
         }
     }
 
@@ -2573,14 +3523,15 @@ final class Tools {
         String res;
         svc.installWaits++; // the install can wait for a late installer: the user's touches aren't a takeover
         try {
-            res = Updates.install(svc, r, this::installerShown);
+            res = Updates.install(svc, r);
         } catch (RuntimeException e) {
             res = "Couldn't open Android's installer (" + e.getMessage() + "), so it isn't on screen. The user can tap "
                     + "buddy.apk on the release page below, then Update.";
         } finally {
             svc.installWaits--;
         }
-        return Updates.afterInstall(res, r.version);
+        // the installer opens a moment after the start; if Buddy can't see it, the agent is told so, and what to tap
+        return Updates.afterInstall(res, r.version, Updates.OPENED.equals(res) && Updates.appears(this::installerShown, 8000));
     }
 
     private static void copy(java.io.InputStream in, java.io.OutputStream o) throws java.io.IOException {
@@ -2650,7 +3601,10 @@ final class Tools {
                 public void onSuccess(AccessibilityService.ScreenshotResult r) {
                     try {
                         Bitmap hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
-                        if (hw != null) shot.set(hw.copy(Bitmap.Config.ARGB_8888, false));
+                        if (hw != null) {
+                            shot.set(hw.copy(Bitmap.Config.ARGB_8888, false));
+                            hw.recycle();
+                        }
                         r.getHardwareBuffer().close();
                     } catch (Exception e) {
                         error.set(String.valueOf(e.getMessage()));
@@ -2674,7 +3628,11 @@ final class Tools {
         return picture(full);
     }
 
-    /** A screenshot as the tool's answer: scaled down, with how to turn its coordinates into the screen's. */
+    /**
+     * A screenshot as the tool's answer: scaled down, with how to turn its coordinates into the screen's. full is let go
+     * here at once (10 MB a screen): left to the garbage collector, a run of screenshots added up, and a phone's memory
+     * manager ended Buddy for it.
+     */
     private JSONObject picture(Bitmap full) throws JSONException {
         float scale = Math.min(1f, (float) SCREENSHOT_SHORT_SIDE / Math.min(full.getWidth(), full.getHeight()));
         Bitmap small = scale < 1f
@@ -2685,6 +3643,8 @@ final class Tools {
         String note = String.format(Locale.ROOT,
                 "Screenshot %dx%d (screen is %dx%d). To tap something you see, multiply image coordinates by %.3f.",
                 small.getWidth(), small.getHeight(), full.getWidth(), full.getHeight(), 1f / scale);
+        if (small != full) small.recycle();
+        full.recycle();
         return new JSONObject().put("content", new JSONArray()
                 .put(new JSONObject().put("type", "image").put("mimeType", "image/jpeg")
                         .put("data", Base64.encodeToString(jpg.toByteArray(), Base64.NO_WRAP)))

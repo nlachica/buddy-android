@@ -125,12 +125,6 @@ public final class Updates extends BroadcastReceiver {
 
     /** Result of {@link #install}: the installer is open, or Android's "allow installs" page is (then try again). */
     static final String OPENED = "opened", NEEDS_PERMISSION = "permission";
-    /**
-     * Only from {@link #openChecked} (the agent path): the installer came up on the second start / it never showed, so
-     * a "ready to install" notification waits for the user's tap / it never showed and notifications are off.
-     */
-    static final String OPENED_RETRY = "opened_retry", NOTIFIED = "notified", NOT_SHOWN = "not_shown";
-
     /** Android's own installer (Google's and Samsung's): the only window that counts as "the installer is open". */
     static boolean installerPkg(CharSequence pkg) {
         return pkg != null && pkg.toString().contains("packageinstaller");
@@ -152,44 +146,20 @@ public final class Updates extends BroadcastReceiver {
         return true;
     }
 
-    /**
-     * Starts the installer and checks it shows (within waitMs); if not, starts it once more; if still not, fallback
-     * (the notification) decides NOTIFIED or NOT_SHOWN. Without a check (shown == null, the sheet) it starts once and
-     * says OPENED. The first start's exception propagates; the retry's means "not shown", the first did dispatch.
-     */
-    static String openChecked(Runnable launch, BooleanSupplier shown, BooleanSupplier fallback, long waitMs) {
-        launch.run();
-        if (shown == null || appears(shown, waitMs)) return OPENED;
-        try {
-            launch.run();
-        } catch (RuntimeException ignored) {
-            // the first start went out; carry on as "not shown"
-        }
-        if (appears(shown, waitMs)) return OPENED_RETRY;
-        return fallback.getAsBoolean() ? NOTIFIED : NOT_SHOWN;
-    }
-
     private static final String PROTECT = " If a Play Protect or \"Open with\" screen is showing instead, the user finishes "
             + "that first, then taps Update.";
 
-    /** What update_buddy tells the agent after {@link #install}; anything but the cases below is an error. */
-    static String afterInstall(String res, String version) {
+    /** What update_buddy tells the agent after {@link #install}; seen: Buddy saw Android's installer on screen. */
+    static String afterInstall(String res, String version, boolean seen) {
         String done = "Tell the user now, in one line, to tap Update (only they can): Buddy restarts once it's installed, "
                 + "which ends this task, and their chats stay. Then stop; don't call wait_for_install.";
         switch (res) {
             case OPENED:
-                return "The installer is open with Buddy " + version + ". " + done;
-            case OPENED_RETRY:
-                return "The installer is open with Buddy " + version + " (it came up on Buddy's second try). " + done;
-            case NOTIFIED:
-                return "Downloaded Buddy " + version + ", but Buddy couldn't see Android's installer on screen. A "
-                        + "notification \"Buddy " + version + " is ready to install\" is waiting: ask the user to tap it, "
-                        + "then tap Update (only they can)." + PROTECT + " Buddy restarts once it's installed, which ends "
-                        + "this task, and their chats stay. Then stop; don't call wait_for_install.";
-            case NOT_SHOWN:
-                return "Downloaded Buddy " + version + ", but Buddy couldn't see Android's installer on screen, and "
-                        + "notifications are off, so there is nothing to tap. Ask the user to open the Buddy app, then "
-                        + "call update_buddy with install=true again." + PROTECT + " " + MANUAL;
+                if (seen) return "The installer is open with Buddy " + version + ". " + done;
+                return "Downloaded Buddy " + version + " and asked Android to open its installer, but Buddy couldn't see it on "
+                        + "screen. Ask the user to look for it (the Buddy app, the recent apps, or a notification), then tap "
+                        + "Update (only they can)." + PROTECT + " Buddy restarts once it's installed, which ends this task, "
+                        + "and their chats stay. Then stop; don't call wait_for_install. " + MANUAL;
             case NEEDS_PERMISSION:
                 return "Downloaded Buddy " + version + ", but Buddy isn't allowed to install apps yet. Android's settings page "
                         + "for that is open now: ask the user to turn on 'Allow from this source' for Buddy, then call "
@@ -203,19 +173,18 @@ public final class Updates extends BroadcastReceiver {
      * Downloads the release's buddy.apk, checks it's a newer Buddy, and opens Android's installer (network: off the
      * main thread). Returns OPENED, NEEDS_PERMISSION, or what went wrong (in English, for the agent).
      */
-    static String install(Context c, Release r, BooleanSupplier shown) {
-        return install(c, r, false, shown);
+    static String install(Context c, Release r) {
+        return install(c, r, false);
     }
 
-    /**
-     * {@link #install(Context, Release, BooleanSupplier)}; shown says whether Android's installer is on screen (null:
-     * don't check). With user, what went wrong is in the user's language (for the sheet).
-     */
-    private static String install(Context c, Release r, boolean user, BooleanSupplier shown) {
+    /** What Android's pm said when installing through the helper didn't work (the installer opens then): for the sheet. */
+    private static volatile String quietSaid;
+
+    /** {@link #install(Context, Release)}; with user, what went wrong is in the user's language (for the sheet). */
+    private static String install(Context c, Release r, boolean user) {
         if (r.apkUrl == null) return user ? c.getString(R.string.update_error_no_apk) : "The release has no buddy.apk yet.";
-        File out = null;
+        File out = FilesProvider.apkFile(c);
         try {
-            out = FilesProvider.newApk(c.getCacheDir());
             HttpURLConnection h = (HttpURLConnection) new URL(r.apkUrl).openConnection();
             h.setConnectTimeout(10000);
             h.setReadTimeout(60000);
@@ -225,66 +194,34 @@ public final class Updates extends BroadcastReceiver {
                 h.disconnect();
             }
         } catch (IOException e) {
-            if (out != null) out.delete();
             return user ? c.getString(R.string.update_error_download, e.getMessage())
                     : "The download failed (" + e.getMessage() + ").";
         }
         android.content.pm.PackageInfo pi = c.getPackageManager().getPackageArchiveInfo(out.getPath(), 0);
         if (pi == null || !c.getPackageName().equals(pi.packageName) || pi.getLongVersionCode() <= BuildInfo.VERSION_CODE) {
-            out.delete();
             return user ? c.getString(R.string.update_error_not_newer)
                     : "The downloaded file isn't a newer Buddy, so it wasn't opened.";
         }
+        // the user's own tap on Update, and they chose installs without Android's dialog: the helper installs it and
+        // opens Buddy again. That only comes back when it didn't install; Android's installer is then the way, as ever.
+        // (an agent's update_buddy still opens the installer: its word that the user said yes isn't the user's tap)
+        quietSaid = null;
+        if (user && Prefs.quietInstall(c) && Background.alive(c)) {
+            cancel(c); // (the "update available" notice: Buddy is replaced before it could take it down)
+            quietSaid = Background.installSelf(c, out);
+        }
         if (!c.getPackageManager().canRequestPackageInstalls()) {
-            out.delete();
             Background.startOnUserScreen(c, new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                     Uri.parse("package:" + c.getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return NEEDS_PERMISSION;
         }
-        final File apk = out;
-        String res = null;
-        try {
-            res = openChecked(() -> Background.startOnUserScreen(c, installer(apk)), shown, () -> notifyInstall(c, r.version, apk), 8000);
-        } finally {
-            if (res == null) out.delete(); // the first start threw; a file the installer or notification may open later stays
-        }
-        if (OPENED.equals(res) || OPENED_RETRY.equals(res)) cancel(c);
-        return res;
-    }
-
-    private static Intent installer(File apk) {
-        return new Intent(Intent.ACTION_VIEW)
-                .setDataAndType(FilesProvider.apkUri(apk), "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-    }
-
-    /** "Ready to install", whose tap starts the installer (a user's tap may start an activity from anywhere). False if it can't be shown. */
-    private static boolean notifyInstall(Context c, String version, File apk) {
-        NotificationManager nm = channel(c);
-        if (!nm.areNotificationsEnabled() || nm.getNotificationChannel(CHANNEL).getImportance() == NotificationManager.IMPORTANCE_NONE) {
-            return false;
-        }
-        Notification n = new Notification.Builder(c, CHANNEL)
-                .setSmallIcon(R.drawable.ic_launcher_monochrome)
-                .setContentTitle(c.getString(R.string.update_ready_title, version))
-                .setContentText(c.getString(R.string.update_ready_text))
-                .setContentIntent(PendingIntent.getActivity(c, 32, installer(apk),
-                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
-                .setAutoCancel(true)
-                .build();
-        try {
-            nm.notify(ID, n);
-            return true;
-        } catch (SecurityException e) {
-            return false;
-        }
-    }
-
-    private static NotificationManager channel(Context c) {
-        NotificationManager nm = c.getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel(CHANNEL, c.getString(R.string.update_channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT));
-        return nm;
+        Tools.installerOpened(c, out);
+        Background.startOnUserScreen(c, new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(FilesProvider.apkUri(), "application/vnd.android.package-archive")
+                // (CLEAR_TASK: a fresh installer, not the last one left in Recents with this same intent; see Tools.installApk)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_GRANT_READ_URI_PERMISSION));
+        cancel(c);
+        return OPENED;
     }
 
     // ------------------------------------------------------------ daily check
@@ -411,9 +348,11 @@ public final class Updates extends BroadcastReceiver {
             update.setEnabled(false);
             update.setText(R.string.update_downloading);
             new Thread(() -> {
-                String res = install(a, r, true, null);
+                String res = install(a, r, true);
                 main.post(() -> {
                     if (OPENED.equals(res)) {
+                        // (the helper couldn't install it: Android's own reason, and its installer is open now)
+                        if (quietSaid != null) Toast.makeText(a, quietSaid, Toast.LENGTH_LONG).show();
                         d.dismiss();
                     } else if (NEEDS_PERMISSION.equals(res)) {
                         Toast.makeText(a, R.string.update_needs_permission, Toast.LENGTH_LONG).show();

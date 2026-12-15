@@ -26,7 +26,16 @@ final class BackgroundPanel extends LinearLayout {
     private final TextView app;
     private final Handler main = new Handler(Looper.getMainLooper());
     private boolean shown, large, loading;
+    /** The panel is wanted (refresh), and an app is open on that screen (its last look): an empty one isn't shown. */
+    private boolean wanted, hasApp;
     private final Runnable tick = this::load;
+    /** How long after its last step on the screen the panel stays (then it folds away until the next one). */
+    private static final long IDLE_MS = 60_000;
+    /** Closed by the user: away until the agent uses the screen again (its phoneToolAt then). */
+    private long closedAt = -1;
+    /** Opened by the user (the chat's own card in Screens): it stays while the screen is there, idle or not. */
+    private boolean always;
+    private android.widget.ImageButton close;
 
     BackgroundPanel(Activity a, Sessions.Session ses) {
         super(a);
@@ -58,6 +67,8 @@ final class BackgroundPanel extends LinearLayout {
         Button show = button(a, a.getString(R.string.background_show), false);
         show.setMinHeight(dp(a, 36));
         show.setMinimumHeight(dp(a, 36));
+        show.setSingleLine(false); // (beside the bigger picture it was cut to "Show on my sc")
+        show.setMaxLines(2);
         show.setPaddingRelative(dp(a, 14), 0, dp(a, 14), 0);
         show.setOnClickListener(v -> {
             BuddyService svc = BuddyService.get();
@@ -71,17 +82,32 @@ final class BackgroundPanel extends LinearLayout {
                 });
             }).start();
         });
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, dp(a, 36));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         sp.topMargin = dp(a, 8);
         side.addView(show, sp);
         addView(side, new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1));
+        close = iconButton(a, R.drawable.ms_close, a.getString(R.string.bubble_close), MUTED);
+        close.setOnClickListener(v -> { // away until the agent works on that screen again
+            closedAt = ses.phoneToolAt;
+            refresh();
+        });
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(a, 36), dp(a, 36));
+        cp.gravity = Gravity.TOP;
+        addView(close, cp);
         size();
         setVisibility(GONE);
     }
 
+    /** For a sheet the user opened: no folding when idle, no ×. */
+    void always() {
+        always = true;
+        close.setVisibility(GONE);
+        refresh();
+    }
+
     private void size() {
         android.util.DisplayMetrics m = getResources().getDisplayMetrics();
-        int w = dp(a, large ? 150 : 56);
+        int w = dp(a, large ? 150 : 34); // (small: a slim row, so a question under it keeps its buttons on screen)
         picture.setLayoutParams(new LinearLayout.LayoutParams(w, Math.round(w * (m.heightPixels / (float) m.widthPixels))));
     }
 
@@ -89,20 +115,35 @@ final class BackgroundPanel extends LinearLayout {
     void setShown(boolean on) {
         shown = on;
         main.removeCallbacks(tick);
+        main.removeCallbacks(again);
         if (on) refresh();
     }
 
     /** Is there a background screen to show for this chat right now? Then the panel shows and keeps its picture fresh. */
     void refresh() {
         boolean on = ses.background && Background.displayOf(ses.id) != android.view.Display.DEFAULT_DISPLAY;
-        setVisibility(on ? VISIBLE : GONE);
+        // only while it's in use: a step on that screen in the last minute (a leader waiting for its team, or an agent
+        // that only runs commands, kept it up for long), and not closed since its last step there
+        long at = ses.phoneToolAt;
+        if (on && !always && (at == 0 || android.os.SystemClock.elapsedRealtime() - at > IDLE_MS)) on = false;
+        if (on && !always && closedAt >= 0 && at <= closedAt) on = false;
+        // shown once an app is open there: before, an agent that only read the screen or ran commands showed a blank
+        // picture (the hidden screen with nothing on it); a panel the user opened shows either way
+        wanted = on;
+        setVisibility(on && (hasApp || always) ? VISIBLE : GONE);
         main.removeCallbacks(tick);
+        main.removeCallbacks(again);
         if (on && shown) load();
+        // folded while the screen is there: looked at again in a while (the agent may use it again)
+        else if (shown && ses.background && Background.displayOf(ses.id) != android.view.Display.DEFAULT_DISPLAY) main.postDelayed(again, 5000);
     }
+
+    private final Runnable again = this::refresh;
 
     private void load() {
         main.removeCallbacks(tick);
-        if (!shown || loading || getVisibility() != VISIBLE) return;
+        if (!shown || loading) return;
+        if (!wanted) return;
         loading = true;
         final int width = dp(a, large ? 150 : 56) * 2;
         new Thread(() -> {
@@ -119,10 +160,14 @@ final class BackgroundPanel extends LinearLayout {
             final String label = name == null ? "" : name;
             main.post(() -> {
                 loading = false;
+                hasApp = pkg != null;
+                if (!wanted) return;
+                setVisibility(hasApp || always ? VISIBLE : GONE);
                 if (b != null) picture.setImageBitmap(b);
                 app.setText(label);
-                if (Background.displayOf(ses.id) == android.view.Display.DEFAULT_DISPLAY) {
-                    refresh(); // its screen went (idle for long, or brought to the real one)
+                if (Background.displayOf(ses.id) == android.view.Display.DEFAULT_DISPLAY
+                        || (!always && android.os.SystemClock.elapsedRealtime() - ses.phoneToolAt > IDLE_MS)) {
+                    refresh(); // its screen went (idle for long, or brought to the real one), or isn't in use now
                     return;
                 }
                 if (shown) main.postDelayed(tick, EVERY_MS);

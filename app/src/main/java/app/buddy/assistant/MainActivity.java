@@ -31,6 +31,26 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (intent.getBooleanExtra("update", false)) Updates.showSheet(this);
+        if (intent.getBooleanExtra("newChat", false) && list != null) list.post(this::newChat);
+        reopenLeftChat(intent);
+    }
+
+    /**
+     * Buddy's icon tapped after leaving a chat for another app: that chat again (#133). This screen is the task's
+     * root, so Android closes the chat above it on that tap; its unsent text is kept (ChatActivity's KEPT).
+     */
+    private void reopenLeftChat(Intent intent) {
+        if (intent == null || !Intent.ACTION_MAIN.equals(intent.getAction()) || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return;
+        String id = Prefs.leftChat(this);
+        Prefs.setLeftChat(this, null);
+        Sessions.Session ses = id == null ? null : hub.sessions.find(id);
+        if (ses == null) return;
+        Sessions.Session owner = ses.member.isEmpty() || ses.parent.isEmpty() ? null : hub.sessions.find(ses.parent);
+        hub.select(ses);
+        if (owner == null) startActivity(new Intent(this, ChatActivity.class).putExtra("id", ses.id));
+        else startActivities(new Intent[]{ // a team member's chat: over its team's chat, as it was (Back goes there)
+                new Intent(this, ChatActivity.class).putExtra("id", owner.id),
+                new Intent(this, ChatActivity.class).putExtra("id", ses.id).putExtra("over_chat", owner.id)});
     }
 
     @Override
@@ -45,6 +65,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         // Needed for the "Buddy is hidden" notification after dragging the bubble away.
         // from the "update available" notification
         if (state == null && getIntent().getBooleanExtra("update", false)) Updates.showSheet(this);
+        if (state == null && Prefs.onboarded(this)) reopenLeftChat(getIntent()); // (also when Android had closed the app)
         if (getIntent().getBooleanExtra("askMic", false) && !Voice.micAllowed(this)) {
             Voice.askMic(this, 3);
         } else if (android.os.Build.VERSION.SDK_INT >= 33
@@ -74,32 +95,53 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         ft.setTextColor(ON_ACCENT);
         ft.setPaddingRelative(dp(this, 8), 0, 0, 0);
         fab.addView(ft);
-        fab.setOnClickListener(v -> newChatSheet());
+        fab.setOnClickListener(v -> newChat());
+        fab.setOnLongClickListener(v -> {
+            newChatSheet();
+            return true;
+        });
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(this, 56),
                 Gravity.BOTTOM | Gravity.END);
         fp.setMarginEnd(dp(this, 16));
         fp.bottomMargin = dp(this, 104); // above the floating nav
         root.addView(fab, fp);
         setContentView(root);
+        // New chat from the home screen: same as the button, so the user's choice (#141) applies too
+        if (state == null && getIntent().getBooleanExtra("newChat", false)) list.post(this::newChat);
     }
+
+    /** The chat list is in front: it lists the cards waiting, so the bubble needn't bring them up (issue #73). */
+    static volatile boolean shown;
 
     @Override
     protected void onResume() {
         super.onResume();
         if (isFinishing()) return;
+        Prefs.setLeftChat(this, null); // the list is what the user sees now: Buddy's icon opens it next time (#133)
+        shown = true;
+        bubbleFollows();
         hub.addListener(this);
         Waiting.listener = waitingChanged;
         Providers.refresh(this); // fresh model lists before a picker opens (a local server's every time)
         render();
         Account.addListener(this);
-        Account.CLAUDE.refresh(this);
-        Account.CODEX.refresh(this);
-        Account.OPENCODE.refresh(this);
-        Account.AGY.refresh(this);
-        Account.GROK.refresh(this);
+        Account.CLAUDE.refreshIfStale(this);
+        Account.CODEX.refreshIfStale(this);
+        Account.OPENCODE.refreshIfStale(this);
+        Account.AGY.refreshIfStale(this);
+        Account.GROK.refreshIfStale(this);
+        Account.COPILOT.refreshIfStale(this);
+        Account.PI.refreshIfStale(this);
+        Account.VIBE.refreshIfStale(this);
+        Account.MUSE.refreshIfStale(this);
     }
 
     private final Runnable waitingChanged = this::render;
+
+    private static void bubbleFollows() {
+        BuddyService svc = BuddyService.get();
+        if (svc != null && svc.bubble() != null) svc.bubble().applyEnabled();
+    }
 
     @Override
     public void onAccountChanged() {
@@ -108,6 +150,8 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
 
     @Override
     protected void onPause() {
+        shown = false;
+        bubbleFollows();
         hub.removeListener(this);
         if (Waiting.listener == waitingChanged) Waiting.listener = null;
         Account.removeListener(this);
@@ -437,7 +481,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         return r;
     }
 
-    /** A long press on a chat: rename, pin, archive or delete it. */
+    /** A long press on a chat: rename, pin, archive, what it keeps (Storage) or delete it. */
     private void chatMenu(Sessions.Session ses) {
         LinearLayout c = column(this);
         TextView h = single(title(this, ses.label(), 18));
@@ -458,10 +502,13 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             if (ses.archived) android.widget.Toast.makeText(this, ses.schedule != null || !ses.later.isEmpty()
                     ? R.string.chat_archived_scheduled : R.string.chat_archived, android.widget.Toast.LENGTH_SHORT).show();
         }), full());
+        c.addView(menuRow(getString(R.string.storage_title), TEXT, () -> {
+            d[0].dismiss();
+            StorageActivity.chatSheet(this, ses, null);
+        }), full());
         c.addView(menuRow(getString(R.string.main_delete_action), ERR, () -> {
             d[0].dismiss();
-            confirmSheet(this, getString(R.string.main_delete_title), ses.label(), getString(R.string.main_delete_action), true,
-                    () -> hub.delete(ses));
+            StorageActivity.deleteChatSheet(this, ses, null);
         }), full());
         d[0] = bottomSheet(this, c);
         d[0].show();
@@ -480,6 +527,7 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         LinearLayout c = column(this);
         c.addView(title(this, getString(R.string.chat_rename_title), 18));
         android.widget.EditText name = new android.widget.EditText(this);
+        Ui.caret(name);
         name.setText(ses.title);
         name.setSelectAllOnFocus(true);
         name.setHint(R.string.chat_rename_hint);
@@ -513,6 +561,93 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         name.requestFocus();
     }
 
+    /** New chat: the row that says where the chat will work, and changes it. */
+    private View worksInRow(final String[] where) {
+        LinearLayout r = row(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 12));
+        r.setBackgroundResource(ripple(this, false));
+        r.addView(icon(this, R.drawable.ms_folder, ACCENT_TEXT, 22));
+        LinearLayout t = column(this);
+        t.setPaddingRelative(dp(this, 14), 0, dp(this, 8), 0);
+        t.addView(text(this, getString(R.string.new_chat_works_in), 13, MUTED));
+        final TextView v = text(this, getString(R.string.chat_own_folder), 15, TEXT);
+        t.addView(v);
+        r.addView(t, weight1());
+        r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
+        r.setOnClickListener(x -> whereSheet(where[0], rel -> {
+            where[0] = rel;
+            v.setText(rel == null ? getString(R.string.chat_own_folder) : rel);
+        }));
+        return r;
+    }
+
+    /** A folder of its own, or one of the workspace's projects to continue. */
+    private void whereSheet(final String now, final java.util.function.Consumer<String> pick) {
+        LinearLayout c = column(this);
+        c.addView(title(this, getString(R.string.new_chat_where_title), 18));
+        final LinearLayout rows = column(this);
+        rows.setPaddingRelative(0, dp(this, 6), 0, 0);
+        c.addView(rows, full());
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.addView(c);
+        final Dialog d = bottomSheet(this, sv);
+        rows.addView(whereRow(getString(R.string.chat_own_folder), getString(R.string.chat_own_folder_info), now == null, () -> {
+            pick.accept(null);
+            d.dismiss();
+        }), full());
+        new Thread(() -> {
+            final List<String> names = new ArrayList<>();
+            try {
+                String[] kids = FilePlaces.folder(this, null, FilePlaces.work(this)).list();
+                if (kids != null) for (String k : kids) {
+                    FilePlaces.Entry e = FilePlaces.stat(new java.io.File(FilePlaces.work(this), k));
+                    if (e != null && e.dir && !e.hidden() && FilePlaces.offeredProject(k)) names.add(k);
+                }
+            } catch (Exception ignored) {
+            }
+            java.util.Collections.sort(names, String.CASE_INSENSITIVE_ORDER);
+            runOnUiThread(() -> {
+                if (names.isEmpty()) return;
+                TextView h = text(this, getString(R.string.new_chat_continue_project), 13, MUTED);
+                h.setPaddingRelative(dp(this, 4), dp(this, 12), 0, dp(this, 2));
+                rows.addView(h);
+                for (String n : names) rows.addView(whereRow(n, null, n.equals(now), () -> {
+                    pick.accept(n);
+                    d.dismiss();
+                }), full());
+            });
+        }, "new-chat-projects").start();
+        d.show();
+    }
+
+    private View whereRow(String name, String sub, boolean on, Runnable tap) {
+        LinearLayout r = row(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPaddingRelative(dp(this, 4), dp(this, 10), dp(this, 4), dp(this, 10));
+        r.setBackgroundResource(ripple(this, false));
+        r.addView(icon(this, R.drawable.ms_folder, on ? ACCENT_TEXT : MUTED, 22));
+        LinearLayout t = column(this);
+        t.setPaddingRelative(dp(this, 14), 0, dp(this, 8), 0);
+        t.addView(text(this, name, 15, TEXT));
+        if (sub != null) t.addView(text(this, sub, 13, MUTED));
+        r.addView(t, weight1());
+        if (on) r.addView(icon(this, R.drawable.ms_check, ACCENT_TEXT, 22));
+        r.setOnClickListener(v -> tap.run());
+        return r;
+    }
+
+    /**
+     * New chat (the button, the home screen's shortcut): one agent set up opens a chat with it at once (#106);
+     * with several, the user's choice (#141) skips the picker for the default agent — the picker a long press away.
+     */
+    private void newChat() {
+        String only = SetupState.onlyReady(this);
+        if (only != null) open(hub.create(only, true, Prefs.devMode(this)));
+        else if (Prefs.newChatDefaultAgent(this) && SetupState.signedIn(this, Prefs.backend(this))) open(hub.create(Prefs.backend(this), true, Prefs.devMode(this)));
+        else newChatSheet();
+    }
+
     private void newChatSheet() {
         LinearLayout c = column(this);
         TextView h = title(this, getString(R.string.main_new_chat), 18);
@@ -525,6 +660,35 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
                 getString(R.string.chat_linux_tools_info), dev[0], on -> dev[0] = on));
         sw.setPaddingRelative(dp(this, 4), dp(this, 4), dp(this, 4), dp(this, 12));
         c.addView(sw, full());
+        // where the chat works: a folder of its own unless the user continues a project (null: its own)
+        final String[] where = {null};
+        c.addView(worksInRow(where), full());
+        final String autoAgent = Auto.firstAgent(this);
+        if (autoAgent != null) { // Auto (issue #32): free agents, one after the other
+            LinearLayout r = row(this);
+            r.setPaddingRelative(dp(this, 4), dp(this, 12), dp(this, 4), dp(this, 12));
+            r.setBackgroundResource(ripple(this, false));
+            r.addView(iconTile(this, R.drawable.ms_auto_awesome));
+            LinearLayout t = column(this);
+            t.setPaddingRelative(dp(this, 14), 0, 0, 0);
+            LinearLayout tr = row(this);
+            tr.addView(title(this, getString(R.string.auto_name), 15));
+            LinearLayout.LayoutParams tp = wrap();
+            tp.setMarginStart(dp(this, 8));
+            tr.addView(freeTag(this), tp);
+            t.addView(tr);
+            t.addView(text(this, getString(R.string.auto_new_chat_sub), 13, MUTED));
+            r.addView(t, weight1());
+            r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
+            r.setOnClickListener(v -> {
+                d[0].dismiss();
+                Sessions.Session made = hub.create(autoAgent, true, dev[0]);
+                hub.setAuto(made, true);
+                if (where[0] != null) hub.setFolder(made, where[0]);
+                open(made);
+            });
+            c.addView(r, full());
+        }
         String def = Prefs.backend(this);
         for (Account acc : Account.ALL) {
             String[] a = {acc.agent, acc.name(), acc.tagline()};
@@ -560,7 +724,11 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
             r.addView(icon(this, R.drawable.ms_chevron_right, MUTED, 22));
             r.setOnClickListener(v -> {
                 d[0].dismiss();
-                if (ready) open(hub.create(a[0], true, dev[0]));
+                if (ready) {
+                    Sessions.Session made = hub.create(a[0], true, dev[0]);
+                    if (where[0] != null) hub.setFolder(made, where[0]);
+                    open(made);
+                }
                 else startActivity(new Intent(this, SignInActivity.class).putExtra("agent", a[0]));
             });
             c.addView(r, full());

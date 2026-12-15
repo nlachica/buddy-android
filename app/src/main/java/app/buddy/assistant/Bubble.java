@@ -79,6 +79,8 @@ final class Bubble implements ChatHub.Listener {
     // expanded
     private LinearLayout panel, messages, confirmCard;
     private ScrollView scroll;
+    /** The messages' scroll view with its "to the end" arrow over it (Ui.withJumpToEnd): what the panel shows or hides. */
+    private View scrollFrame;
     /** The card's scrolling part (text and answers), and the most it may take so the panel fits (see buildPanel). */
     private ScrollView cardScroll;
     private int cardRoom = Integer.MAX_VALUE;
@@ -90,7 +92,7 @@ final class Bubble implements ChatHub.Listener {
     private long countdownEnd, countdownLength;
     private Button confirmDeny, confirmChange, confirmApprove, confirmOwn;
     /** The header's Open in the app and Close, and the chat heads' buttons below the panel (see placePanel). */
-    private android.widget.ImageButton expandIcon, closeIcon;
+    private android.widget.ImageButton expandIcon, closeIcon, speakerIcon;
     private View headButtons;
     /** The card asks a question (the ask tool) rather than for approval; askOptions are its buttons. */
     private boolean asking;
@@ -204,6 +206,7 @@ final class Bubble implements ChatHub.Listener {
         }
         if (breathing != null) breathing.cancel();
         stopTalk(); // (the waves have a window of their own)
+        manualMic.close(); // (the mic's recording ends with the bubble; its words stay in the box)
         try {
             wm.removeView(root);
         } catch (Exception ignored) {
@@ -375,7 +378,28 @@ final class Bubble implements ChatHub.Listener {
         chp.topMargin = dp(3);
         titles.addView(chips, chp);
         top.addView(titles, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
-        top.addView(toolIcon(R.drawable.ms_add, svc.getString(R.string.bubble_new_chat), Ui.MUTED, v -> showNewChat()));
+        // reading replies aloud, on or off, as the chat screen's speaker button; off also stops what is being read
+        // (issue #97)
+        speakerIcon = toolIcon(R.drawable.ms_volume_off, svc.getString(R.string.chat_read_aloud), Ui.MUTED, v -> {
+            boolean on = !Prefs.speakReplies(svc);
+            Prefs.setSpeakReplies(svc, on);
+            if (!on) Voice.stopSpeaking();
+            Toast.makeText(svc, on ? R.string.chat_read_aloud_on : R.string.chat_read_aloud_off, Toast.LENGTH_SHORT).show();
+            updateHeader();
+        });
+        // long-press: which voice reads (the phone's engine, ChatGPT or ElevenLabs), on the Voice settings it lives on
+        speakerIcon.setOnLongClickListener(v -> {
+            collapse(); // (the panel would stay over the settings)
+            svc.startActivity(new android.content.Intent(svc, SetupActivity.class)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("page", "voice"));
+            return true;
+        });
+        top.addView(speakerIcon);
+        top.addView(toolIcon(R.drawable.ms_add, svc.getString(R.string.bubble_new_chat), Ui.MUTED, v -> showNewChat(false)));
+        top.getChildAt(top.getChildCount() - 1).setOnLongClickListener(v -> {
+            showNewChat(true);
+            return true;
+        });
         expandIcon = toolIcon(R.drawable.ms_open_in_full, svc.getString(R.string.bubble_open_in_app), Ui.MUTED, v -> openInApp(false));
         top.addView(expandIcon);
         closeIcon = toolIcon(R.drawable.ms_close, svc.getString(R.string.bubble_close), Ui.MUTED, v -> collapse());
@@ -459,7 +483,8 @@ final class Bubble implements ChatHub.Listener {
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         hlp.topMargin = dp(8);
         panel.addView(helpersList, hlp);
-        panel.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
+        scrollFrame = Ui.withJumpToEnd(svc, scroll, this::scrollToEnd);
+        panel.addView(scrollFrame, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         listScroll = new ScrollView(svc);
         sessionList = new LinearLayout(svc);
         sessionList.setOrientation(LinearLayout.VERTICAL);
@@ -578,15 +603,20 @@ final class Bubble implements ChatHub.Listener {
         // attachments are picked in the app (camera, gallery, files), with this chat and draft open
         android.widget.ImageButton attach = Ui.iconButton(svc, R.drawable.ms_attach_file, svc.getString(R.string.bubble_attach), Ui.MUTED);
         attach.setOnClickListener(v -> openInApp(true));
-        inputRow.addView(attach, new LinearLayout.LayoutParams(dp(40), dp(40)));
         FrameLayout chipBox = new FrameLayout(svc);
         chipBox.addView(modelChip, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER_VERTICAL | Gravity.START));
         LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
         cbp.setMarginStart(dp(2));
         cbp.setMarginEnd(dp(6));
+        // While the mic is held, "‹ Slide to cancel" shows here, by the thumb
+        heldBox = chipBox;
         inputRow.addView(chipBox, cbp);
+        inputRow.addView(attach, new LinearLayout.LayoutParams(dp(40), dp(40))); // Right of the chip
+        attachButton = attach;
+        ManualMic.animateRow(inputRow); // (Send comes and goes smoothly)
         RichEditText field = new RichEditText(svc);
+        Ui.caret(field);
         field.onImages(this::pasteImages); // from the keyboard's clipboard, say (issue #6)
         input = field;
         input.setHint(svc.getString(R.string.bubble_input_hint, "Buddy"));
@@ -597,7 +627,8 @@ final class Bubble implements ChatHub.Listener {
         input.setMaxLines(4);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT);
-        input.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        // (never the keyboard's own full-screen text box, which some keyboards open in landscape over the whole panel)
+        input.setImeOptions(EditorInfo.IME_ACTION_SEND | EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN);
         input.setPaddingRelative(dp(12), dp(10), dp(12), dp(4));
         input.setBackground(null);
         input.setOnFocusChangeListener((v, has) -> {
@@ -622,28 +653,50 @@ final class Bubble implements ChatHub.Listener {
         live.setOnClickListener(v -> startLive());
         live.setVisibility(View.GONE);
         inputRow.addView(live, new LinearLayout.LayoutParams(dp(40), dp(40)));
+        // The language the mic listens for, beside it (a tap: the next one), with two or more
+        langChip = Ui.monoText(svc, "", 10, Ui.MUTED);
+        langChip.setGravity(Gravity.CENTER);
+        langChip.setPaddingRelative(dp(4), 0, dp(2), 0);
+        langChip.setMinWidth(dp(40)); // (as wide as the row's other buttons, for the finger)
+        langChip.setBackgroundResource(Ui.ripple(svc, true));
+        langChip.setOnClickListener(v -> nextLanguage());
+        LinearLayout.LayoutParams lcp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(40));
+        inputRow.addView(langChip, lcp);
+        paintLang();
         mic = new ImageButton(svc);
-        mic.setImageResource(R.drawable.ms_mic);
+        mic.setImageResource(R.drawable.ms_mic_fill); // Filled, as on WhatsApp
         mic.setContentDescription(svc.getString(R.string.bubble_talk));
         mic.setScaleType(ImageView.ScaleType.CENTER);
-        mic.setOnClickListener(v -> toggleMic());
-        inputRow.addView(mic, new LinearLayout.LayoutParams(dp(40), dp(40)));
-        mic.setBackground(null); // idle look; micIdle() needs the current chat, which isn't loaded yet
-        mic.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
+        mic.setOnClickListener(v -> manualMic.tap()); // By hand, like WhatsApp's (ManualMic)
+        manualMic.attach(mic);
+        LinearLayout.LayoutParams mcp = new LinearLayout.LayoutParams(dp(46), dp(46)); // a little bigger than Send
+        mcp.setMarginEnd(dp(4));
+        inputRow.addView(mic, mcp);
+        mic.setBackground(ManualMic.idleCircle()); // idle look; micIdle() needs the current chat, which isn't loaded yet
+        mic.setImageTintList(android.content.res.ColorStateList.valueOf(ManualMic.symbol()));
         final ImageButton send = new ImageButton(svc);
         send.setImageResource(R.drawable.ms_arrow_upward);
         send.setContentDescription(svc.getString(R.string.bubble_send));
         send.setScaleType(ImageView.ScaleType.CENTER);
         send.setOnClickListener(v -> send());
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        slp.setMarginStart(dp(4));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(dp(46), dp(46)); // (in the mic's place, as big)
+        slp.setMarginEnd(dp(4));
         inputRow.addView(send, slp);
         Runnable paintSend = () -> {
-            boolean has = input.getText().toString().trim().length() > 0;
+            boolean has = input.getText().toString().trim().length() > 0 && !manualMic.active(); // (recording: no Send)
             send.setBackground(circle(has ? Ui.ACCENT : Ui.CARD2, 0, 0));
-            send.setImageTintList(android.content.res.ColorStateList.valueOf(has ? Ui.ON_ACCENT : Ui.MUTED));
+            send.setImageTintList(android.content.res.ColorStateList.valueOf(has ? ManualMic.symbol() : Ui.MUTED));
+            // With nothing written, only the mic; with something, Send beside it, and the mic stays (a dictation goes
+            // after the text). Recording, Send keeps its place unseen: nothing moves under the thumb
+            send.setVisibility(has ? View.VISIBLE : manualMic.active() && send.getVisibility() != View.GONE ? View.INVISIBLE : View.GONE);
+            if (!manualMic.active()) {
+                mic.setVisibility(View.VISIBLE);
+                langChip.setVisibility(Prefs.voiceLangs(svc).split(",").length > 1 ? View.VISIBLE : View.GONE);
+            }
         };
         paintSend.run();
+        paintSendNow = paintSend;
+        composerRow = inputRow;
         input.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence x, int a, int b, int c) {
@@ -666,16 +719,27 @@ final class Bubble implements ChatHub.Listener {
         voiceBar = new VoiceBar(svc, new VoiceBar.Actions() {
             @Override
             public void cancel() {
-                Voice.stopListening();
+                if (manualMic.active()) manualMic.trash();
+                else Voice.stopListening();
             }
 
             @Override
             public void send() {
-                Voice.finishListening();
+                if (manualMic.active()) manualMic.send();
+                else Voice.finishListening();
+            }
+
+            @Override
+            public void stop() {
+                if (manualMic.active()) manualMic.stop();
+                else Voice.interruptListening(); // (its listener keeps the words as a draft)
             }
         });
         voiceBar.setVisibility(View.GONE);
-        panel.addView(voiceBar, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+        voiceBar.useHintIn(heldBox);
+        voiceBar.useComposer(box);
+        // Above the composer, so while the mic is held its lock shows over it
+        panel.addView(voiceBar, panel.indexOfChild(box), new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
         liveBar = new VoiceBar(svc, new VoiceBar.Actions() {
             @Override
@@ -685,6 +749,10 @@ final class Bubble implements ChatHub.Listener {
 
             @Override
             public void send() {
+            }
+
+            @Override
+            public void stop() {
             }
         }, true);
         liveBar.setVisibility(View.GONE);
@@ -714,12 +782,15 @@ final class Bubble implements ChatHub.Listener {
     /** Live voice: the button in the composer, and the bar in its place during a call in the chat on screen. */
     private ImageButton live;
     private VoiceBar liveBar;
+    /** A live voice call was on when the bubble last decided whether it shows. */
+    private boolean liveUp;
 
     /** The live button for Codex chats, and the live bar instead of the composer while this chat has the call. */
     private void paintLive() {
+        if (root != null && CodexLive.on() != liveUp) applyEnabled(); // a call began or ended: the bubble stays up for it (see there)
         if (liveBar == null) return;
         Sessions.Session ses = sessions.current;
-        live.setVisibility(CodexLive.available(svc, ses) ? View.VISIBLE : View.GONE);
+        live.setVisibility(CodexLive.available(svc, ses) && !manualMic.active() ? View.VISIBLE : View.GONE); // (not while the mic records)
         boolean on = CodexLive.on(ses) && !showingList;
         boolean shown = liveBar.getVisibility() == View.VISIBLE;
         if (on) {
@@ -817,8 +888,13 @@ final class Bubble implements ChatHub.Listener {
         fitKeyboard();
     }
 
-    /** Where the accessibility service sees the keyboard's top (0: no keyboard). */
-    void onKeyboardTop(int top) {
+    /**
+     * Where the accessibility service sees the keyboard's top (0: no keyboard), and its bottom. Only a keyboard along
+     * the bottom of the screen covers the panel: the floating bar a keyboard app shows beside a physical keyboard, or
+     * a floating keyboard, sits elsewhere, and room made for it from its top squeezed the panel to nothing (issue #88).
+     */
+    void onKeyboardTop(int top, int bottom) {
+        if (top > 0 && bottom < usable().bottom - dp(48)) top = 0; // (above a taskbar or a tall navigation bar: still along the bottom)
         if (top == imeTop) return;
         imeTop = top;
         fitKeyboard();
@@ -847,6 +923,10 @@ final class Bubble implements ChatHub.Listener {
         else if (kb > 0) lastKeyboard[slot] = kb;
         // (a card on its own already sits above the navigation bar: only the rest of the keyboard needs room)
         int pad = kb > 0 ? Math.max(0, kb - (cardOnly ? lp.y : 0)) + dp(8) : 0;
+        // and never so much that the panel has no room left for the message box and a few lines of the chat: a
+        // keyboard that reports more than it covers (a landscape tablet, issue #88) can't hide the panel then
+        int keep = Math.min(root.getHeight(), dp(120)); // (the message box and a line or two above it)
+        if (root.getHeight() > 0 && pad > root.getHeight() - keep) pad = Math.max(0, root.getHeight() - keep);
         if (headButtons != null) headButtons.setVisibility(pad > 0 ? View.GONE : View.VISIBLE); // room for the chat
         if (root.getPaddingBottom() != pad) {
             root.setPaddingRelative(0, 0, 0, pad);
@@ -1023,6 +1103,10 @@ final class Bubble implements ChatHub.Listener {
     }
 
     void expand() {
+        if (locked) { // never over the lock screen, whatever asked for it (a tap on the pill, a card): once unlocked
+            openUnlocked = true;
+            return;
+        }
         if (expanded) return;
         Sessions.Session call = CodexLive.session(); // during a live call the bubble opens its chat (unless a chat
         if (call != null && call != sessions.current && pendingConfirm == null) hub.select(call); // asks for an OK)
@@ -1070,7 +1154,11 @@ final class Bubble implements ChatHub.Listener {
 
     void collapse() {
         if (!expanded) return;
-        if (Voice.listening() && talkTurn == null) Voice.stopListening(); // (not a "hey buddy" turn's: 032)
+        // The mic's bar pauses (Resume when back); other listening keeps the words as a draft
+        // (paused with every word in, the listening on now is someone else's, a card's say: that too)
+        boolean bar = manualMic.interrupt();
+        // (not a "hey buddy" turn's: 032)
+        if (talkTurn == null && (!bar || !manualMic.listensNow()) && Voice.listening()) Voice.interruptListening();
         expanded = false;
         svc.marks().setPanelOpen(false);
         updateViewing();
@@ -1098,10 +1186,15 @@ final class Bubble implements ChatHub.Listener {
 
     private void restyle() {
         themeDirty = false;
-        if (Voice.listening() && talkTurn == null) Voice.stopListening(); // (not a "hey buddy" turn's: 032)
+        // The mic's recording pauses (its words still coming land in the new box) and comes back in the new panel;
+        // the old panel's own listening (its bar goes with it) ends; any other (a chat's, talk, a card's) goes on
+        boolean mic = manualMic.interrupt();
+        if (!mic && talkTurn == null && voiceBar != null && voiceBar.getVisibility() == View.VISIBLE && Voice.listening()) Voice.stopListening(); // (not a "hey buddy" turn's: 032)
         CharSequence draft = input.getText();
+        manualMic.rehost(manualMic.host()); // (the old panel's box and buttons left to it)
         buildPanel();
         input.setText(draft);
+        if (manualMic.active()) manualMic.reshow();
         pill.setTextColor(Ui.TEXT);
         pill.setTypeface(Ui.sans(svc, 500));
         pill.setBackground(rounded(Ui.BG, 18, Ui.ACCENT, 1));
@@ -1118,11 +1211,27 @@ final class Bubble implements ChatHub.Listener {
 
     /** The bubble can be turned off in the app; it then only appears for approval cards. */
     void applyEnabled() {
+        if (locked) manualMic.interrupt(); // the mic's recording pauses, also with a card up (the panel stays then)
         if (locked && expanded && pendingConfirm == null) collapse();
         // paused, it stays up (its pill resumes), unless the user dragged it onto ✕ during this pause (issue #72): then
         // the hidden-bubble notification has Resume and brings it back; left alone, the pause times out and the task stops
-        boolean show = !locked && (Prefs.bubbleEnabled(svc) || expanded || pendingConfirm != null || controlling
-                || (svc.paused() && !hiddenInPause) || talkListening); // (it listens: it stays till that's done)
+        // in Buddy's own screens it keeps out of the way (issue #73, "Hide while Buddy is open"). That takes away only
+        // the two reasons that are about no one waiting: the bubble being switched on, and an agent operating the phone.
+        // The second on purpose: Buddy is in front then, its chat shows each step, the "using your phone" notification
+        // keeps its Stop, and touches inside Buddy never pause a task anyway (BuddyService.onScreenTouched), so nothing
+        // of the pause flow hangs on the bubble there; the moment the agent opens another app it is back. A card or a
+        // question, the open panel, a pause and listening bring or keep it up in Buddy as anywhere else. Not before
+        // Buddy's first reply either: until then the setup card and the guide tell the user to tap the bubble. And not
+        // during a live voice call, which only its own chat's screen can end otherwise.
+        liveUp = CodexLive.on();
+        boolean inBuddy = Screen.anyOpen() && Prefs.bubbleHideInApp(svc) && Prefs.hadReply(svc) && !noteListening && !liveUp;
+        // a chat's card while Buddy lists it (the chat list's Waiting rows, or its own chat's inline card): it's there,
+        // so no bubble over it (issue #73). A card from outside Buddy has no chat to show it in: the bubble does
+        boolean cardListed = pendingConfirm != null && cardChat != null && inBuddy && (MainActivity.shown || hub.onScreen(cardChat));
+        // (the assistant asked on the lock screen: it stays up there till that listening is done, issue #160)
+        boolean show = talkLocked || (!locked && (((Prefs.bubbleEnabled(svc) || controlling) && !inBuddy) || expanded
+                || (pendingConfirm != null && !cardListed)
+                || (svc.paused() && !hiddenInPause) || talkListening)); // (it listens: it stays till that's done)
         boolean wasHidden = root.getVisibility() != View.VISIBLE;
         root.setVisibility(show ? View.VISIBLE : View.GONE);
         if (!show) showWaves(false); // the waves are a window of their own: they go with a hidden bubble
@@ -1163,6 +1272,18 @@ final class Bubble implements ChatHub.Listener {
         if (locked == on) return;
         locked = on;
         applyEnabled();
+        boolean open = openUnlocked;
+        openUnlocked = false;
+        if (!on && open) expand();
+    }
+
+    /** The panel was asked for while the phone was locked (see expand). */
+    private boolean openUnlocked;
+
+    /** The screen went dark: locked, and what was being said on the lock screen (the assistant) isn't listened to on. */
+    void screenOff() {
+        if (talkLocked) stopTalk();
+        setLocked(true);
     }
 
     // ------------------------------------------------- drag-down to dismiss
@@ -1558,7 +1679,7 @@ final class Bubble implements ChatHub.Listener {
         if (hub.runningCount() > 0) acts.add(new RadialMenu.Action(R.drawable.ms_mic, svc.getString(R.string.menu_add_instruction), false, this::dictateNote));
         if (Voice.isSpeaking()) acts.add(new RadialMenu.Action(R.drawable.ms_volume_off, svc.getString(R.string.menu_stop_voice), false, Voice::stopSpeaking));
         // listens with the chat closed, like Tap the bubble to talk (opening the chat first lost the mic)
-        if (hub.runningCount() == 0 && !CodexLive.on()) acts.add(new RadialMenu.Action(R.drawable.ms_mic, svc.getString(R.string.bubble_talk), false, this::talk));
+        if (hub.runningCount() == 0 && !CodexLive.on()) acts.add(new RadialMenu.Action(R.drawable.ms_mic, svc.getString(R.string.bubble_talk), false, () -> talk(false)));
         // the spoken conversation (CodexLive) next to Talk's one request; ended from here too
         if (CodexLive.on()) acts.add(new RadialMenu.Action(R.drawable.ms_graphic_eq, svc.getString(R.string.menu_end_live), true, () -> CodexLive.end(null)));
         else if (hub.runningCount() == 0 && liveReady()) acts.add(new RadialMenu.Action(R.drawable.ms_graphic_eq, svc.getString(R.string.live_option), false, this::goLive));
@@ -1612,6 +1733,10 @@ final class Bubble implements ChatHub.Listener {
             @Override
             public void onFinal(String text) {
                 noteDone();
+                if (Voice.takeInterrupted()) { // (cut off: kept in the box, not added)
+                    keepInBox(text);
+                    return;
+                }
                 String e = hub.addNote(ses, text);
                 toast(e != null ? e : svc.getString(R.string.bubble_note_added, ses.brainName()));
             }
@@ -1638,16 +1763,64 @@ final class Bubble implements ChatHub.Listener {
     // ------------------------------------------------- tap to talk, with the chat closed
 
     private boolean talkListening;
+    /**
+     * Talk started on the lock screen (the assistant, with "Only when unlocked" off): locking ends talk mode (issue
+     * #71), but this one began locked, so it goes on there till it ends (issue #160).
+     */
+    private boolean talkLocked;
     private VoiceWaves waves;
+    /** The chat an assistant request went to, till its run ends (see watchAssistReply); whether that run began. */
+    private Sessions.Session assistChat;
+    private boolean assistRan;
+    private long assistAt;
+
+    /**
+     * A request asked with the assistant (the power button) gets its reply in the panel: the reply only flashed in the
+     * pill for a few seconds, and one in text alone went unseen (issue #125). Locked, its end is a notification already.
+     */
+    private void watchAssistReply(Sessions.Session ses) {
+        assistChat = ses;
+        assistRan = ses.running;
+        assistAt = SystemClock.uptimeMillis();
+    }
+
+    /** On every change of the chats: the assistant's chat finished its run with a reply, so the panel opens on it. */
+    private void assistReplyCheck() {
+        Sessions.Session s = assistChat;
+        if (s == null) return;
+        if (s.running) {
+            assistRan = true;
+            return;
+        }
+        if (!assistRan && SystemClock.uptimeMillis() - assistAt < 30_000) return; // (its run hasn't begun yet)
+        // an Auto chat handing the message to its next route (or waiting for one): the reply comes from that run
+        if (assistRan && s.lastReply.isEmpty() && (s.autoWaitAt != 0 || !s.autoPrompt.isEmpty())
+                && SystemClock.uptimeMillis() - assistAt < 30 * 60_000) return;
+        assistChat = null;
+        // not over a card, an open panel or the chat's own screen; nor on the lock screen
+        if (!assistRan || s.lastReply.isEmpty() || locked || expanded || pendingConfirm != null || hub.onScreen(s)
+                || !sessions.all.contains(s)) return;
+        showingList = false;
+        if (s != sessions.current) hub.select(s);
+        expand();
+    }
 
     /** Buddy as the phone's assistant (AssistActivity): listen now, or show what's waiting or running. */
     void assist() {
+        if (locked) { // no chat opens over the lock screen, whoever holds the phone: a card is its notification there,
+            if (pendingConfirm != null) noticeWaitingCard(); // live voice goes on without the panel, else it listens
+            else if (CodexLive.on()) return;                 // beside the bubble
+            else if ("live".equals(Prefs.assistMode(svc)) && liveReady()) goLive();
+            else if (!talkListening) talk(true);
+            return;
+        }
         if (pendingConfirm != null || hub.runningCount() > 0 || CodexLive.on()) expand();
         else if ("live".equals(Prefs.assistMode(svc)) && liveReady()) goLive();
-        else if (expanded || root.getVisibility() != View.VISIBLE) { // panel open, or hidden (dragged onto ✕):
-            expand();                                                  // the chat's own mic listens
+        else if (expanded || !Prefs.bubbleEnabled(svc)) { // panel open, or the bubble switched off (dragged
+            expand();                                       // onto ✕): the chat's own mic listens. (Only hidden because one of
+            // Buddy's screens is open, it listens beside the bubble as anywhere: talk() brings it up for that.)
             if (!Voice.listening()) toggleMic();
-        } else if (!talkListening) talk();
+        } else if (!talkListening) talk(true);
     }
 
     /** Live voice can start: it goes through Codex, which must be signed in (see CodexLive.available). */
@@ -1674,25 +1847,32 @@ final class Bubble implements ChatHub.Listener {
         }
         if (last != null) hub.select(last);
         else hub.create(agent); // and selected
-        expand();
+        if (!locked) expand(); // (not over the lock screen)
         startLive();
     }
 
-    /** Listen without opening the chat: waves under the bubble, the words beside it, sent when you pause. */
-    private void talk() {
-        talk(null, 0);
+    /**
+     * Listen without opening the chat: waves under the bubble, the words beside it, sent when you pause. assist: asked
+     * by the assistant (the power button), whose reply then shows in the panel.
+     */
+    private void talk(final boolean assist) {
+        talk(assist, null, 0);
     }
 
     /**
      * Talk's listening. A "hey buddy" turn passes itself and its window number: what the window hears then goes to
      * WakeWord (which sends the request, or listens once more), not straight to the chat.
      */
-    void talk(final WakeWord.Turn turn, final int window) {
+    void talk(final boolean assist, final WakeWord.Turn turn, final int window) {
         if (!Voice.micAllowed(svc)) {
             toast(svc.getString(R.string.bubble_allow_mic_tap_bubble));
             svc.startActivity(new android.content.Intent(svc, MainActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("askMic", true));
             return;
+        }
+        if (locked && expanded) { // (left open when the phone was locked: the bubble alone shows up there)
+            collapse();
+            openUnlocked = true;
         }
         String err = Voice.listen(svc, new Voice.Listener() {
             @Override
@@ -1707,9 +1887,19 @@ final class Bubble implements ChatHub.Listener {
                     WakeWord.heard(turn, window, text);
                     return;
                 }
+                if (Voice.takeInterrupted()) { // (cut off: kept in the box, not sent)
+                    keepInBox(text);
+                    return;
+                }
+                Sessions.Session ses = sessions.current;
+                if (ses == null) {
+                    ses = hub.create(Prefs.backend(svc));
+                    hub.select(ses);
+                }
                 sentAt = SystemClock.uptimeMillis();
-                String e = hub.sendTalk(text, false);
+                String e = hub.send(ses, text);
                 if (e != null) toast(e);
+                else if (assist) watchAssistReply(ses);
             }
 
             @Override
@@ -1744,14 +1934,25 @@ final class Bubble implements ChatHub.Listener {
         }
         talkListening = true;
         talkTurn = turn;
+        talkLocked = locked;
         noteListening = true; // the pill shows what's heard
+        applyEnabled(); // (kept out of Buddy's own screens until now: it's up while it listens)
         noteStatus(svc.getString(R.string.bubble_listening));
         showWaves(true);
+    }
+
+    /** Words heard hands-free when the listening was cut off (the chat left, the length limit): a draft, after the box's. */
+    private void keepInBox(String text) {
+        if (input == null || text == null || text.trim().isEmpty()) return;
+        String was = input.getText().toString().trim();
+        input.setText(was.isEmpty() ? text.trim() : was + " " + text.trim());
+        input.setSelection(input.length());
     }
 
     private void talkDone() {
         talkListening = false;
         talkTurn = null;
+        talkLocked = false;
         showWaves(false);
         noteDone();
         applyEnabled(); // (kept up only while it listened, it may go now)
@@ -1840,9 +2041,106 @@ final class Bubble implements ChatHub.Listener {
     private void noteDone() {
         noteListening = false;
         refreshStatus();
+        applyEnabled(); // (dictated over one of Buddy's screens: it stayed up for that)
     }
 
     /** Talk in the bubble: tap, speak, it sends when you stop. Tap again to send right away. */
+    // ------------------------------------------------- Uthe mic by hand
+
+    private TextView langChip;
+    /** The model chip's box: while the mic is held, the red mic, the time and the slide hint show in it. */
+    private FrameLayout heldBox;
+    /** The composer's row of buttons (under the text), and what paints its Send. */
+    private View composerRow;
+    private Runnable paintSendNow;
+    private View attachButton;
+
+    private final ManualMic manualMic = new ManualMic(new ManualMic.Host() {
+        @Override
+        public android.content.Context context() {
+            return svc;
+        }
+
+        @Override
+        public String draft() {
+            return input.getText().toString();
+        }
+
+        @Override
+        public void setDraft(String text) {
+            input.setText(text);
+            input.setSelection(input.length());
+        }
+
+        @Override
+        public android.widget.EditText box() {
+            return input;
+        }
+
+        @Override
+        public void send() {
+            Bubble.this.send();
+        }
+
+        @Override
+        public void showRecording(boolean on, boolean held) {
+            if (on && voiceBar.getVisibility() != View.VISIBLE) voiceBar.begin(null);
+            if (on && !held) hideKeyboard(); // held, the keyboard stays: it goes only once locked (or on a tap)
+            ManualMic.composerHeld(on && held, modelChip, attachButton, langChip);
+            // Codex's live button: gone at once while the mic records (no fading, no row moving), back once sent or deleted
+            if (live != null) ManualMic.hideAtOnce(live, on, CodexLive.available(svc, sessions.current));
+            ManualMic.squash(input, on && held);
+            voiceBar.hold(on && held);
+            ManualMic.place(voiceBar, composer, composerRow, on, held);
+            if (on) paintSendNow.run(); // (Send beside the mic out of sight while it records)
+            else {
+                micIdle();
+                paintSendNow.run();
+            }
+        }
+
+        @Override
+        public VoiceBar bar() {
+            return voiceBar;
+        }
+
+        @Override
+        public void toast(String s) {
+            Bubble.this.toast(s);
+        }
+
+        @Override
+        public boolean micReady() {
+            if (Voice.micAllowed(svc)) return true;
+            // only an activity can ask for the microphone permission
+            Bubble.this.toast(svc.getString(R.string.bubble_allow_mic_tap_mic));
+            svc.startActivity(new android.content.Intent(svc, MainActivity.class)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("askMic", true));
+            collapse();
+            return false;
+        }
+    });
+
+    private void paintLang() {
+        if (langChip == null) return;
+        String[] langs = Prefs.voiceLangs(svc).split(",");
+        String cur = Prefs.voiceLang(svc);
+        langChip.setText(cur.split("-")[0].toUpperCase(java.util.Locale.ROOT));
+        langChip.setContentDescription(svc.getString(R.string.voice_bar_language, Voice.languageName(cur)));
+        langChip.setVisibility(langs.length > 1 ? View.VISIBLE : View.GONE);
+        if (paintSendNow != null) paintSendNow.run(); // (with something written, Send stands there instead)
+    }
+
+    private void nextLanguage() {
+        String[] langs = Prefs.voiceLangs(svc).split(",");
+        String cur = Prefs.voiceLang(svc);
+        int i = java.util.Arrays.asList(langs).indexOf(cur);
+        String next = langs[(i + 1) % langs.length];
+        Prefs.setVoiceLang(svc, next);
+        paintLang();
+        toast(Voice.languageName(next));
+    }
+
     private void toggleMic() {
         if (Voice.listening()) {
             Voice.finishListening();
@@ -1869,7 +2167,7 @@ final class Bubble implements ChatHub.Listener {
             public void onFinal(String text) {
                 input.setText(before.isEmpty() ? text : before + " " + text);
                 micIdle();
-                send();
+                if (!Voice.takeInterrupted()) send(); // Interrupted, it stays a draft
             }
 
             @Override
@@ -1896,14 +2194,16 @@ final class Bubble implements ChatHub.Listener {
 
     private void micIdle() {
         if (voiceBar != null) showVoiceBar(false);
-        mic.setBackground(null);
-        mic.setImageTintList(android.content.res.ColorStateList.valueOf(Ui.MUTED));
+        paintLang();
+        mic.setBackground(ManualMic.idleCircle()); // A circle as big as Send's, the theme's colour
+        mic.setImageTintList(android.content.res.ColorStateList.valueOf(ManualMic.symbol()));
         input.setHint(changing ? svc.getString(R.string.card_change_hint)
                 : svc.getString(R.string.bubble_input_hint, sessions.current.brainName()));
     }
 
     private void stop() {
-        if (!sessions.current.running) toast(svc.getString(R.string.bubble_nothing_running_chat));
+        // (a chat with a team: its members may work while its own agent doesn't; Stop stops them too)
+        if (!Team.working(hub, sessions.current)) toast(svc.getString(R.string.bubble_nothing_running_chat));
         else hub.stop(sessions.current);
     }
 
@@ -1922,7 +2222,7 @@ final class Bubble implements ChatHub.Listener {
     /** The chats list or the new-chat picker is showing: no composer, like the app's Chats tab. */
     private void showListMode() {
         listScroll.setVisibility(showingList ? View.VISIBLE : View.GONE);
-        scroll.setVisibility(showingList ? View.GONE : View.VISIBLE);
+        scrollFrame.setVisibility(showingList ? View.GONE : View.VISIBLE);
         if (composer != null && voiceBar != null && voiceBar.getVisibility() != View.VISIBLE) {
             composer.setVisibility(showingList ? View.GONE : View.VISIBLE);
         }
@@ -1995,39 +2295,54 @@ final class Bubble implements ChatHub.Listener {
         TextView ml = Ui.sectionLabel(svc, svc.getString(R.string.bubble_model));
         ml.setPaddingRelative(dp(8), dp(16), 0, dp(4));
         sessionList.addView(ml);
+        final boolean auto = Auto.applies(svc, ses);
+        if (Auto.eligible(svc, ses)) { // Auto (issue #32): its agents are ticked on the chat's own screen
+            LinearLayout r = Ui.listRow(svc);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPaddingRelative(dp(8), dp(10), dp(8), dp(10));
+            r.addView(pickerRadio(auto), new LinearLayout.LayoutParams(dp(22), dp(22)));
+            LinearLayout t = new LinearLayout(svc);
+            t.setOrientation(LinearLayout.VERTICAL);
+            t.setPaddingRelative(dp(14), 0, 0, 0);
+            LinearLayout tr = new LinearLayout(svc);
+            tr.setGravity(Gravity.CENTER_VERTICAL);
+            tr.addView(Ui.title(svc, svc.getString(R.string.auto_name), 15));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            tp.setMarginStart(dp(8));
+            tr.addView(Ui.freeTag(svc), tp);
+            t.addView(tr);
+            t.addView(Ui.text(svc, svc.getString(R.string.auto_row_help), 13, Ui.MUTED));
+            r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            r.setOnClickListener(v -> {
+                if (!auto) {
+                    if (!Auto.anyReady(svc)) {
+                        android.widget.Toast.makeText(svc, R.string.auto_none_set_up, android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    hub.setAuto(ses, true);
+                }
+                closePicker();
+            });
+            sessionList.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
         Models.refresh(svc, () -> { // a service's list changed meanwhile: the picker again, with it
             if (pickingModel) renderSessionList();
         });
         java.util.List<String[]> options = Models.options(ses.backend, true);
-        java.util.List<Object[]> found = new java.util.ArrayList<>();
-        if (options.size() > Ui.SEARCH_FROM) {
-            android.widget.EditText search = Ui.listFilter(svc, svc.getString(R.string.chat_model_search), found);
-            LinearLayout.LayoutParams qp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            qp.leftMargin = qp.rightMargin = dp(4);
-            qp.bottomMargin = dp(4);
-            sessionList.addView(search, qp);
-        }
-        View heading = null;
+        Ui.Rows rows = new Ui.Rows(svc, sessionList, options.size(), 0);
         for (final String[] o : options) {
-            if (o[0] == null) { // an API key service's models
+            if (o[0] == null) { // a service's models
                 TextView sl = Ui.sectionLabel(svc, o[1]);
                 sl.setPaddingRelative(dp(8), dp(14), 0, dp(2));
-                sessionList.addView(sl);
-                heading = sl;
+                rows.head(sl);
                 continue;
             }
-            boolean on = o[0].equals(ses.model);
+            boolean on = !auto && o[0].equals(ses.model);
+            rows.add(Ui.modelKey(o), on, () -> {
             LinearLayout r = Ui.listRow(svc);
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.setPaddingRelative(dp(8), dp(10), dp(8), dp(10));
-            FrameLayout radio = new FrameLayout(svc);
-            radio.setBackground(rounded(0x00000000, 11, on ? Ui.ACCENT : Ui.MUTED, 2));
-            if (on) {
-                View in = new View(svc);
-                in.setBackground(Ui.oval(Ui.ACCENT));
-                radio.addView(in, new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER));
-            }
-            r.addView(radio, new LinearLayout.LayoutParams(dp(22), dp(22)));
+            r.addView(pickerRadio(on), new LinearLayout.LayoutParams(dp(22), dp(22)));
             LinearLayout t = new LinearLayout(svc);
             t.setOrientation(LinearLayout.VERTICAL);
             t.setPaddingRelative(dp(14), 0, 0, 0);
@@ -2035,16 +2350,48 @@ final class Bubble implements ChatHub.Listener {
             t.addView(Ui.single(Ui.monoText(svc, Models.detail(ses.backend, o[0], Models.defaultHint(ses)), 12, Ui.MUTED)));
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             r.setOnClickListener(v -> {
-                if (!o[0].equals(ses.model)) hub.setModel(ses, o[0]);
+                if (auto || !o[0].equals(ses.model)) hub.setModel(ses, o[0]); // (picked by hand: Auto is off)
                 closePicker();
             });
-            sessionList.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-            found.add(new Object[]{r, Ui.modelKey(o), heading});
+            return r;
+            });
         }
+        rows.done();
     }
 
-    private void showNewChat() {
+    /** A picker row's round mark, filled when it is the chat's. */
+    private View pickerRadio(boolean on) {
+        FrameLayout radio = new FrameLayout(svc);
+        radio.setBackground(rounded(0x00000000, 11, on ? Ui.ACCENT : Ui.MUTED, 2));
+        if (on) {
+            View in = new View(svc);
+            in.setBackground(Ui.oval(Ui.ACCENT));
+            radio.addView(in, new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER));
+        }
+        return radio;
+    }
+
+    /** The list of agents for a new chat; with one agent set up, the chat itself (issue #106) unless the list is asked for;
+     *  with several, the user's choice skips the list for the default agent (#141), the list a long press away. */
+    private void showNewChat(boolean list) {
         hideKeyboard();
+        String only = list ? null : SetupState.onlyReady(svc);
+        if (only != null) {
+            pickDev = Prefs.devMode(svc);
+            picking = pickingModel = false;
+            newChat(only);
+            updateViewing();
+            updateHeader();
+            return;
+        }
+        if (!list && Prefs.newChatDefaultAgent(svc) && SetupState.signedIn(svc, Prefs.backend(svc))) {
+            pickDev = Prefs.devMode(svc);
+            picking = pickingModel = false;
+            newChat(Prefs.backend(svc));
+            updateViewing();
+            updateHeader();
+            return;
+        }
         showingList = true;
         pickingModel = false;
         picking = true;
@@ -2184,6 +2531,32 @@ final class Bubble implements ChatHub.Listener {
                 svc.getString(R.string.chat_linux_tools_info), pickDev, on -> pickDev = on);
         sw.setPaddingRelative(dp(8), dp(4), dp(8), dp(12));
         sessionList.addView(sw, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        final String autoAgent = Auto.firstAgent(svc);
+        if (autoAgent != null) { // Auto (issue #32): free agents, one after the other
+            LinearLayout r = Ui.listRow(svc);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPaddingRelative(dp(8), dp(12), dp(8), dp(12));
+            r.addView(Ui.iconTile(svc, R.drawable.ms_auto_awesome));
+            LinearLayout t = new LinearLayout(svc);
+            t.setOrientation(LinearLayout.VERTICAL);
+            t.setPaddingRelative(dp(14), 0, 0, 0);
+            LinearLayout tr = new LinearLayout(svc);
+            tr.setGravity(Gravity.CENTER_VERTICAL);
+            tr.addView(Ui.title(svc, svc.getString(R.string.auto_name), 15));
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            tp.setMarginStart(dp(8));
+            tr.addView(Ui.freeTag(svc), tp);
+            t.addView(tr);
+            t.addView(Ui.text(svc, svc.getString(R.string.auto_new_chat_sub), 13, Ui.MUTED));
+            r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+            r.addView(Ui.icon(svc, R.drawable.ms_chevron_right, Ui.MUTED, 22));
+            r.setOnClickListener(v -> {
+                picking = false;
+                newChat(autoAgent);
+                hub.setAuto(sessions.current, true);
+            });
+            sessionList.addView(r, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
         String def = Prefs.backend(svc);
         for (Account acc : Account.ALL) {
             boolean ready = SetupState.signedIn(svc, acc.agent);
@@ -2236,6 +2609,7 @@ final class Bubble implements ChatHub.Listener {
         showListMode();
         messages.removeAllViews();
         log = null;
+        liveThoughts.clear();
         renderedFor = sessions.current;
         Sessions.Session ses = sessions.current;
         if (ses.messages.isEmpty()) {
@@ -2269,6 +2643,11 @@ final class Bubble implements ChatHub.Listener {
 
     private void updateHeader() {
         Sessions.Session ses = sessions.current;
+        if (speakerIcon != null) { // (it can change on the chat screen too)
+            boolean speak = Prefs.speakReplies(svc);
+            speakerIcon.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
+            speakerIcon.setImageTintList(android.content.res.ColorStateList.valueOf(speak ? Ui.ACCENT : Ui.MUTED));
+        }
         header.setText(pickingModel ? svc.getString(R.string.bubble_model_effort_title)
                 : picking ? svc.getString(R.string.bubble_new_chat)
                 : showingList ? svc.getString(R.string.bubble_chats_title) : ses.label());
@@ -2311,12 +2690,19 @@ final class Bubble implements ChatHub.Listener {
 
     @Override
     public void onChatsChanged() {
+        assistReplyCheck();
         if (renderedFor != sessions.current && !showingList) {
             renderCurrent();
             return;
         }
         paintLive();
         refreshStatus();
+        if (log != null && !showingList) log.sync(); // (the agent's thinking grows, or folded)
+        if (!showingList) for (java.util.Iterator<ThoughtRow> it = liveThoughts.iterator(); it.hasNext(); ) {
+            ThoughtRow th = it.next();
+            th.sync();
+            if (!th.msg.thinking) it.remove();
+        }
         if (showingList) renderSessionList();
         else if (expanded && renderedFor != null) restoreUnsent(renderedFor);
     }
@@ -2628,7 +3014,8 @@ final class Bubble implements ChatHub.Listener {
         vibrate(60);
         if (!open) collapse(); // the screen stays free for the step; the pill asks
         // in the chat's own screen the card shows there, with the same buttons: no panel popping up over it (#41)
-        else if (!hub.onScreen(cardChat)) expand();
+        else if (!hub.onScreen(cardChat) && !(MainActivity.shown && cardChat != null && Prefs.bubbleHideInApp(svc)
+                && Prefs.hadReply(svc))) expand(); // (the chat list shows it too: issue #73)
         // on the lock screen the card waits out of sight (a notification says so): approving needs the phone unlocked
         applyEnabled();
         if (card.countdown > 0) startCountdown(card.countdown);
@@ -2646,6 +3033,18 @@ final class Bubble implements ChatHub.Listener {
      */
     private void speakCard(final Card card) {
         if (!Prefs.speakReplies(svc) || CodexLive.on()) return;
+        if (Voice.listening()) { // Not over the user's dictation; read once it's done
+            final ConfirmCallback waiting = card.cb;
+            root.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (pendingConfirm != waiting) return; // answered by hand meanwhile
+                    if (Voice.listening()) root.postDelayed(this, 500);
+                    else speakCard(card);
+                }
+            }, 500);
+            return;
+        }
         String said = card.options == null ? svc.getString(R.string.voice_card_approval, card.text)
                 : svc.getString(R.string.voice_card_question, card.text, android.text.TextUtils.join(", ", card.options));
         final boolean answer = Prefs.voiceCards(svc);
@@ -2671,6 +3070,10 @@ final class Bubble implements ChatHub.Listener {
     private void listenForCard(final Card card, final int tries) {
         final ConfirmCallback cb = card.cb;
         if (pendingConfirm != cb || Triggers.locked(svc) || changing) return;
+        if (Voice.listening()) { // Starting to listen would cancel the user's dictation
+            root.postDelayed(() -> listenForCard(card, tries), 500);
+            return;
+        }
         Voice.listen(svc, new Voice.Listener() {
             @Override
             public void onPartial(String text) {
@@ -2678,7 +3081,8 @@ final class Bubble implements ChatHub.Listener {
 
             @Override
             public void onFinal(String text) {
-                if (pendingConfirm != cb || Triggers.locked(svc)) return;
+                // cut off (the panel closed, the chat left) and half heard: no answer, the card waits for one by hand
+                if (Voice.takeInterrupted() || pendingConfirm != cb || Triggers.locked(svc)) return;
                 String heard = " " + text.toLowerCase(Ui.locale(svc)).replaceAll("[\\p{Punct}¿¡。、，！？]+", " ").replaceAll("\\s+", " ").trim() + " ";
                 if (card.options != null) { // an option by its words, or what was said as the user's own answer
                     for (String o : card.options) {
@@ -2729,6 +3133,7 @@ final class Bubble implements ChatHub.Listener {
             else showCard(next);
         }
         paintCardLabel();
+        applyEnabled(); // no card left: a bubble that was up only for it goes again (answered while it was folded)
     }
 
     private void setCardLabel(String label) {
@@ -2917,6 +3322,11 @@ final class Bubble implements ChatHub.Listener {
     private String activityChat;
     private long activityAt;
     private static final long ACTIVITY_MS = 8_000;
+    /** Working off the screen: how long the small pill shows something new (see refreshStatus). */
+    private static final long BG_PILL_MS = 4_000;
+    private String bgShown;
+    private long bgAt;
+    private final Runnable bgHide = this::refreshStatus;
     private final Runnable activityExpired = this::refreshStatus;
 
     /**
@@ -2956,9 +3366,10 @@ final class Bubble implements ChatHub.Listener {
         if (paused && pendingConfirm == null) {
             text = svc.getString(R.string.bubble_pill_paused);
         } else if (controlling && pendingConfirm == null) {
-            String step = fresh && !activityBrowser ? activity : text; // the tool's own step is the most precise
-            text = step == null || step.isEmpty() ? svc.getString(R.string.bubble_using_phone)
-                    : svc.getString(R.string.bubble_using_phone_status, step);
+            // each step shows for a few seconds, then the pill goes until the next one (issue #73: a long phone command
+            // kept it on the screen the whole time); the working ring and the screen's edge still say it's at work
+            String step = fresh && !activityBrowser ? activity : null;
+            text = step == null || step.isEmpty() ? null : svc.getString(R.string.bubble_using_phone_status, step);
         } else if (browsing && pendingConfirm == null) {
             text = activity;
         }
@@ -2990,22 +3401,41 @@ final class Bubble implements ChatHub.Listener {
         // working, but not on the screen (the background browser, Linux tools, thinking): the phone is the user's, so
         // the pill says so above the status and the ring is calm; on the screen (ControlIndicator) the look stays loud
         boolean background = !paused && !controlling && (running || browsing) && pendingConfirm == null;
-        if (!paused && (controlling || browsing || hub.runningCount() > 0) && pendingConfirm == null && !Prefs.menuHinted(svc)) {
+        if (!paused && !background && (controlling || browsing || hub.runningCount() > 0) && pendingConfirm == null && !Prefs.menuHinted(svc)) {
             text = text == null ? svc.getString(R.string.bubble_pill_hold_hint)
                     : svc.getString(R.string.bubble_pill_status_hold_hint, text);
         }
         if (!noteListening) { // while dictating a note the pill shows what's heard
             CharSequence shown = text;
+            boolean small = false;
             if (background && text != null) {
-                android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(
-                        svc.getString(R.string.bubble_pill_background));
-                sb.setSpan(new android.text.style.RelativeSizeSpan(0.85f), 0, sb.length(), 0);
-                sb.setSpan(new android.text.style.ForegroundColorSpan(Ui.MUTED), 0, sb.length(), 0);
-                shown = sb.append('\n').append(text);
-            }
-            pill.setMaxLines(background ? 3 : 2); // the note's line, then the status's two
+                // working off the screen: the phone is the user's, so the pill is small and brief, one line for a few
+                // seconds when there's something new (it stayed on the screen the whole time); the calm ring says the rest
+                // (an agent outside Buddy's chats in the background browser: its own step, no chat's text)
+                String now = hub.runningCount() == 0 ? text.toString() : hub.pillText();
+                long t = android.os.SystemClock.elapsedRealtime();
+                // new is a chat starting or ending, another chat taking the latest step, or a reply: not every step
+                Sessions.Session about = hub.pillChat();
+                int n = hub.runningCount();
+                String key = n + "|" + (about == null ? "" : about.id) + (n == 0 ? "|" + now : "");
+                if (now != null && !key.equals(bgShown)) {
+                    bgShown = key;
+                    bgAt = t;
+                }
+                small = true;
+                shown = now;
+                if (now == null || t - bgAt >= BG_PILL_MS) shown = null;
+                else {
+                    root.removeCallbacks(bgHide);
+                    root.postDelayed(bgHide, BG_PILL_MS - (t - bgAt) + 50);
+                }
+            } else bgShown = null;
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, small ? 11 : 13);
+            pill.setPaddingRelative(dp(small ? 9 : 12), dp(small ? 4 : 8), dp(small ? 9 : 12), dp(small ? 4 : 8));
+            pill.setMaxWidth(dp(small ? 170 : 250));
+            pill.setMaxLines(small ? 1 : 2);
             pill.setText(shown == null ? "" : shown);
-            pill.setVisibility(text == null ? View.GONE : View.VISIBLE);
+            pill.setVisibility(shown == null ? View.GONE : View.VISIBLE);
         }
         ring.setCalm(background);
         // in control: a solid accent pill, so it's clear not to touch the phone
@@ -3295,6 +3725,7 @@ final class Bubble implements ChatHub.Listener {
     private void renderHelpers(Sessions.Session ses) {
         if (helpersList == null) return;
         java.util.List<Sessions.Session> l = ses == null || !ses.parent.isEmpty() ? new java.util.ArrayList<>() : Helpers.of(hub, ses.id);
+        if (ses != null && ses.team != null) l.addAll(Team.sessions(hub, ses)); // its team's members, the same way
         StringBuilder sig = new StringBuilder();
         for (Sessions.Session h : l) sig.append(h.id).append(h.running).append(h.outcome).append(h.status).append('|');
         if (sig.toString().equals(helpersShown)) return;
@@ -3478,21 +3909,30 @@ final class Bubble implements ChatHub.Listener {
 
     /** The open run of tool steps (grouped like the chat screen's log), or null. */
     private StepLog log;
+    /** Thinking still going in a step group left behind (see ChatActivity.liveThoughts). */
+    private final java.util.List<ThoughtRow> liveThoughts = new java.util.ArrayList<>();
 
     /**
      * A message with its files, as in the chat screen: under a reply, above what the user wrote. Pictures show, other
      * files are chips that open them (a PDF an agent saved to Downloads, say).
      */
     private void showMessage(Sessions.Msg m) {
+        if (m.thought != null) { // the agent's thinking: a row among the steps (see ThoughtRow)
+            openLog().addThought(m);
+            followEnd();
+            return;
+        }
         boolean sent = m.kind == Kind.USER && SystemClock.uptimeMillis() - sentAt < 3000; // (not a rule's or a schedule's)
         if (m.files.isEmpty()) {
-            showMessage(m.kind, m.text);
+            // (in a chat with a team: which member said it; the chat screen shows it in the member's colour)
+            showMessage(m.kind, m.kind == Kind.STEP && m.notDone ? ChatHub.REFUSED + m.text // (not done: drawn so)
+                    : m.from.isEmpty() ? m.text : m.kind == Kind.BUDDY ? "**" + m.fromName + ":** " + m.text : m.fromName + ": " + m.text);
             if (sent) scrollToEnd();
             else followEnd();
             return;
         }
         boolean user = m.kind == Kind.USER;
-        if (!user && !m.text.isEmpty()) showMessage(m.kind, m.text);
+        if (!user && !m.text.isEmpty()) showMessage(m.kind, m.kind == Kind.STEP && m.notDone ? ChatHub.REFUSED + m.text : m.text);
         for (String id : m.files) {
             if (Attachments.isImage(id)) showPicture(id, user);
             else showFileChip(id, user);
@@ -3571,23 +4011,30 @@ final class Bubble implements ChatHub.Listener {
         }
     }
 
-    private void showMessage(Kind kind, String text) {
-        if (text == null) return;
+    /** The open run of steps, started here if there is none (after a reply, say). */
+    private StepLog openLog() {
         View hint = messages.findViewWithTag("hint");
         if (hint != null) messages.removeView(hint);
+        if (log == null) {
+            log = new StepLog();
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(10);
+            messages.addView(log.view, lp);
+        }
+        log.setLive(sessions.current.running);
+        return log;
+    }
+
+    private void showMessage(Kind kind, String text) {
+        if (text == null) return;
         if (kind == Kind.STEP) {
-            if (log == null) {
-                log = new StepLog();
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                lp.topMargin = dp(10);
-                messages.addView(log.view, lp);
-            }
-            log.add(text);
-            log.setLive(sessions.current.running);
+            openLog().add(text);
             followEnd();
             return;
         }
+        View hint = messages.findViewWithTag("hint");
+        if (hint != null) messages.removeView(hint);
         if (log != null) {
             log.finish();
             log = null;
@@ -3603,6 +4050,7 @@ final class Bubble implements ChatHub.Listener {
                 tv.setBackground(Ui.corners(svc, Ui.USER, 20, 20, 6, 20));
                 tv.setPaddingRelative(dp(14), dp(10), dp(14), dp(10));
                 Ui.linkifyForService(tv, this::collapse);
+                MathRender.track(tv); // and formulas (issue #110)
                 p.gravity = Gravity.END;
                 p.setMarginStart(dp(40));
                 v = tv;
@@ -3617,16 +4065,21 @@ final class Bubble implements ChatHub.Listener {
                     col.setOrientation(LinearLayout.VERTICAL);
                     for (String[] part : parts) {
                         boolean table = "table".equals(part[0]);
+                        boolean quote = "quote".equals(part[0]);
+                        boolean math = "math".equals(part[0]);
                         View pv = table ? Ui.tableView(svc, part[1], this::collapse, cell -> {
                             Ui.linkifyForService(cell, this::collapse);
                             copyOnLongPress(cell, text);
-                        }) : replyText(part[1]);
-                        if (!table) copyOnLongPress(pv, text); // every part copies the whole reply, as one without tables does
+                        }) : quote ? Ui.quoteBox(svc, replyText(part[1]), part[1], () -> android.widget.Toast
+                                .makeText(svc, R.string.chat_copied, android.widget.Toast.LENGTH_SHORT).show())
+                                : math ? Ui.mathBlock(svc, part[1], part[2], f -> copyOnLongPress(f, text))
+                                : replyText(part[1]);
+                        if (!table) copyOnLongPress(quote ? ((android.view.ViewGroup) pv).getChildAt(0) : pv, text); // every part copies the whole reply, as one without tables does
                         LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(table
                                 ? LinearLayout.LayoutParams.WRAP_CONTENT : LinearLayout.LayoutParams.MATCH_PARENT,
                                 LinearLayout.LayoutParams.WRAP_CONTENT);
                         if (col.getChildCount() > 0) pp.topMargin = dp(10);
-                        if (table) pp.setMarginStart(dp(4));
+                        if (table || math) pp.setMarginStart(dp(4));
                         col.addView(pv, pp);
                     }
                     v = col;
@@ -3687,6 +4140,7 @@ final class Bubble implements ChatHub.Listener {
         tv.setLineSpacing(0, 1.25f);
         tv.setPaddingRelative(dp(4), dp(2), dp(4), dp(2));
         Ui.linkifyForService(tv, this::collapse);
+        MathRender.track(tv); // formulas, drawn as the engine has them (issue #110)
         copyOnLongPress(tv, Ui.linkCopy(md, 0, md.length())); // as shown, links as "text (address)"
         return tv;
     }
@@ -3765,6 +4219,8 @@ final class Bubble implements ChatHub.Listener {
         int n;
         boolean open, live, userToggled;
         FrameLayout lastMark;
+        /** The agent's thinking among the steps (not counted as tool calls). */
+        final java.util.List<ThoughtRow> thoughts = new java.util.ArrayList<>();
         /** The header's mark: a spinner while the run works, a check once it's done (as each step's). */
         final FrameLayout headMark = new FrameLayout(svc);
 
@@ -3786,6 +4242,8 @@ final class Bubble implements ChatHub.Listener {
             head.setOnClickListener(v -> {
                 userToggled = true;
                 setOpen(!open);
+                // thinking alone: the tap that opens the log opens its thinking too (its header already said it)
+                if (n == 0) for (ThoughtRow th : thoughts) th.setOpen(open);
             });
             view.addView(head);
             rows.setPaddingRelative(dp(14), 0, dp(14), dp(12));
@@ -3793,10 +4251,34 @@ final class Bubble implements ChatHub.Listener {
             setOpen(false);
         }
 
-        void add(String step) {
+        /** The agent's thinking: its own row, not a tool call. */
+        void addThought(Sessions.Msg m) {
+            if (lastMark != null) mark(lastMark, false); // (the step before it is done)
+            lastMark = null;
+            ThoughtRow th = new ThoughtRow(svc, m, () -> toast(svc.getString(R.string.bubble_copied)));
+            thoughts.add(th);
+            rows.addView(th.view);
+            paintCount();
+        }
+
+        /** Its thinking as it grows and folds. */
+        void sync() {
+            for (ThoughtRow th : thoughts) th.sync();
+            paintCount();
+        }
+
+        /** "3 tool calls"; a log of thinking alone says what its thinking says ("Thought for 12 s"). */
+        private void paintCount() {
+            count.setText(n == 0 && !thoughts.isEmpty() ? ThoughtRow.label(svc, thoughts.get(thoughts.size() - 1).msg)
+                    : svc.getResources().getQuantityString(R.plurals.bubble_tool_calls, n, n));
+        }
+
+        void add(String raw) {
             n++;
-            count.setText(svc.getResources().getQuantityString(R.plurals.bubble_tool_calls, n, n));
+            paintCount();
             if (lastMark != null) mark(lastMark, false);
+            final boolean refused = raw.startsWith(ChatHub.REFUSED); // (Buddy refused it: a muted cross, as in the chat)
+            final String step = refused ? raw.substring(ChatHub.REFUSED.length()) : raw;
             String s = step.trim();
             if (s.startsWith("✓ ")) s = s.substring(2); // the row gets its own check mark
             int cut = -1;
@@ -3825,6 +4307,13 @@ final class Bubble implements ChatHub.Listener {
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             copyOnLongPress(r, step);
             rows.addView(r);
+            if (refused) {
+                m.addView(Ui.icon(svc, R.drawable.ms_close, Ui.MUTED, 16), new FrameLayout.LayoutParams(dp(16), dp(16)));
+                t.setAlpha(0.6f);
+                r.setContentDescription(svc.getString(R.string.chat_step_refused, step));
+                lastMark = null;
+                return;
+            }
             lastMark = m;
             mark(m, live);
         }
@@ -3850,6 +4339,8 @@ final class Bubble implements ChatHub.Listener {
         void finish() {
             setLive(false);
             fold();
+            sync(); // (its thinking folded as the answer came: drawn so before the log is left behind)
+            for (ThoughtRow th : thoughts) if (th.msg.thinking && !liveThoughts.contains(th)) liveThoughts.add(th);
         }
 
         /** Every automatic close: not under a reader (a laid-out log above the end), or the text below it would move (017). */
@@ -4063,8 +4554,9 @@ final class Bubble implements ChatHub.Listener {
         private int startX, startY;
         private boolean dragging, menu;
         private final Runnable hold = () -> {
-            menu = true;
             holdRing.cancel();
+            if (locked) return; // (up on the lock screen only while it listens, issue #160: no menu there)
+            menu = true;
             openMenu();
         };
 
@@ -4178,7 +4670,7 @@ final class Bubble implements ChatHub.Listener {
                         // the chat in the app, or the panel; a waiting card always opens the panel
                         String action = Prefs.tapAction(svc);
                         if (pendingConfirm != null) expand();
-                        else if ("talk".equals(action) && hub.runningCount() == 0 && !CodexLive.on()) talk();
+                        else if ("talk".equals(action) && hub.runningCount() == 0 && !CodexLive.on()) talk(false);
                         else {
                             selectStatusChat();
                             if ("app".equals(action)) openInApp(false);
