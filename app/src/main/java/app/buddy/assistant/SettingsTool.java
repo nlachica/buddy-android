@@ -200,11 +200,13 @@ final class SettingsTool {
         }));
         agentsModels(svc, l);
         voice(svc, l);
-        // upstream 2.3.14, Models on this phone → Runs on: npu and gpu only on a Snapdragon phone, as on the screen
-        l.add(new Scalar("onphone_device", () -> OnPhone.snapdragon() ? OnPhone.device(svc) : "cpu", v -> OnPhone.setDevice(svc, v),
+        // upstream 2.3.14, Models on this phone → Runs on: what the screen offers (OnPhone.deviceOk)
+        l.add(new Scalar("onphone_device", () -> OnPhone.snapdragon() || OnPhone.ownEngine(svc) ? OnPhone.device(svc) : "cpu",
+                v -> OnPhone.setDevice(svc, v),
                 " A model running now finishes its answer first.", "auto", "npu", "gpu", "cpu").ready(v -> {
-            if ((v.equals("npu") || v.equals("gpu")) && !OnPhone.snapdragon()) {
-                throw new IllegalArgumentException("npu and gpu need a Snapdragon phone; this one runs models on its cpu");
+            if (!v.equals("cpu") && !OnPhone.deviceOk(v, OnPhone.snapdragon(), OnPhone.ownEngine(svc))) {
+                throw new IllegalArgumentException("npu needs a Snapdragon phone, and auto and gpu need one or a downloaded "
+                        + "Qwen4 on Buddy's own engine; this phone runs models on its cpu");
             }
         }));
         // upstream 2.3.15, Models on this phone → Think before answering (off by default: slow on small models)
@@ -668,24 +670,72 @@ final class SettingsTool {
 
     /** A list item that can only be taken away: a computer, a paired device, a routine. */
     static Setting item(String name, Supplier<String> get, Runnable remove) {
-        return new Setting(name, "\"\" removes it") {
+        return new Removable(name, get, remove);
+    }
+
+    /** computer/&lt;name or id&gt;: the one the card was for, by its id (a computer connected anew under the name isn't). */
+    static Setting computer(Context c, String want) {
+        Supplier<Computers.Computer> m = () -> {
+            for (Computers.Computer x : Computers.all(c)) if (x.id.equals(want) || x.name.equalsIgnoreCase(want)) return x;
+            return null;
+        };
+        return saved("computer/" + want, Computers.class, () -> m.get() == null ? null : m.get().id,
+                () -> Computers.remove(c, m.get().id));
+    }
+
+    /** routine/&lt;name&gt;: the one the card was for, by what it does (one saved anew under the name isn't). */
+    static Setting routine(Context c, String name) {
+        return saved("routine/" + name, Routines.class, () -> {
+            JSONObject r = Routines.find(c, name);
+            return r == null ? null // (not its run counts: a run meanwhile changes nothing)
+                    : r.optString("about") + "\n" + r.opt("steps") + "\n" + r.optLong("saved");
+        }, () -> Routines.delete(c, Routines.find(c, name).optString("name")));
+    }
+
+    /**
+     * A list's entry that is shown as "saved". what tells one entry from another under the same name; lock is the
+     * store's own, so nothing replaces the entry between that check and its removal.
+     */
+    private static Setting saved(String name, Object lock, Supplier<String> what, Runnable remove) {
+        return new Removable(name, what, remove) {
             @Override
-            String get() {
-                return get.get();
+            String view(String snapshot) {
+                return snapshot == null ? "(none)" : "saved";
             }
 
             @Override
-            String check(String value) {
-                if (!value.trim().isEmpty()) throw new IllegalArgumentException(name + " only takes \"\", which removes it");
-                return "";
-            }
-
-            @Override
-            String set(String value) {
-                remove.run();
-                return "";
+            Object lock() {
+                return lock;
             }
         };
+    }
+
+    private static class Removable extends Setting {
+        private final Supplier<String> get;
+        private final Runnable remove;
+
+        Removable(String name, Supplier<String> get, Runnable remove) {
+            super(name, "\"\" removes it");
+            this.get = get;
+            this.remove = remove;
+        }
+
+        @Override
+        String get() {
+            return get.get();
+        }
+
+        @Override
+        String check(String value) {
+            if (!value.trim().isEmpty()) throw new IllegalArgumentException(name + " only takes \"\", which removes it");
+            return "";
+        }
+
+        @Override
+        String set(String value) {
+            remove.run();
+            return "";
+        }
     }
 
     /**
@@ -1980,14 +2030,7 @@ final class SettingsTool {
                 else ElevenLabs.saveKey(svc, key);
             }, Linux.root(svc), file);
         }
-        if (name.startsWith("computer/")) {
-            String want = name.substring(9);
-            Supplier<Computers.Computer> m = () -> {
-                for (Computers.Computer x : Computers.all(svc)) if (x.id.equals(want) || x.name.equalsIgnoreCase(want)) return x;
-                return null;
-            };
-            return item(name, () -> m.get() == null ? null : "saved", () -> Computers.remove(svc, m.get().id));
-        }
+        if (name.startsWith("computer/")) return computer(svc, name.substring(9));
         if (name.startsWith("device/")) {
             String id = name.substring(7);
             return item(name, () -> {
@@ -1995,11 +2038,7 @@ final class SettingsTool {
                 return null;
             }, () -> WebDevices.remove(svc, id));
         }
-        if (name.startsWith("routine/")) {
-            String routine = name.substring(8);
-            return item(name, () -> Routines.find(svc, routine) == null ? null : "saved",
-                    () -> Routines.delete(svc, Routines.find(svc, routine).optString("name")));
-        }
+        if (name.startsWith("routine/")) return routine(svc, name.substring(8));
         if (name.startsWith("skill/")) return skill(Skills.dir(svc), name.substring(6));
         if (name.matches("mcp/[a-z0-9_]+/key")) {
             return mcpKey(svc, name.substring(4, name.length() - 4), Linux.root(svc), file);

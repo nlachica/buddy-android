@@ -299,6 +299,17 @@ final class OnPhone {
         return sp(c).getString("device", "auto");
     }
 
+    /** Qwen4 is there on Buddy's own engine, which can use the GPU of phones without a Snapdragon too. */
+    static boolean ownEngine(Context c) {
+        Model q = model(BuddyEngine.ID);
+        return q != null && downloaded(c, q) && buddyEngine(c, q);
+    }
+
+    /** Whether "Runs on" offers this device: the screen's and buddy_settings' one rule (own: {@link #ownEngine}). */
+    static boolean deviceOk(String d, boolean snapdragon, boolean own) {
+        return snapdragon || "cpu".equals(d) || own && !"npu".equals(d);
+    }
+
     static void setDevice(Context c, String d) {
         if (d.equals(device(c))) return; // (the one already picked: a chat's model keeps running)
         sp(c).edit().putString("device", d).apply();

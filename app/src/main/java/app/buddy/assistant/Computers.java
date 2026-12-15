@@ -72,14 +72,14 @@ final class Computers {
         sp(c).edit().putString("all", a.toString()).apply();
     }
 
-    static void add(Context c, Computer m) {
+    static synchronized void add(Context c, Computer m) {
         List<Computer> list = all(c);
         list.removeIf(o -> o.name.equalsIgnoreCase(m.name));
         list.add(m);
         save(c, list);
     }
 
-    static void remove(Context c, String id) {
+    static synchronized void remove(Context c, String id) {
         List<Computer> list = all(c);
         list.removeIf(o -> o.id.equals(id));
         save(c, list);

@@ -121,15 +121,14 @@ final class OnPhonePanel {
                 {"npu", a.getString(R.string.onphone_dev_npu), R.drawable.ms_memory},
                 {"gpu", a.getString(R.string.onphone_dev_gpu), R.drawable.bd_gpu}, {"cpu", a.getString(R.string.onphone_dev_cpu), R.drawable.bd_cpu}};
         // Qwen4 runs on Buddy's own engine, which can use the GPU of other phones too: the pick holds for it there
-        OnPhone.Model q = sd ? null : OnPhone.model(BuddyEngine.ID);
-        boolean own = q != null && OnPhone.downloaded(a, q) && OnPhone.buddyEngine(a, q);
+        boolean own = !sd && OnPhone.ownEngine(a);
         String picked = sd || own ? OnPhone.device(a) : "cpu";
         LinearLayout box = row(a);
         box.setPaddingRelative(dp(a, 4), dp(a, 4), dp(a, 4), dp(a, 4));
         box.setBackground(rounded(a, CARD, 16));
         for (Object[] o : devs) {
             String id = (String) o[0];
-            boolean on = id.equals(picked), off = !on && !sd && !(own ? !"npu".equals(id) : "cpu".equals(id));
+            boolean on = id.equals(picked), off = !on && !OnPhone.deviceOk(id, sd, own);
             LinearLayout cell = column(a);
             cell.setGravity(Gravity.CENTER_HORIZONTAL);
             cell.setPaddingRelative(dp(a, 2), dp(a, 9), dp(a, 2), dp(a, 8));
