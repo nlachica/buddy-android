@@ -402,7 +402,7 @@ final class Tools {
                         + "command line on the phone itself, as Android's shell user (what `adb shell` gives): pm, am, "
                         + "settings, dumpsys, logcat -d, getprop, files under /sdcard. Returns its exit code and output "
                         + "(the last 20,000 characters). The user approves each command on a card first, unless they "
-                        + "turned that off. This is not Buddy's Linux: your own shell is for files there. To use the "
+                        + "turned that off; a command that names Buddy or the accessibility settings always asks. This is not Buddy's Linux: your own shell is for files there. To use the "
                         + "screen, use the phone tools (tap, type_text, ...), not `input`. Never use it to get around "
                         + "an approval card, a BLOCKED answer or a step the user has to do themselves.",
                 props().put("command", strProp("The command line (run by sh -c)"))
@@ -870,13 +870,16 @@ final class Tools {
     }
 
     /**
-     * Commands that touch the screen or Buddy itself: the phone tools do the first with Buddy's checks (a raw touch
-     * could tap an approval card), and the second is the user's alone. A tripwire for the plain cases, not a wall:
-     * a command line can hide what it does, which is why each one goes to the user first unless they turned that off.
+     * Commands that touch the screen: refused, the phone tools do that with Buddy's checks (a raw touch could tap an
+     * approval card). A tripwire for the plain cases, not a wall: a command line can hide what it does, which is why
+     * each one goes to the user first unless they turned that off.
      */
     static final java.util.regex.Pattern SHELL_NO = java.util.regex.Pattern.compile(
-            "(?:^|[\\s;&|(`])(?:/system/bin/)?(?:input|sendevent|monkey|uiautomator)(?:\\s|$)|cmd\\s+input"
-                    + "|app\\.buddy\\.assistant|enabled_accessibility_services|accessibility_enabled");
+            "(?:^|[\\s;&|(`])(?:/system/bin/)?(?:input|sendevent|monkey|uiautomator)(?:\\s|$)|cmd\\s+input");
+
+    /** Commands that name Buddy or the accessibility settings: these always ask (the same kind of tripwire). */
+    static final java.util.regex.Pattern SHELL_OWN = java.util.regex.Pattern.compile(
+            "app\\.buddy\\.assistant|enabled_accessibility_services|accessibility_enabled");
 
     /**
      * Does a phone command of this chat ask first: the chat's own choice (its options, issue #101; a team member goes
@@ -910,14 +913,18 @@ final class Tools {
         if (cmd.isEmpty()) return "Give the command.";
         if (cmd.length() > 4000) return "That command is too long (4,000 characters at most). Put a script in a file under /sdcard and run that.";
         if (SHELL_NO.matcher(cmd).find()) {
-            return "BLOCKED: phone commands don't touch the screen or Buddy itself. For taps, typing and swipes use the "
-                    + "phone tools, which ask the user where they should; Buddy's own settings are the user's.";
+            return "BLOCKED: phone commands don't touch the screen. For taps, typing and swipes use the phone tools, "
+                    + "which ask the user where they should.";
         }
         int secs = Math.max(1, Math.min(300, a.optInt("timeout_s", 60)));
         // from another computer (Phone tools on Tailscale) every command asks, whatever the switch says
         boolean remote = McpServer.CALLER_REMOTE.get() != null;
-        if ((shellAsk(chat) || remote) && !Guard.takeApproval(false, cmd)) {
-            String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false, !remote && !Bypass.secretOrMoney(cmd)); // 020
+        // 041: a command about Buddy asks whatever the chat's switch, an earlier confirm or Bypass say
+        boolean own = SHELL_OWN.matcher(cmd).find();
+        if (own) Guard.takeApproval(true);
+        if (own || (shellAsk(chat) || remote) && !Guard.takeApproval(false, cmd)) {
+            String answer = svc.askConfirm(svc.getString(R.string.tools_card_shell, cmd), false,
+                    !own && !remote && !Bypass.secretOrMoney(cmd)); // 020
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
         svc.showActivity(svc.getString(R.string.activity_shell), null);

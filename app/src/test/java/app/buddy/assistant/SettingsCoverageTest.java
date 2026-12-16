@@ -676,7 +676,27 @@ public class SettingsCoverageTest {
             assertTrue(n, SettingsTool.keepsCard(n, false));
         }
         assertTrue(!SettingsTool.keepsCard("files_hidden", false));
-        refused(named("phone_commands_ask"), "off");
+    }
+
+    @Test
+    public void thePhoneCommandCardsAreSwitchesThatKeepTheirCard() throws Exception {
+        for (String n : new String[]{"phone_commands_ask", "chat/c1/shell_ask"}) {
+            assertTrue(n, SettingsTool.keepsCard(n, false));
+            AtomicReference<String> now = new AtomicReference<>("on");
+            SettingsTool.Setting s = SettingsTool.shellAsk(n, now::get, on -> now.set(on ? "on" : "off"));
+            edit(s, "off", DENY);
+            assertEquals("on", now.get());
+            List<String> cards = new ArrayList<>();
+            edit(s, "off", card -> {
+                cards.add(card);
+                return YES;
+            });
+            assertEquals("off", now.get());
+            assertTrue(cards.get(0), cards.get(0).endsWith("New: off: phone commands then run without a card"));
+            edit(s, "on", APPROVE);
+            assertEquals("on", now.get());
+            refused(s, "maybe");
+        }
     }
 
     @Test

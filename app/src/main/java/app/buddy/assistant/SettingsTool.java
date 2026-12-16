@@ -172,8 +172,8 @@ final class SettingsTool {
                 return paired(svc, super.check(value));
             }
         });
-        // the approval gate for phone commands: only the user changes it
-        l.add(readOnly("phone_commands_ask", () -> Prefs.phoneShellAsk(svc) ? "on" : "off"));
+        l.add(shellAsk("phone_commands_ask", () -> Prefs.phoneShellAsk(svc) ? "on" : "off",
+                on -> Prefs.setPhoneShellAsk(svc, on)));
         l.add(onOff("notification_rules", () -> Prefs.rulesOn(svc), on -> Prefs.setRulesOn(svc, on)));
         l.add(onOff("chat_bubble", () -> Prefs.bubbleEnabled(svc), on -> {
             Prefs.setBubbleEnabled(svc, on);
@@ -899,13 +899,13 @@ final class SettingsTool {
         };
     }
 
-    /** A switch only the user changes (the card for phone commands). */
-    private static Setting readOnly(String name, Supplier<String> get) {
-        return new Scalar(name, get, v -> { }, "", "on", "off") {
+    /** The card in front of phone commands (Settings' switch or a chat's): the card for "off" says what that means. */
+    static Scalar shellAsk(String name, Supplier<String> get, Consumer<Boolean> set) {
+        return new Scalar(name, get, v -> set.accept(v.equals("on")), "", "on", "off") {
             @Override
-            String check(String value) {
-                throw new IllegalArgumentException(name + " is read-only: it is the approval card for phone commands, "
-                        + "and only the user changes it");
+            String[] card(String snapshot, String value) {
+                return new String[]{view(snapshot),
+                        value.equals("off") ? "off: phone commands then run without a card" : value};
             }
         };
     }
@@ -2076,12 +2076,13 @@ final class SettingsTool {
      * secrets (keys, key files), the approvals modes, and the settings that decide which money steps card (per-app
      * modes, button rules, built-in risky words, a chat's allowed apps), whatever the new value. Also the phone tool
      * switches (Settings and a chat's, upstream 2.3.17: its screen is the user's, so a tool never comes back on
-     * without them seeing it) and sms_codes (one-time codes).
+     * without them seeing it) and sms_codes (one-time codes), and the card in front of phone commands.
      */
     static boolean keepsCard(String name, boolean keyFile) {
         return keyFile || name.endsWith("/key") || name.equals("builtin_risky_words") || name.startsWith("app/")
                 || name.startsWith("button/") || name.matches("chat/[^/]+/(approvals|allowed/.+|tool/.+)")
                 || name.startsWith("tool/") || name.equals("sms_codes")
+                || name.equals("phone_commands_ask") || name.matches("chat/[^/]+/shell_ask")
                 // 2.9.0: what lets someone else in, or takes a guard away
                 || name.matches("other_devices|web_screens|quiet_install|rule_files|assist_unlocked_only");
     }
@@ -2219,10 +2220,14 @@ final class SettingsTool {
                         return c == null ? "that chat is gone" : ChatHub.get(svc).setOwnFolder(c);
                     });
                 case "shell_ask":
-                    return readOnly(name, () -> {
+                    return shellAsk(name, () -> {
                         Sessions.Session c = chat(svc, p[1]);
                         return c == null ? null : "ask".equals(c.shellAsk)
                                 || !"never".equals(c.shellAsk) && Prefs.phoneShellAsk(svc) ? "on" : "off";
+                    }, on -> {
+                        Sessions.Session c = chat(svc, p[1]);
+                        if (c == null) throw new IllegalStateException("that chat is gone");
+                        ChatHub.get(svc).setShellAsk(c, on);
                     });
                 case "schedule":
                     return schedule(svc, p[1]);
@@ -2413,7 +2418,7 @@ final class SettingsTool {
                 + "chat/<id>/schedule (JSON), chat/<id>/approvals (ask, routine: Routine allowed, strict: Always ask, bypass: Bypass) and "
                 + "chat/<id>/allowed/<package> (on, off: apps allowed without asking) and chat/<id>/tool/<tool> (on, off, "
                 + "settings: follow Settings → Tools). Each also has chat/<id>/folder (own, workspace, work/<path>), keep_files, "
-                + "auto, team, lite (on, off), auto_agents and shell_ask (read-only):\n");
+                + "auto, team, lite (on, off), auto_agents and shell_ask (on, off: phone commands ask first):\n");
         chatLines(b, ChatHub.get(svc).sessions.all, here, ChatHub.get(svc)::approvalsEditable);
         b.append("\nPhone tools (tool/<tool> = on, off; Settings → Tools; confirm and ask are always on). Off now: ");
         java.util.List<String> off = new ArrayList<>();
