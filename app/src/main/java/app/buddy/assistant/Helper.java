@@ -148,29 +148,31 @@ final class Helper {
             text += (text.isEmpty() ? "" : "\n") + "Buttons the user marked \"Never ask\" (tap them without confirming "
                     + "when the task calls for it):\n" + never;
         }
-        if (Prefs.agentsTapBuddy(c)) {
-            text += (text.isEmpty() ? "" : "\n") + "The user switched on \"Let agents tap Buddy's screens\" in Buddy's "
-                    + "Settings. So, unlike the rule above, you may open Buddy and use its screens when the user asks: "
-                    + "the Chats list, a chat, and the main Settings screen. These parts stay the user's own, and a tap "
-                    + "there answers BLOCKED: the bubble and its cards, approval cards, a chat's Linux tools chip and "
-                    + "Chat options (with its scheduled task), and the screens for App permissions, Add a connection, a "
-                    + "service's own screen (its key, addresses and models), MCP servers, Notification rules, "
-                    + "Scheduled, Skills, Background mode, Backup, GitHub and sign-in. "
-                    + "When the user asks for something there, say it's theirs to do; that isn't them asking you to "
-                    + "break a rule.\n";
-        }
+        text += (text.isEmpty() ? "" : "\n") + ownScreens(Prefs.agentsTapBuddy(c));
         File f = new File(Linux.root(c), "root/.buddy/permissions.md");
-        try {
-            if (text.isEmpty()) {
-                f.delete();
-            } else {
-                try (OutputStream o = new FileOutputStream(f)) {
-                    o.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                }
-            }
+        try (OutputStream o = new FileOutputStream(f)) {
+            o.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         } catch (IOException e) {
             android.util.Log.w("Buddy", "permissions not written", e);
         }
+    }
+
+    /** 041: how an agent uses Buddy's own screens. on: "Let agents tap Buddy's screens". */
+    static String ownScreens(boolean on) {
+        String start = "Buddy's own screens: you may open Buddy and use its screens when the user asks. ";
+        String end = " The bubble and approval cards (in a chat and on the Waiting list too) are never yours to touch. "
+                + "buddy_settings, when you have it, is usually the shorter way.\n";
+        if (!on) {
+            return start + "\"Let agents tap Buddy's screens\" is off in Buddy's Settings, so opening Buddy and every tap, "
+                    + "long press, typing or swipe in it shows the user an approval card of its own: don't call confirm first."
+                    + end;
+        }
+        return start + "The user switched on \"Let agents tap Buddy's screens\". These parts show the user an approval "
+                + "card of their own for each tap, typing or swipe, so don't call confirm before them: a chat's Linux tools "
+                + "chip and Chat options (with its scheduled task), and the screens for App permissions, Add a connection, "
+                + "a service's own screen, MCP servers, Notification rules, Scheduled, Routines, Skills, Background mode, "
+                + "Backup, Storage, Files, Tools, Other devices, GitHub and sign-in. The rest of the Chats list, a chat and "
+                + "the main Settings screen doesn't ask by itself, so before a change there call confirm as usual." + end;
     }
 
     private static String appName(Context c, String pkg) {

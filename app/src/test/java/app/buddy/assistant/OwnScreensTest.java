@@ -304,4 +304,30 @@ public class OwnScreensTest {
         assertTrue(source("ServiceEditor").contains("cardNote(checkNow, note)"));
         assertTrue(source("McpServersActivity").contains("cardNote(save, "));
     }
+
+    @Test
+    public void thePromptSaysWhichTapsAskByThemselves() {
+        String on = Helper.ownScreens(true), off = Helper.ownScreens(false);
+        assertTrue(on, on.contains("main Settings screen doesn't ask by itself, so before a change there call confirm"));
+        for (String part : new String[]{"Linux tools chip", "Chat options", "Add a connection", "MCP servers", "Scheduled",
+                "Background mode", "Backup", "GitHub", "sign-in", "Other devices"}) {
+            assertTrue(part, on.contains(part));
+        }
+        assertTrue(off, off.contains("every tap") && off.contains("don't call confirm first"));
+        for (String p : new String[]{on, off}) assertTrue(p, p.contains("approval cards") && p.contains("never yours"));
+    }
+
+    @Test
+    public void noTextStillCallsBuddysScreensOffLimits() throws Exception {
+        String all = source("Helper") + source("Tools") + source("SettingsTool");
+        for (String doc : new String[]{"../linux/system-prompt.md", "../docs/GUIDE.md"}) {
+            all += new String(Files.readAllBytes(new File(doc).toPath()), StandardCharsets.UTF_8);
+        }
+        for (String old : new String[]{"bubble, cards or screens", "bubble, cards or settings", "stay the user's own",
+                "or Buddy itself are refused", "shell_ask (read-only)", "not by tapping Buddy's screens",
+                "Only you can use this screen", "agents can't tap", "only the user signs in", "only the user pairs",
+                "Only the user turns them on"}) {
+            assertFalse(old, all.contains(old));
+        }
+    }
 }

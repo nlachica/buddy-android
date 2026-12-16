@@ -287,7 +287,7 @@ final class SettingsTool {
             svc.applyFace();
         }, "", "buddy", "picture").ready(v -> {
             if (v.equals("picture") && !Face.saved(svc)) {
-                throw new IllegalArgumentException("no picture is saved; only the user picks one (Settings → Appearance)");
+                throw new IllegalArgumentException("no picture is saved yet; one is picked in Settings → Appearance");
             }
         }));
         // upstream 2.3.17 (#68): how an animated picture plays; the screen offers it only for the user's own animated one
@@ -435,7 +435,7 @@ final class SettingsTool {
             String set(String value) {
                 super.set(value);
                 return !value.equals("on") ? "" : (NotificationWatcher.enabled(svc) ? ""
-                        : " It can't work yet: notification access is off, and only the user grants it.")
+                        : " It can't work yet: Android's notification access for Buddy is off.")
                         + (Prefs.speakReplies(svc) ? "" : " It only acts while read_aloud is on.");
             }
         });
@@ -514,7 +514,7 @@ final class SettingsTool {
         // the Background mode screen shows these once the phone is paired
         Consumer<String> needsPairing = v -> {
             if (v.equals("on") && !paired.getAsBoolean()) {
-                throw new IllegalArgumentException("background mode isn't set up yet; only the user pairs it (Settings → Background mode)");
+                throw new IllegalArgumentException("background mode isn't set up yet; it is paired in Settings → Background mode");
             }
         };
         l.add(flag("quiet_install", () -> Prefs.quietInstall(c), on -> Prefs.setQuietInstall(c, on), after).ready(needsPairing));
@@ -913,22 +913,22 @@ final class SettingsTool {
     /** Voice input/output that uses an agent's plan: it must be signed in with it (agent null: no need). */
     private static void plan(Context svc, String agent) {
         if (agent != null && !SetupState.planSignedIn(svc, agent)) {
-            throw new IllegalArgumentException(Account.nameOf(agent) + " isn't signed in with its plan; only the user signs in (Settings → Agents and models)");
+            throw new IllegalArgumentException(Account.nameOf(agent) + " isn't signed in with its plan; sign in under Settings → Agents and models");
         }
     }
 
     /** An agent that isn't signed in is greyed out on the screens: say who fixes it. */
     private static void signedIn(BuddyService svc, String agent) {
         if (!SetupState.signedIn(svc, agent)) {
-            throw new IllegalArgumentException(Account.nameOf(agent) + " isn't signed in; only the user signs in (Settings → Agents and models)");
+            throw new IllegalArgumentException(Account.nameOf(agent) + " isn't signed in; sign in under Settings → Agents and models");
         }
     }
 
     /** "on" for background mode or phone commands waits until the user has paired the phone. */
     private static String paired(BuddyService svc, String v) {
         if (v.equals("on") && !Background.setUp(svc)) {
-            throw new IllegalArgumentException("background mode isn't set up yet; only the user pairs it "
-                    + "(Settings → Background mode)");
+            throw new IllegalArgumentException("background mode isn't set up yet; it is paired in "
+                    + "Settings → Background mode");
         }
         return v;
     }
@@ -1194,7 +1194,7 @@ final class SettingsTool {
 
     /** The Team switch: off keeps the team, on brings the last one back (setting one up is the chat's own screen). */
     static String teamRefusal(Sessions.Session c, boolean on, boolean working) {
-        if (on) return c.team != null || c.lastTeam != null ? null : "this chat has had no team: the user sets one up in the chat";
+        if (on) return c.team != null || c.lastTeam != null ? null : "this chat has had no team yet: one is set up in the chat";
         return working ? "the team is at work; turn it off when it has finished" : null;
     }
 
@@ -2013,7 +2013,7 @@ final class SettingsTool {
     /** The tool's description, for the agent. */
     static void list(JSONArray t) throws org.json.JSONException {
         t.put(Tools.tool("buddy_settings",
-                "Read and change Buddy's own settings: this is how to do it, not by tapping Buddy's screens. With no "
+                "Read and change Buddy's own settings: the short way, rather than tapping Buddy's screens. With no "
                         + "arguments, lists every setting with its value and what it accepts. With name, shows that one in full. "
                         + "With name and value, changes it. Buddy shows the user an approval card for each change itself, so "
                         + "don't call confirm first; if they deny it, nothing changes. value \"\" deletes an item (rule, "
@@ -2145,7 +2145,7 @@ final class SettingsTool {
             }, " New chats on Default use it.").ready(v -> {
                 if (!SetupState.signedIn(svc, agent) && Providers.forAgent(agent).isEmpty()) {
                     throw new IllegalArgumentException(Account.nameOf(agent) + " isn't on the Chats on Default screens: it isn't "
-                            + "signed in and has no API key service; only the user does that");
+                            + "signed in and has no API key service (Settings → Agents and models)");
                 }
             });
         }
@@ -2181,8 +2181,8 @@ final class SettingsTool {
                 case "background":
                     return chatSwitch(p[1], p[2], () -> chat(svc, p[1]), c -> c.background,
                             (c, on) -> ChatHub.get(svc).setBackground(c, on),
-                            (c, on) -> on && !Background.setUp(svc) ? "background mode isn't set up yet; only the user pairs it "
-                                    + "(Settings → Background mode)" : null, "");
+                            (c, on) -> on && !Background.setUp(svc) ? "background mode isn't set up yet; it is paired in "
+                                    + "Settings → Background mode" : null, "");
                 case "keep_files":
                     return chatSwitch(p[1], p[2], () -> chat(svc, p[1]), c -> c.keepFiles,
                             (c, on) -> ChatHub.get(svc).setKeepFiles(c, on), (c, on) -> null, "");

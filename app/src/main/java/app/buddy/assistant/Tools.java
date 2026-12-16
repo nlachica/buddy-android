@@ -176,11 +176,13 @@ final class Tools {
                 "steps"));
         String pcs = Computers.names(svc);
         t.put(tool("run_on_computer",
-                "Run a command on one of the user's own computers over SSH (they set these up in Buddy's Settings → "
-                        + "Other devices). It runs in that computer's shell (cmd.exe on Windows unless its SSH server says "
+                "Run a command on one of the user's own computers over SSH (set up in Buddy's Settings → "
+                        + "Other devices" + (Flavor.FDROID ? "" : ", or with buddy_settings computer/<name>") + "). It runs in that computer's shell (cmd.exe on Windows unless its SSH server says "
                         + "otherwise) as the user who added it, with no terminal: nothing interactive. The user approves "
                         + "commands on a card first. Returns the output and the exit code."
-                        + (pcs.isEmpty() ? " No computer is set up yet: say how to add one if the user asks for this."
+                        + (pcs.isEmpty() ? " No computer is set up yet: " + (Flavor.FDROID ? "say how to add one if the user "
+                        + "asks for this." : "if the user asks for this, ask for its name, address and user and add it with "
+                        + "buddy_settings computer/<name>.")
                         : " Computers: " + pcs + "."),
                 props().put("computer", strProp("The computer's name as set up in Buddy"))
                         .put("command", strProp("The command line to run there"))
@@ -901,9 +903,9 @@ final class Tools {
         String chat = McpServer.CALLER_CHAT.get();
         if (outsideRun()) return "Not available in a notification rule's run. Tell the user what's needed instead.";
         if (!Prefs.phoneShell(svc) || !Background.setUp(svc)) {
-            return "Phone commands are off. Only the user turns them on: Settings → Background mode → Phone commands "
-                    + "(background mode has to be set up there first). Tell them that if the task needs it; otherwise "
-                    + "use the phone tools.";
+            return "Phone commands are off. The switch is Settings → Background mode → Phone commands"
+                    + (Flavor.FDROID ? "" : " (buddy_settings phone_commands)") + "; background mode has to be set up there "
+                    + "first. If the task needs it, ask the user; otherwise use the phone tools.";
         }
         if (!ChatHub.get(svc).devFor(chat)) {
             return "Phone commands need Linux tools in this chat. Ask the user to turn them on in the chat's header (the "
@@ -1959,7 +1961,8 @@ final class Tools {
         Computers.Computer m = Computers.find(svc, a.optString("computer"));
         if (m == null) {
             String all = Computers.names(svc);
-            return all.isEmpty() ? "No computer is set up. The user adds one in Buddy's Settings → Other devices → Add a computer."
+            return all.isEmpty() ? "No computer is set up. Add one in Buddy's Settings → Other devices → Add a computer"
+                    + (Flavor.FDROID ? "." : ", or with buddy_settings computer/<name> (value user@address).")
                     : "No computer called \"" + a.optString("computer") + "\". There are: " + all + ".";
         }
         String command = a.optString("command").trim();

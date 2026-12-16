@@ -28,6 +28,8 @@ shows in Settings and every agent (Claude, Codex, OpenCode) gets it:
   it). One approval card. Not `~/.claude.json`: chats run with `--strict-mcp-config`, so servers there are ignored.
   Example: Composio is `mcp/composio`. Local stdio servers and plain CLIs (Bitwarden `bws`, Eight Sleep) can't go
   there; keep them as CLIs under `bin/`.
+- **Computers:** `buddy_settings` `computer/<name>`, value `user@address[:port]`; it answers the key line for that
+  computer's `~/.ssh/authorized_keys`, then `run_on_computer` works.
 - **API keys:** `buddy_settings` `service/<id>/key` (ElevenLabs: `elevenlabs/key`) with `key_file`. Every new key also
   goes into Bitwarden.
 - **Skills:** a folder with `SKILL.md` in `~/.agents/skills/<name>` (Buddy links it into Claude Code). Links in

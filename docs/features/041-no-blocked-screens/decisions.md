@@ -186,3 +186,11 @@ Rows here replace the earlier row on the same subject.
 - The `buddy_settings` description now says computer addresses are the exception to "server addresses are never shown".
 - The old test for a computer removal card expected "saved"; it now expects the address, as the plan's card says.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-16 - Steps 6 and 7 details the plan didn't settle
+- `permissions.md` is now always written, since both switch positions have a paragraph (`Helper.ownScreens`).
+- Texts that point to `buddy_settings` from code shared with F-Droid, which has no such tool, leave it out there or say
+  "when you have it".
+- Audit correction: the "a tool is off" and "background browser is off" answers already named where to switch it on and
+  never said "only the user", so they are unchanged (the table says "reworded").
+- By: Coder (claude-sonnet-5-5)
