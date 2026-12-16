@@ -350,7 +350,7 @@ public class OwnScreensTest {
     public void thePromptSaysWhichTapsAskByThemselves() {
         String on = Helper.ownScreens(true), off = Helper.ownScreens(false);
         assertTrue(on, on.contains("main Settings screen doesn't ask by itself, so before a change there call confirm"));
-        for (String part : new String[]{"Linux tools chip", "Chat options", "Add a connection", "MCP servers", "Scheduled",
+        for (String part : new String[]{"Linux tools chip", "Approvals line and sheet", "Chat options", "Add a connection", "MCP servers", "Scheduled",
                 "Background mode", "Backup", "GitHub", "sign-in", "Other devices"}) {
             assertTrue(part, on.contains(part));
         }

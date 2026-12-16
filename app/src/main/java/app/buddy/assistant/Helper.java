@@ -169,7 +169,7 @@ final class Helper {
         }
         return start + "The user switched on \"Let agents tap Buddy's screens\". These parts show the user an approval "
                 + "card of their own for each tap, typing or swipe, so don't call confirm before them: a chat's Linux tools "
-                + "chip and Chat options (with its scheduled task), and the screens for App permissions, Add a connection, "
+                + "chip, Approvals line and sheet, and Chat options (with its scheduled task), and the screens for App permissions, Add a connection, "
                 + "a service's own screen, MCP servers, Notification rules, Scheduled, Routines, Skills, Background mode, "
                 + "Backup, Storage, Files, Tools, Other devices, GitHub and sign-in. The rest of the Chats list, a chat and "
                 + "the main Settings screen doesn't ask by itself, so before a change there call confirm as usual." + end;
