@@ -74,3 +74,7 @@
   F2). Silencing all phone-only cards would also change payments, which nobody asked for. The text holds the code, so it
   tells the card apart, and another card with the same text would only stay silent.
 - By: Planner (claude-fable-5-2)
+
+- 2026-12-16 (orchestrator, Nicholas prefers small calls decided for him): Questions for Nicholas answered with the planner's
+  recommendations: glasses show the Talk chat / hey-buddy replies plus approval cards from any chat; re-pair after a Buddy
+  restart (no signed requests). He can change either later.
