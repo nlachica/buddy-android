@@ -1,6 +1,7 @@
 package app.buddy.assistant;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
@@ -839,5 +840,83 @@ public class SettingsCoverageTest {
         SettingsTool.Setting s = SettingsTool.schedule(null, "c1");
         refused(s, "{\"text\":\"hi\",\"timed\":false,\"events\":[\"charger_on\",\"moon\"]}");
         assertTrue(s.check("{\"text\":\"hi\",\"timed\":false,\"events\":[\"charger_on\"],\"cap\":2}").contains("charger_on"));
+    }
+
+    // ---------------------------------------------------------------- 041: adding a computer
+
+    private static SettingsTool.Setting computer(android.content.Context c, String name, boolean linux, AtomicInteger keys) {
+        return SettingsTool.computer(c, name, () -> linux, () -> {
+            keys.incrementAndGet();
+            return "ssh-ed25519 AAAA buddy-phone";
+        }, () -> "ssh-ed25519 AAAA buddy-phone");
+    }
+
+    @Test
+    public void aComputerIsAddedAfterOneCardAndAnswersItsKeyLine() throws Exception {
+        android.content.Context c = FakePrefs.context();
+        AtomicInteger keys = new AtomicInteger();
+        List<String> cards = new ArrayList<>();
+        SettingsTool.Asker yes = card -> {
+            cards.add(card);
+            return YES;
+        };
+        String said = edit(computer(c, "N-MBP", true, keys), " n@mac.tail.ts.net:22 ", yes);
+        assertEquals(1, cards.size());
+        assertTrue(cards.get(0), cards.get(0).contains("Now: (none)\nNew: add n@mac.tail.ts.net; agents can then run"));
+        assertTrue(said, said.contains("ssh-ed25519 AAAA buddy-phone") && said.contains("authorized_keys"));
+        Computers.Computer m = Computers.all(c).get(0);
+        assertEquals("N-MBP n@mac.tail.ts.net each", m.name + " " + m.where() + " " + m.mode);
+
+        assertEquals("Already computer/n-mbp = n@mac.tail.ts.net",
+                edit(computer(c, "n-mbp", true, keys), "n@mac.tail.ts.net", yes));
+        edit(computer(c, "n-mbp", true, keys), "n@10.0.0.2:2222", yes);
+        assertTrue(cards.get(1), cards.get(1).contains("Now: n@mac.tail.ts.net\nNew: n@10.0.0.2:2222"));
+        assertEquals("a replacement keeps the name's spelling", "N-MBP", Computers.all(c).get(0).name);
+        assertEquals(1, Computers.all(c).size());
+        String read = computer(c, "n-mbp", true, keys).read();
+        assertTrue(read, read.contains("n@10.0.0.2:2222") && read.contains("ssh-ed25519 AAAA buddy-phone"));
+        assertFalse("the id is never shown", read.contains(Computers.all(c).get(0).id));
+        edit(computer(c, "n-mbp", true, keys), "", yes);
+        assertTrue(cards.get(2), cards.get(2).contains("Now: n@10.0.0.2:2222\nNew: (deleted)"));
+        assertTrue(Computers.all(c).isEmpty());
+    }
+
+    @Test
+    public void aComputerThatIsNotAddedLeavesNothingBehind() throws Exception {
+        android.content.Context c = FakePrefs.context();
+        AtomicInteger keys = new AtomicInteger();
+        SettingsTool.Asker never = card -> {
+            throw new AssertionError(card);
+        };
+        String said = edit(computer(c, "desk", true, keys), "n@desk", card -> "DENIED: no");
+        assertTrue(said, said.startsWith("Not changed."));
+        assertEquals(0, keys.get());
+        assertTrue(edit(computer(c, "desk", false, keys), "n@desk", never).contains("isn't installed"));
+        assertTrue(edit(computer(c, "desk", true, keys), "desk.local", never).contains("takes user@address"));
+        assertTrue(edit(computer(c, "x".repeat(41), true, keys), "n@desk", never).contains("1 to 40"));
+        assertTrue(edit(computer(c, "a\nb", true, keys), "n@desk", never).contains("1 to 40"));
+        SettingsTool.Setting noKey = SettingsTool.computer(c, "desk", () -> true, () -> {
+            throw new Exception("no key");
+        }, () -> null);
+        assertEquals("Not changed: no key", edit(noKey, "n@desk", card -> YES));
+        assertTrue(Computers.all(c).isEmpty());
+
+        said = edit(computer(c, "desk", true, keys), "n@desk", card -> {
+            Computers.add(c, new Computers.Computer("z9", "desk", "other", "n", 22, "each"));
+            return YES;
+        });
+        assertTrue(said, said.startsWith("Not changed: computer/desk changed while the card was open (now: n@other)"));
+        assertEquals("other", Computers.all(c).get(0).host);
+    }
+
+    @Test
+    public void lettingAComputerInIsAnsweredOnThePhoneOnly() throws Exception {
+        assertTrue(SettingsTool.phoneOnly("computer/desk", "n@desk"));
+        assertFalse(SettingsTool.phoneOnly("computer/desk", " "));
+        assertFalse(SettingsTool.phoneOnly("device/a", "x"));
+        assertFalse("removing follows Bypass as before", SettingsTool.keepsCard("computer/desk", false));
+        String tool = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(
+                "src/main/java/app/buddy/assistant/SettingsTool.java")), java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(tool.contains("phoneOnly(s.name, value)\n                ? WebDevices.askOnPhone(svc, card)"));
     }
 }

@@ -681,14 +681,94 @@ final class SettingsTool {
         return new Removable(name, get, remove);
     }
 
-    /** computer/&lt;name or id&gt;: the one the card was for, by its id (a computer connected anew under the name isn't). */
+    /**
+     * computer/&lt;name or id&gt;: "user@address[:port]" adds it or changes its address, "" removes it (041). The one the
+     * card was for, by its id and address: a computer added or replaced meanwhile makes the write stale.
+     */
     static Setting computer(Context c, String want) {
+        return computer(c, want, () -> Linux.installed(c), () -> Computers.publicKey(c), () -> Computers.savedLine(c));
+    }
+
+    /** As above; linux: is Buddy's Linux there; key: the public line, made if needed; saved: the line, if there is one. */
+    static Setting computer(Context c, String want, java.util.function.BooleanSupplier linux, Callable<String> key,
+                            Supplier<String> saved) {
         Supplier<Computers.Computer> m = () -> {
             for (Computers.Computer x : Computers.all(c)) if (x.id.equals(want) || x.name.equalsIgnoreCase(want)) return x;
             return null;
         };
-        return saved("computer/" + want, Computers.class, () -> m.get() == null ? null : m.get().id,
-                () -> Computers.remove(c, m.get().id));
+        return new Setting("computer/" + want, "user@address or user@address:port adds it or changes its address, "
+                + "\"\" removes it") {
+            private String line; // the key line, fetched after the card
+
+            @Override
+            String get() {
+                Computers.Computer x = m.get();
+                return x == null ? null : x.id + "\n" + x.where();
+            }
+
+            @Override
+            String view(String snapshot) { // never the id
+                return snapshot == null ? "(none)" : snapshot.substring(snapshot.indexOf('\n') + 1);
+            }
+
+            @Override
+            String check(String value) {
+                String v = value.trim();
+                if (v.isEmpty()) return v;
+                if (m.get() == null && (want.isEmpty() || want.length() > 40 || CONTROL.matcher(want).find())) {
+                    throw new IllegalArgumentException("a computer's name is 1 to 40 characters");
+                }
+                Computers.Computer typed = Computers.parse(want, v);
+                if (typed == null) {
+                    throw new IllegalArgumentException(name + " takes user@address or user@address:port (IPv6 with a "
+                            + "port: user@[address]:port)");
+                }
+                if (!linux.getAsBoolean()) {
+                    throw new IllegalArgumentException("the key for computers is made in Buddy's Linux, which isn't "
+                            + "installed yet: Linux tools in a chat (or Settings) installs it");
+                }
+                return typed.where();
+            }
+
+            @Override
+            Object lock() {
+                return Computers.class;
+            }
+
+            @Override
+            void prepare(String value) throws Exception {
+                if (!value.isEmpty()) line = key.call();
+            }
+
+            @Override
+            String set(String value) {
+                Computers.Computer old = m.get();
+                if (value.isEmpty()) {
+                    Computers.remove(c, old.id);
+                    return "";
+                }
+                Computers.add(c, Computers.parse(old != null ? old.name : want, value));
+                return "\nPut this line in ~/.ssh/authorized_keys on that computer (a Mac needs Remote Login on, Windows "
+                        + "needs OpenSSH Server), then try run_on_computer:\n" + line;
+            }
+
+            @Override
+            String[] card(String snapshot, String value) {
+                return new String[]{view(snapshot), value.isEmpty() ? "(deleted)" : snapshot != null ? value
+                        : "add " + value + "; agents can then run commands there, each on its own card"};
+            }
+
+            @Override
+            String read() {
+                String k = m.get() == null ? null : saved.get();
+                return k == null ? line() : line() + "\nBuddy's key, for authorized_keys there:\n" + k;
+            }
+        };
+    }
+
+    /** Letting a computer in is answered on the phone only, also in Bypass; removing one keeps the usual card. */
+    static boolean phoneOnly(String name, String value) {
+        return name.startsWith("computer/") && !value.trim().isEmpty();
     }
 
     /** routine/&lt;name&gt;: the one the card was for, by what it does (one saved anew under the name isn't). */
@@ -1939,7 +2019,9 @@ final class SettingsTool {
                         + "don't call confirm first; if they deny it, nothing changes. value \"\" deletes an item (rule, "
                         + "schedule, skill, MCP server) or takes a button off the ask/never-ask lists. Covers every Settings "
                         + "page: agents and models (default agent and models, API key services' use, name and shown models, "
-                        + "download server), voice (ElevenLabs too), background mode, other devices, computers, routines, safety "
+                        + "download server), voice (ElevenLabs too), background mode, other devices, computers (computer/<name> "
+                        + "with user@address[:port] adds one and answers the public key line for its authorized_keys), "
+                        + "routines, safety "
                         + "(reviewer, button rules, per-app modes), browser, appearance, phone tools "
                         + "on or off (tool/<tool>), and a chat's approvals (Ask, Routine allowed, Always ask, Bypass), allowed apps, "
                         + "tools, folder, Auto and team. Keys are never shown. To set one (mcp/<id>/key, service/<id>/key, "
@@ -1947,8 +2029,8 @@ final class SettingsTool {
                         + "mcp/<id> with its address), put just the key in a file in Buddy's Linux, without printing it (from "
                         + "Bitwarden: the secret's value), and pass its path as key_file. An MCP server that wants its key in "
                         + "another header than Authorization: Bearer takes the line \"Header-Name: key\". On a /key name, value "
-                        + "\"\" removes the key. Needs Linux tools in this chat. Tokens and server addresses are never shown "
-                        + "or changed here.",
+                        + "\"\" removes the key. Needs Linux tools in this chat. Apart from computers, tokens and server "
+                        + "addresses are never shown or changed here.",
                 Tools.props().put("name", Tools.strProp("Optional: the setting, as listed (e.g. read_aloud)"))
                         .put("value", Tools.strProp("Optional: the new value; needs name"))
                         .put("key_file", Tools.strProp("Optional: a file in Buddy's Linux that holds just the key (e.g. "
@@ -1984,8 +2066,9 @@ final class SettingsTool {
         Setting s = onMain(main, () -> find(svc, name, file));
         if (s == null) return unknown(name);
         final boolean keyFile = file != null;
-        return change(s, a.optString("value"), svc.getString(R.string.tools_card_setting),
-                card -> svc.askConfirm(card, false, !keepsCard(s.name, keyFile)), main);
+        String value = a.optString("value");
+        return change(s, value, svc.getString(R.string.tools_card_setting), card -> phoneOnly(s.name, value)
+                ? WebDevices.askOnPhone(svc, card) : svc.askConfirm(card, false, !keepsCard(s.name, keyFile)), main);
     }
 
     /**
@@ -2347,8 +2430,10 @@ final class SettingsTool {
         for (McpServers.S m : McpServers.all()) b.append(mcpLine(m, McpServers.header(svc, m.id) != null)).append('\n');
         b.append("\nElevenLabs: elevenlabs/key (").append(ElevenLabs.signedIn(svc) ? "set" : "none")
                 .append("; with key_file), elevenlabs/voice\n");
-        b.append("\nComputers (computer/<name>, \"\" removes one):\n");
-        for (Computers.Computer m : Computers.all(svc)) b.append("computer/").append(m.name).append('\n');
+        b.append("\nComputers (computer/<name>; user@address[:port] adds one or changes its address, \"\" removes it):\n");
+        for (Computers.Computer m : Computers.all(svc)) {
+            b.append("computer/").append(m.name).append(" = ").append(m.where()).append('\n');
+        }
         b.append("\nPaired devices (device/<id>, \"\" removes one):\n");
         for (WebDevices.Device d : WebDevices.devices(svc)) b.append("device/").append(d.id).append(" = ").append(d.name).append('\n');
         b.append("\nRoutines (routine/<name>, \"\" deletes one):\n");

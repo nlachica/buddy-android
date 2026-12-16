@@ -178,3 +178,11 @@ Rows here replace the earlier row on the same subject.
   `tools_card_replaces` when a saved computer has that name. The after-card check compares the whole line, so a changed
   field or saved list stops the tap before the SSH check and the write.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-16 - Step 5 details the plan didn't settle
+- `Computer.where()` now brackets an IPv6 address with a port (`user@[fd7a::1]:2222`), so the address shown can be typed
+  back. Without brackets the port reads as part of the address, and "Already" could not be told from a change.
+- Making the key holds its own lock, not the computer list's, which the main thread takes to list computers.
+- The `buddy_settings` description now says computer addresses are the exception to "server addresses are never shown".
+- The old test for a computer removal card expected "saved"; it now expects the address, as the plan's card says.
+- By: Coder (claude-sonnet-5-5)
