@@ -304,6 +304,9 @@ public class OwnScreensTest {
         String chat = source("ChatActivity");
         assertTrue(chat.contains("linux = protect(linuxChip(this));"));
         assertTrue(chat.contains("options = protect(iconButton("));
+        // the sheets are windows of their own, with no marked screen to take the mark from
+        assertTrue(method("ChatActivity", "private void switchLinuxTools()").contains("c = protect(column(this))"));
+        assertTrue(method("ChatActivity", "private void chatOptions()").contains("c = protect(column(this))"));
         assertTrue(method("ChatActivity", "private void scheduleSheet()").contains("protect(column(this))"));
         String project = method("ChatActivity", "private void projectSheet()");
         assertTrue(project.contains("bottomSheet(this, protect(sv))"));
