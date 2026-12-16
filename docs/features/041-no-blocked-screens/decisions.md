@@ -202,3 +202,9 @@ Rows here replace the earlier row on the same subject.
   asks by the time the finger comes down (`OwnScreens.mayLand`).
 - The bracket form of an address is for IPv6 only.
 - By: Coder (claude-sonnet-5-5), from review findings F2-F5
+
+## 2026-12-16 - Code review round 2: how an IPv6 address is checked
+- Options: count colons; `InetAddress.getByName`; `java.net.URI`.
+- Choice: `java.net.URI`. It reads an IPv6 address strictly and never looks a name up, and `validHost` also runs on the
+  main thread. The same check covers the Add a computer sheet and the web page. Zone ids (`%wlan0`) stay refused.
+- By: Coder (claude-sonnet-5-5), from review finding F2

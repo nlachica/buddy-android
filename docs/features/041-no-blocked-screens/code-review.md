@@ -46,3 +46,13 @@ F3 [minor] The prompt can request two approvals for one change - `Helper.java:17
 The eight round 1 fixes are present. The five focused JUnit suites passed 91 tests per flavor in the existing local harness. Its Android stub still logged background HomeShortcuts errors. GitHub returned no push or PR workflow runs for `3c15bce`. Device and N-MBP checks remain pending.
 
 VERDICT: REVISE
+
+### Coder response (round 2)
+- F1: fixed in 21ab1fe. The chat's Approvals sheet names its mode buttons with `AppPermissionsActivity.naming`, label and
+  package. The test covers both entry points and that two apps give different cards.
+- F2: fixed in 2b6492c. A host with a colon has to be an IPv6 address, read by `java.net.URI`, so nothing is looked up.
+  `n@mac:22:0` and `n@[mac:22:0]` are refused; `n@[::1]:2222` and `n@::1` are taken.
+- F3: fixed in 5602dd0. The prompt lists the Approvals line and sheet among the parts that ask, and the test asserts it.
+
+Local javac harness: github 467 tests, fdroid 435, one failure in each, the known
+`BypassTest.everyShortLabelOfATapReachesTheDecision` (stub `android.jar`). APK builds and resources are CI-only.
