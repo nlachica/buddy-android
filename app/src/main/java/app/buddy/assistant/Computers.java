@@ -302,7 +302,15 @@ final class Computers {
     }
 
     static boolean validHost(String h) {
-        return h != null && h.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,252}"); // (never "-…": ssh would read an option)
+        if (h == null) return false;
+        if (h.indexOf(':') < 0) return h.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,252}"); // (never "-…": ssh would read an option)
+        // with a colon it has to be an IPv6 address; URI reads one strictly and never looks a name up
+        if (!h.matches("[0-9A-Fa-f:.]{2,45}")) return false;
+        try {
+            return new java.net.URI("ssh://[" + h + "]").getHost() != null;
+        } catch (java.net.URISyntaxException e) {
+            return false;
+        }
     }
 
     static boolean validUser(String u) {
