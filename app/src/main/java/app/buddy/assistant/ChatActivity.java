@@ -1547,8 +1547,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** A chat on Auto waiting for a free agent: when Auto last tried, and Stop waiting. */
     private void renderAutoWait() {
+        String key = ses.autoWaitAt == 0 || ses.running || !Auto.applies(this, ses) ? "" : String.valueOf(ses.autoTriedAt);
+        if (key.equals(shownAutoWait)) return;
+        shownAutoWait = key;
         autoBox.removeAllViews();
-        if (ses.autoWaitAt == 0 || ses.running || !Auto.applies(this, ses)) return;
+        if (key.isEmpty()) return;
         LinearLayout card = column(this);
         card.setBackground(rounded(this, CARD, 14));
         card.setPaddingRelative(dp(this, 14), dp(this, 12), dp(this, 14), dp(this, 10));
@@ -3845,8 +3848,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
     /** One line per scheduled message: when, what, and Cancel. */
     private void renderInterrupted() {
+        String key = !ses.interrupted || ses.running ? "" : ses.brainName();
+        if (key.equals(shownInterrupted)) return;
+        shownInterrupted = key;
         interruptedBox.removeAllViews();
-        if (!ses.interrupted || ses.running) return;
+        if (key.isEmpty()) return;
         LinearLayout card = column(this);
         card.setBackground(rounded(this, CARD, 14));
         card.setPaddingRelative(dp(this, 14), dp(this, 12), dp(this, 14), dp(this, 10));
@@ -3870,6 +3876,9 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     private void renderLater() {
+        String key = OwnScreens.laterKey(ses.later, at -> Schedules.when(this, at));
+        if (key.equals(shownLater)) return;
+        shownLater = key;
         laterList.removeAllViews();
         for (Schedules.Later l : ses.later) {
             LinearLayout r = row(this);
@@ -3989,6 +3998,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     private String shownApproval;
+    /** 041: the same for the other rows that would be drawn again with each card (see OwnScreens' keys). */
+    private String shownLater, shownInterrupted, shownAutoWait;
     private final Runnable waitingChanged = this::renderApproval;
 
     /** This chat's reply waiting in the user's list (a notification rule's run), or null. */

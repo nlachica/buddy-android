@@ -112,6 +112,98 @@ public class OwnScreensTest {
         assertFalse(OwnScreens.asking());
     }
 
+    private static Sessions.Session chat(String id) {
+        Sessions.Session s = new Sessions.Session(id, "claude");
+        s.title = "Chat " + id;
+        s.schedule = new Schedules.Plan();
+        s.schedule.text = "Morning news";
+        return s;
+    }
+
+    @Test
+    public void scheduledRedrawsOnlyWhenWhatItShowsChanges() {
+        Sessions.Session a = chat("a"), b = chat("b");
+        a.later.add(new Schedules.Later("l1", 1000, "Call Anna"));
+        List<Sessions.Session> chats = new ArrayList<>(java.util.Arrays.asList(a, b));
+        String shown = OwnScreens.schedulesKey(chats);
+        b.status = "Waiting for your OK"; // what a card and its step notes change
+        b.unread = true;
+        assertEquals(shown, OwnScreens.schedulesKey(chats));
+        b.schedule.paused = true;
+        assertFalse(shown.equals(OwnScreens.schedulesKey(chats)));
+        b.schedule.paused = false;
+        b.schedule.text = "Evening news";
+        assertFalse(shown.equals(OwnScreens.schedulesKey(chats)));
+        b.schedule.text = "Morning news";
+        assertFalse("reordered", shown.equals(OwnScreens.schedulesKey(java.util.Arrays.asList(b, a))));
+        assertFalse("removed", shown.equals(OwnScreens.schedulesKey(java.util.Arrays.asList(a))));
+        a.later.clear();
+        assertFalse("a reminder goes", shown.equals(OwnScreens.schedulesKey(chats)));
+    }
+
+    @Test
+    public void aChatsScheduledMessagesRedrawOnlyWhenTheyChange() {
+        List<Schedules.Later> later = new ArrayList<>();
+        later.add(new Schedules.Later("l1", 1000, "Call Anna"));
+        later.add(new Schedules.Later("l2", 2000, "Water the plants"));
+        String shown = OwnScreens.laterKey(later, Long::toString);
+        assertEquals(shown, OwnScreens.laterKey(new ArrayList<>(later), Long::toString));
+        assertFalse("shown time", shown.equals(OwnScreens.laterKey(later, t -> "Tomorrow " + t)));
+        assertFalse("removed", shown.equals(OwnScreens.laterKey(later.subList(0, 1), Long::toString)));
+        later.set(1, new Schedules.Later("l2", 2000, "Water the cactus"));
+        assertFalse("text", shown.equals(OwnScreens.laterKey(later, Long::toString)));
+        later.set(1, new Schedules.Later("l2", 3000, "Water the plants"));
+        assertFalse("time", shown.equals(OwnScreens.laterKey(later, Long::toString)));
+    }
+
+    private static String string(String name) throws Exception {
+        String xml = new String(Files.readAllBytes(new File("src/main/res/values/strings.xml").toPath()),
+                StandardCharsets.UTF_8);
+        Matcher m = Pattern.compile("<string name=\"" + name + "\"[^>]*>(.*?)</string>", Pattern.DOTALL).matcher(xml);
+        assertTrue(name, m.find());
+        return m.group(1);
+    }
+
+    @Test
+    public void theCardPathAsksOnThePhoneAndNothingGoesAroundIt() throws Exception {
+        assertFalse(string("tools_card_tap_in").equals(string("tools_card_hold_in")));
+        assertTrue(method("Tools", "private String askOwn(").contains("WebDevices.askOnPhone(svc, card, false)"));
+        String guard = method("Tools", "private String guard(");
+        assertTrue("own screens are decided before anything else gets a say",
+                guard.indexOf("askPress(") > 0 && guard.indexOf("askPress(") < guard.indexOf("firstUse("));
+        String swipe = method("Tools", "private String swipeNow(");
+        assertTrue(swipe.indexOf("askSwipe(") > 0 && swipe.indexOf("askSwipe(") < swipe.indexOf("gesture("));
+        assertTrue(method("Tools", "private String scroll(JSONObject a)").contains("return scrollList("));
+        assertFalse(method("Tools", "private String scrollList(").contains("gesture("));
+        assertFalse(source("Guard").contains("offLimits"));
+    }
+
+    @Test
+    public void textAndIdLookupsSeeBuddysScreens() throws Exception {
+        for (String lookup : new String[]{"private List<String> visibleTexts()", "private AccessibilityNodeInfo findText(",
+                "private List<AccessibilityNodeInfo> findAll(", "private List<AccessibilityNodeInfo> byId("}) {
+            assertFalse(lookup, method("Tools", lookup).contains("getPackageName()"));
+        }
+        for (String walk : new String[]{"private void texts(", "private void findIn(", "private void allIn("}) {
+            assertTrue(walk, method("Tools", walk).contains("OwnScreens.unsearched(n)"));
+        }
+        assertTrue(method("Tools", "private List<AccessibilityNodeInfo> byId(").contains("OwnScreens.unsearchedAbove(n)"));
+    }
+
+    /** decisions.md 041 F1 and F2: controls that read the same say which one they are. */
+    @Test
+    public void theTrustButtonsAndCheckAndAddSayWhatTheyWouldChange() throws Exception {
+        String perms = source("AppPermissionsActivity");
+        assertTrue(perms.contains("getString(R.string.perms_all_apps)));"));
+        assertTrue(perms.contains("a.label + \" (\" + a.pkg + \")\"));"));
+        assertFalse(OwnScreens.still(seen("trust", "Trust", "All apps"), seen("trust", "Trust", "Mail (com.mail)")));
+        String add = method("OtherDevicesActivity", "private void addSheet()");
+        assertTrue(add.contains("cardNote(save,"));
+        assertTrue(add.contains("tools_card_replaces"));
+        assertFalse("a changed destination stops the tap, so no SSH check and no write",
+                OwnScreens.still(seen("add", "Check and add", "me@a:22"), seen("add", "Check and add", "me@b:22")));
+    }
+
     // ------------------------------------------------------------- the marks, in the sources
 
     private static String source(String name) throws Exception {

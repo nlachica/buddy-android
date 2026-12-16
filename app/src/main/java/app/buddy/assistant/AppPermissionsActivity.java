@@ -174,10 +174,10 @@ public class AppPermissionsActivity extends Screen {
         });
         at.addView(reset);
         all.addView(at, weight1());
-        all.addView(compact(this, modes(this), commonMode(apps), m -> {
+        all.addView(naming(compact(this, modes(this), commonMode(apps), m -> {
             for (App a : apps) Prefs.setAppSafety(this, a.pkg, m);
             renderApps();
-        }));
+        }), getString(R.string.perms_all_apps)));
         list.addView(all, full());
         View line = new View(this);
         line.setBackgroundColor(LINE);
@@ -215,14 +215,20 @@ public class AppPermissionsActivity extends Screen {
             holder.removeAllViews();
             String[] mw = Guard.modeWhy(this, a.pkg, a.label);
             why.setText(mw[1]);
-            holder.addView(compact(this, modes(this), mw[0], m -> {
+            holder.addView(naming(compact(this, modes(this), mw[0], m -> {
                 Prefs.setAppSafety(this, a.pkg, m);
                 paint[0].run();
-            }));
+            }), a.label + " (" + a.pkg + ")"));
         };
         paint[0].run();
         r.addView(holder);
         return r;
+    }
+
+    /** 041: the mode buttons read the same on every row, so an agent's card says whose they are. */
+    private static LinearLayout naming(LinearLayout modes, String app) {
+        for (int i = 0; i < modes.getChildCount(); i++) cardNote(modes.getChildAt(i), () -> app);
+        return modes;
     }
 
     private String commonMode(List<App> apps) {

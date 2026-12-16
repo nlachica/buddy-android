@@ -4,8 +4,10 @@ import android.content.Context;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.LongFunction;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
@@ -57,6 +59,52 @@ final class OwnScreens {
 
     static AccessibilityNodeInfo control(AccessibilityNodeInfo hit) {
         return control(hit, AccessibilityNodeInfo::getParent, n -> n.isClickable() || n.isLongClickable());
+    }
+
+    /**
+     * Not searched by text or id: approval cards, and the chat's messages and working line, which repeat the agent's
+     * own words. (The bubble is a window of its own that the searches don't walk.)
+     */
+    static boolean unsearched(AccessibilityNodeInfo n) {
+        return Guard.isBuddy(n) && (n.getExtras().getBoolean(Ui.FORBIDDEN) || n.getExtras().getBoolean(Ui.UNSEARCHED));
+    }
+
+    /** As above, for a node found without walking down to it (by id), the bubble and its cards included. */
+    static boolean unsearchedAbove(AccessibilityNodeInfo n) {
+        if (!Guard.isBuddy(n)) return false;
+        AccessibilityNodeInfo cur = n;
+        for (int i = 0; cur != null && i < 60; i++, cur = cur.getParent()) {
+            AccessibilityWindowInfo w = cur.getWindow();
+            if (unsearched(cur) || w != null && w.getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return true;
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------- redraw only what changed
+
+    // A screen that draws its rows again while a card waits would give them new nodes, and the approved tap would be
+    // refused. So these keys say what is shown.
+
+    /** Settings → Scheduled. */
+    static String schedulesKey(List<Sessions.Session> chats) {
+        StringBuilder b = new StringBuilder();
+        for (Sessions.Session s : chats) {
+            if (s.schedule == null && s.later.isEmpty()) continue;
+            b.append(s.id).append('\0').append(s.title).append('\0').append(s.backend).append('\0').append(s.running)
+                    .append('\0').append(s.schedule == null ? null : s.schedule.toJson())
+                    .append(laterKey(s.later, Long::toString)).append('\n');
+        }
+        return b.toString();
+    }
+
+    /** A chat's scheduled messages and reminders; when: a time as the screen shows it. */
+    static String laterKey(List<Schedules.Later> later, LongFunction<String> when) {
+        StringBuilder b = new StringBuilder();
+        for (Schedules.Later l : later) {
+            b.append('\0').append(l.id).append('\0').append(when.apply(l.at)).append('\0').append(l.remind)
+                    .append('\0').append(l.text);
+        }
+        return b.toString();
     }
 
     /** A control as a card names it: which node, its label, its note (see Ui.cardNote), and whether it is off limits. */

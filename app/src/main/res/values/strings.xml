@@ -1913,6 +1913,14 @@
     <string name="tools_card_tap_this">Tap “this”</string>
     <!-- For a button without a label: “this” stands for the button. %1$s = the app's name. -->
     <string name="tools_card_tap_this_in">Tap “this” in %1$s</string>
+    <!-- 041 (fork): cards for an agent's actions on Buddy's own screens. English only, like the fork's other strings. -->
+    <!-- %1$s = the control's label, e.g. a chat's name; %2$s = the app's name (Buddy). -->
+    <string name="tools_card_hold_in">Press and hold “%1$s” in %2$s</string>
+    <!-- %1$s = the app's name (Buddy). -->
+    <string name="tools_card_swipe_in">Swipe in %1$s</string>
+    <!-- Under the card for “Check and add” a computer, when a saved one with that name gets replaced.
+         %1$s = its name, %2$s = its user@address:port. -->
+    <string name="tools_card_replaces">It replaces “%1$s” (%2$s).</string>
     <!-- The agent typed text and wants to press the keyboard's Enter key to send it. -->
     <string name="tools_card_enter">Press Enter to send</string>
     <!-- Same, %1$s = the app's name. -->

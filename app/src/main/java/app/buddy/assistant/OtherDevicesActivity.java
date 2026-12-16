@@ -219,7 +219,8 @@ public class OtherDevicesActivity extends Screen {
                 });
             });
         }, "computer-key").start();
-        save.setOnClickListener(v -> {
+        // what "Check and add" would add, from the fields as they are now (null: not all filled in)
+        java.util.function.Supplier<Computers.Computer> typed = () -> {
             String n = name.getText().toString().trim(), h = host.getText().toString().trim(), u = user.getText().toString().trim();
             int pt;
             try {
@@ -227,11 +228,25 @@ public class OtherDevicesActivity extends Screen {
             } catch (NumberFormatException ex) {
                 pt = 22;
             }
-            if (n.isEmpty() || !Computers.validHost(h) || !Computers.validUser(u) || pt < 1 || pt > 65535) {
+            if (n.isEmpty() || !Computers.validHost(h) || !Computers.validUser(u) || pt < 1 || pt > 65535) return null;
+            return new Computers.Computer(Computers.newId(), n, h, u, pt, "each");
+        };
+        // 041: an agent's tap asks first: the card says what gets added and what it replaces, and a change stops the tap
+        cardNote(save, () -> {
+            Computers.Computer m = typed.get();
+            if (m == null) return null;
+            String note = getString(R.string.web_card_computer, m.name, m.user + "@" + m.host + ":" + m.port);
+            Computers.Computer old = Computers.find(this, m.name);
+            return old == null ? note : note + "\n"
+                    + getString(R.string.tools_card_replaces, old.name, old.user + "@" + old.host + ":" + old.port);
+        });
+        save.setOnClickListener(v -> {
+            Computers.Computer m = typed.get();
+            if (m == null) {
                 status.setText(R.string.computers_fill_in);
                 return;
             }
-            Computers.Computer m = new Computers.Computer(Computers.newId(), n, h, u, pt, "each");
+            String n = m.name;
             save.setEnabled(false);
             status.setText(R.string.computers_checking);
             new Thread(() -> {

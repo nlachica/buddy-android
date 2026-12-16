@@ -3016,8 +3016,9 @@ final class Bubble implements ChatHub.Listener {
         vibrate(60);
         if (!open) collapse(); // the screen stays free for the step; the pill asks
         // in the chat's own screen the card shows there, with the same buttons: no panel popping up over it (#41)
-        else if (!hub.onScreen(cardChat) && !(MainActivity.shown && cardChat != null && Prefs.bubbleHideInApp(svc)
-                && Prefs.hadReply(svc))) expand(); // (the chat list shows it too: issue #73)
+        // 041: a card for a tap on the chat list opens here: answering it in the chat would move the list away
+        else if (!hub.onScreen(cardChat) && (OwnScreens.asking() || !(MainActivity.shown && cardChat != null
+                && Prefs.bubbleHideInApp(svc) && Prefs.hadReply(svc)))) expand(); // (the chat list shows it too: issue #73)
         // on the lock screen the card waits out of sight (a notification says so): approving needs the phone unlocked
         applyEnabled();
         if (card.countdown > 0) startCountdown(card.countdown);

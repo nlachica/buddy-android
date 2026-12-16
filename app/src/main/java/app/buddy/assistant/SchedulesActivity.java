@@ -19,6 +19,8 @@ import static app.buddy.assistant.Ui.*;
 public class SchedulesActivity extends Screen implements ChatHub.Listener {
     private LinearLayout body;
     private ChatHub hub;
+    /** What is drawn (see key). */
+    private String shown;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -64,14 +66,23 @@ public class SchedulesActivity extends Screen implements ChatHub.Listener {
 
     @Override
     public void onChatsChanged() {
-        render();
+        if (!key().equals(shown)) render(); // 041: rows drawn again while a card about one waits would be others
     }
 
     @Override
     public void onMessage(Sessions.Session s, Sessions.Msg msg) {
     }
 
+    private String key() {
+        StringBuilder b = new StringBuilder(OwnScreens.schedulesKey(hub.sessions.all));
+        for (Sessions.Session s : hub.sessions.all) {
+            if (s.schedule != null && !s.schedule.events.isEmpty()) b.append(' ').append(Events.runsToday(this, s.id));
+        }
+        return b.toString();
+    }
+
     private void render() {
+        shown = key();
         body.removeAllViews();
         body.addView(text(this, getString(R.string.schedules_intro), 13, MUTED), full());
         int n = 0;

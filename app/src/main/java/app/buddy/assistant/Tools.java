@@ -1629,13 +1629,13 @@ final class Tools {
 
     // ------------------------------------------------------------- several steps, waiting, long lists
 
-    /** What the apps on screen show now (Buddy's own windows left out), in reading order. */
+    /** What the apps on screen show now, in reading order. */
     private List<String> visibleTexts() {
         List<String> out = new ArrayList<>();
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION && w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
             AccessibilityNodeInfo root = w.getRoot();
-            if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
+            if (root == null) continue;
             texts(root, out);
         }
         return out;
@@ -1643,14 +1643,14 @@ final class Tools {
 
     private void texts(AccessibilityNodeInfo n, List<String> out) {
         if (n == null || out.size() > 2000) return;
-        if (!n.isVisibleToUser()) return;
+        if (!n.isVisibleToUser() || OwnScreens.unsearched(n)) return;
         CharSequence t = n.getText(), d = n.getContentDescription();
         if (!empty(t)) out.add(t.toString().trim());
         else if (!empty(d)) out.add(d.toString().trim());
         for (int i = 0; i < n.getChildCount(); i++) texts(n.getChild(i), out);
     }
 
-    /** The visible node (in an app, not Buddy) whose text or description is q, or else contains it; null if none. */
+    /** The visible node whose text or description is q, or else contains it; null if none. */
     private AccessibilityNodeInfo findText(String q) {
         String want = q.trim().toLowerCase(Locale.ROOT);
         if (want.isEmpty()) return null;
@@ -1658,7 +1658,7 @@ final class Tools {
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION && w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
             AccessibilityNodeInfo root = w.getRoot();
-            if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
+            if (root == null) continue;
             findIn(root, want, best);
             if (best[0] != null) return best[0];
         }
@@ -1666,7 +1666,7 @@ final class Tools {
     }
 
     private void findIn(AccessibilityNodeInfo n, String want, AccessibilityNodeInfo[] best) {
-        if (n == null || best[0] != null || !n.isVisibleToUser()) return;
+        if (n == null || best[0] != null || !n.isVisibleToUser() || OwnScreens.unsearched(n)) return;
         for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription(),
                 n.isEditable() ? n.getHintText() : null}) {
             if (empty(c)) continue;
@@ -2171,7 +2171,7 @@ final class Tools {
         return best <= near && second >= 2 * Math.max(best, 1) ? pick : null;
     }
 
-    /** Every visible element whose text, description or hint is exactly q (not Buddy's own), in screen order. */
+    /** Every visible element whose text, description or hint is exactly q, in screen order. */
     private List<AccessibilityNodeInfo> findAll(String q) {
         String want = q.trim().toLowerCase(Locale.ROOT);
         List<AccessibilityNodeInfo> out = new ArrayList<>();
@@ -2179,7 +2179,7 @@ final class Tools {
         for (AccessibilityWindowInfo w : windows()) {
             if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION && w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
             AccessibilityNodeInfo root = w.getRoot();
-            if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
+            if (root == null) continue;
             allIn(root, want, out, 0);
         }
         // a button whose label is inside it ("Stopwatch" on the tab and on its text) is one thing, not two
@@ -2194,7 +2194,7 @@ final class Tools {
     }
 
     private void allIn(AccessibilityNodeInfo n, String want, List<AccessibilityNodeInfo> out, int depth) {
-        if (n == null || depth > 80 || out.size() > 50 || !n.isVisibleToUser()) return;
+        if (n == null || depth > 80 || out.size() > 50 || !n.isVisibleToUser() || OwnScreens.unsearched(n)) return;
         for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription(), n.isEditable() ? n.getHintText() : null}) {
             if (!empty(c) && c.toString().trim().toLowerCase(Locale.ROOT).equals(want)) {
                 out.add(n);
@@ -2208,8 +2208,10 @@ final class Tools {
         List<AccessibilityNodeInfo> out = new ArrayList<>();
         for (AccessibilityWindowInfo w : windows()) {
             AccessibilityNodeInfo root = w.getRoot();
-            if (root == null || svc.getPackageName().contentEquals(String.valueOf(root.getPackageName()))) continue;
-            for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByViewId(id)) if (n.isVisibleToUser()) out.add(n);
+            if (root == null) continue;
+            for (AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByViewId(id)) {
+                if (n.isVisibleToUser() && !OwnScreens.unsearchedAbove(n)) out.add(n);
+            }
         }
         return out;
     }
@@ -2514,6 +2516,18 @@ final class Tools {
     private static final ThreadLocal<Boolean> CARD_SHOWN = ThreadLocal.withInitial(() -> false);
 
     private String tap(JSONObject a, boolean longPress) throws Exception {
+        try {
+            return tapNow(a, longPress);
+        } finally {
+            ownDone();
+        }
+    }
+
+    private static final String SCREEN_CHANGED = "Not tapped: the screen changed while Buddy was asking, so this tap "
+            + "would land on something else. Call read_screen and do the step again (Buddy asks again if it needs to).";
+
+    private String tapNow(JSONObject a, boolean longPress) throws Exception {
+        CARD_SHOWN.set(false);
         AccessibilityNodeInfo n = node(a);
         int x, y;
         if (n != null) {
@@ -2522,12 +2536,19 @@ final class Tools {
             x = r.centerX();
             y = r.centerY();
             if (!n.isVisibleToUser() || r.isEmpty()) {
-                String blocked = guard(n, n);
-                if (blocked != null) return blocked;
-                used(n.getPackageName());
                 // Off-screen or stale: fall back to an accessibility click.
                 AccessibilityNodeInfo target = clickableAncestor(n, longPress);
-                boolean ok = target != null && target.performAction(longPress
+                if (target == null) return "Element is not visible; scroll to it first.";
+                OwnScreens.Seen own = ownControl(n, n, target);
+                String blocked = guard(n, n, own, longPress);
+                if (blocked != null) return blocked;
+                if (own != null) { // the card was up: still the same control?
+                    Thread.sleep(300);
+                    target = n.refresh() ? clickableAncestor(n, longPress) : null;
+                    if (!OwnScreens.still(own, OwnScreens.see(svc, target))) return SCREEN_CHANGED;
+                }
+                used(n.getPackageName());
+                boolean ok = target.performAction(longPress
                         ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
                 return ok ? "Clicked element via accessibility action." : "Element is not visible; scroll to it first.";
             }
@@ -2543,29 +2564,28 @@ final class Tools {
                     + "there on purpose, give x and y.";
         }
         AccessibilityNodeInfo hit = Guard.nodeAt(windows(), x, y);
-        CARD_SHOWN.set(false);
-        String blocked = guard(n, hit);
+        OwnScreens.Seen own = ownControl(n, hit, OwnScreens.control(hit != null ? hit : n));
+        String blocked = guard(n, hit, own, longPress);
         if (blocked != null) return blocked;
         // the user answered a card: what was approved must still be what's under the finger. An app that
         // moved on meanwhile would get the tap on something else
         if (CARD_SHOWN.get()) { // (not after a reviewer's look, which shows nothing and takes its seconds every time)
             Thread.sleep(300); // the card's panel closes first
-            String changed = "Not tapped: the screen changed while Buddy was asking, so this tap would land on something "
-                    + "else. Call read_screen and do the step again (Buddy asks again if it needs to).";
             if (n != null) { // aimed at an element: it may have moved (the keyboard closed), the tap follows it
                 String was = sameButton(n);
                 Rect r = new Rect();
-                if (!n.refresh() || !n.isVisibleToUser() || !java.util.Objects.equals(was, sameButton(n))) return changed;
+                if (!n.refresh() || !n.isVisibleToUser() || !java.util.Objects.equals(was, sameButton(n))) return SCREEN_CHANGED;
                 n.getBoundsInScreen(r);
-                if (r.isEmpty()) return changed;
+                if (r.isEmpty()) return SCREEN_CHANGED;
                 x = r.centerX();
                 y = r.centerY();
-                if (coveredBy(n, x, y) != null) return changed;
-            } else {
-                AccessibilityNodeInfo now = Guard.nodeAt(windows(), x, y);
-                if (now != null && Guard.offLimits(svc, now)) now = hit; // Buddy's own panel still in the way: no verdict
-                if (!java.util.Objects.equals(sameButton(hit), sameButton(now))) return changed;
+                if (coveredBy(n, x, y) != null) return SCREEN_CHANGED;
             }
+            AccessibilityNodeInfo now = Guard.nodeAt(windows(), x, y);
+            if (OwnScreens.part(svc, now) == OwnScreens.Part.NEVER) return SCREEN_CHANGED;
+            // on Buddy's own screens: the control the card named. Elsewhere, at a point: the same button under the finger
+            if (own != null ? !OwnScreens.still(own, OwnScreens.see(svc, OwnScreens.control(now)))
+                    : n == null && !java.util.Objects.equals(sameButton(hit), sameButton(now))) return SCREEN_CHANGED;
         }
         if (n != null || hit != null) used((n != null ? n : hit).getPackageName());
         String label = Guard.buttonLabel(n != null ? n : hit);
@@ -2658,15 +2678,18 @@ final class Tools {
 
     /**
      * The safety rules (see {@link Guard}): null when the tap may go ahead, otherwise why it didn't happen.
-     * element: what the agent aimed at (may be null); hit: what's actually under the finger.
+     * element: what the agent aimed at (may be null); hit: what's actually under the finger. own: the control a card
+     * of Buddy's own screens is about (see ownControl), hold: the press is a long one.
      */
-    private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit) throws InterruptedException {
+    private String guard(AccessibilityNodeInfo element, AccessibilityNodeInfo hit, OwnScreens.Seen own, boolean hold)
+            throws InterruptedException {
         if (svc.bubble() != null && svc.bubble().confirming()) {
             return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't tap anything.";
         }
-        if (Guard.offLimits(svc, hit) || (element != null && Guard.offLimits(svc, element))) {
-            return ownScreen("taps");
-        }
+        // 041: Buddy's own screens are decided here, before trust modes, lists, rules and approvals get a say
+        OwnScreens.Part part = OwnScreens.stricter(OwnScreens.part(svc, hit), OwnScreens.part(svc, element));
+        if (part == OwnScreens.Part.NEVER) return OWN_NEVER;
+        if (part == OwnScreens.Part.ASK) return askPress(own, hold);
         AccessibilityNodeInfo target = element != null ? element : hit;
         if (target == null) return null;
         String pkg = str(target.getPackageName());
@@ -2782,16 +2805,51 @@ final class Tools {
                 + "ask the user what they want.";
     }
 
+    private static final String OWN_NEVER = "BLOCKED: that's Buddy's bubble or an approval card. Only the user "
+            + "answers those.";
+
+    /** The control a card would be about, when this part of Buddy asks for one; else null. */
+    private OwnScreens.Seen ownControl(AccessibilityNodeInfo element, AccessibilityNodeInfo hit,
+                                       AccessibilityNodeInfo control) {
+        return OwnScreens.stricter(OwnScreens.part(svc, hit), OwnScreens.part(svc, element)) == OwnScreens.Part.ASK
+                ? OwnScreens.see(svc, control) : null;
+    }
+
+    private String askPress(OwnScreens.Seen control, boolean hold) throws InterruptedException {
+        if (control == null) return SCREEN_CHANGED;
+        String app = svc.getString(R.string.app_name);
+        String label = control.label == null ? "this" : control.label;
+        String card = hold ? svc.getString(R.string.tools_card_hold_in, label, app) : tapCard(control.label, app);
+        return askOwn((hold ? "Press and hold “" : "Tap “") + label + "”", noted(card, control.note));
+    }
+
+    /** The card with the control's own line under it, if it has one (see Ui.cardNote). */
+    private String noted(String card, String note) {
+        return note == null ? card : svc.getString(R.string.tools_card_detail, card, note);
+    }
+
     /**
-     * Why a touch on Buddy itself didn't happen. With "Let agents tap Buddy's screens" on, only some parts are still
-     * the user's: the answer says so, or the agent takes the whole of Buddy for forbidden (issue #33).
+     * The card for one action on Buddy's own screens: answered on the phone only (a tap can't tell what it changes),
+     * never skipped by Bypass or approved by a countdown. null: go ahead; else what the agent is told.
      */
-    private String ownScreen(String verb) {
-        if (!Prefs.agentsTapBuddy(svc)) return "BLOCKED: that's one of Buddy's own screens. Only the user " + verb + " those.";
-        return "BLOCKED: this part of Buddy stays the user's own, also with \"Let agents tap Buddy's screens\" on: the "
-                + "bubble, approval cards, the Linux tools chip, Chat options and schedules, and the settings screens for "
-                + "permissions, keys, rules, skills, background mode and backup. Only the user " + verb + " those. Other "
-                + "parts of Buddy (the Chats list, a chat, the main Settings screen) are open to you.";
+    private String askOwn(String what, String summary) throws InterruptedException {
+        CARD_SHOWN.set(true);
+        OwnScreens.begin();
+        return OwnScreens.ask(card -> WebDevices.askOnPhone(svc, card, false), outsideRun(), what, summary);
+    }
+
+    /** The action a card of askOwn was for is over: the screens that held still draw again. */
+    private void ownDone() {
+        if (OwnScreens.end()) svc.runOnMain(() -> ChatHub.get(svc).changed());
+    }
+
+    /** With "Let agents tap Buddy's screens" off, opening Buddy asks too. */
+    private String openOwn() throws InterruptedException {
+        try {
+            return askOwn("Open Buddy", svc.getString(R.string.tools_card_open_url, svc.getString(R.string.app_name)));
+        } finally {
+            ownDone();
+        }
     }
 
     /**
@@ -2843,7 +2901,7 @@ final class Tools {
         if (target == null) target = findFocusedInput();
         if (target == null)
             throw new IllegalStateException("No text field is focused. Tap the text field first, then type.");
-        if (Guard.offLimits(svc, target)) return ownScreen("types in");
+        if (OwnScreens.part(svc, target) != OwnScreens.Part.OPEN) return OWN_NEVER;
         // passwords, PINs and codes are the user's to type: Buddy doesn't put one in for an agent, and so none ends up
         // in the steps kept of a run
         if (target.isPassword()) {
@@ -2986,8 +3044,11 @@ final class Tools {
             case "left": xy = new int[]{cx - dx, cy, cx + dx, cy}; break;
             default: throw new IllegalArgumentException("direction must be up, down, left or right");
         }
-        String blocked = guardStroke(n, xy);
+        String blocked = cardWaiting();
         if (blocked != null) return blocked;
+        OwnScreens.Part part = strokePart(n, xy);
+        if (part == OwnScreens.Part.NEVER) return OWN_NEVER;
+        if (part == OwnScreens.Part.ASK) return scrollList(n != null ? n : Guard.nodeAt(windows(), cx, cy), dir);
         Stroke p = new Stroke();
         p.moveTo(xy[0], xy[1]);
         p.lineTo(xy[2], xy[3]);
@@ -3000,12 +3061,46 @@ final class Tools {
                 : after.contains(NOTHING_CHANGED) ? " " + NOTHING_CHANGED + ": this is probably the end of the list, or that spot doesn't scroll." : after);
     }
 
+    /**
+     * A scroll on a part of Buddy that asks: the list's own scroll action, which presses nothing, so it needs no card
+     * (a raw stroke can press what it starts on). Never a slider.
+     */
+    private String scrollList(AccessibilityNodeInfo from, String dir) throws InterruptedException {
+        AccessibilityNodeInfo.AccessibilityAction act = "down".equals(dir)
+                ? AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN : "up".equals(dir)
+                ? AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP : "left".equals(dir)
+                ? AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT
+                : AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT;
+        String before = beforeAction();
+        for (AccessibilityNodeInfo list = from; list != null; list = list.getParent()) {
+            if (!list.isScrollable() || list.getRangeInfo() != null || !list.performAction(act.getId())) continue;
+            Thread.sleep(400);
+            String after = afterAction(before, 500);
+            return "Scrolled " + dir + "." + (after.isEmpty() ? " Call read_screen to see the new content." : after);
+        }
+        return "Nothing there scrolls " + dir + " (the end of the list, or that part doesn't scroll).";
+    }
+
     private String swipe(JSONObject a) throws Exception {
+        try {
+            return swipeNow(a);
+        } finally {
+            ownDone();
+        }
+    }
+
+    private String swipeNow(JSONObject a) throws Exception {
         int x1 = a.getInt("x1"), y1 = a.getInt("y1"), x2 = a.getInt("x2"), y2 = a.getInt("y2");
+        String blocked = cardWaiting();
+        if (blocked != null) return blocked;
         // A stroke too short to scroll anything lands as a tap, so it gets every check a tap gets
         int slop = ViewConfiguration.get(svc).getScaledTouchSlop();
         boolean tap = Math.hypot(x2 - x1, y2 - y1) <= slop;
-        String blocked = tap ? guard(null, Guard.nodeAt(windows(), x1, y1)) : guardStroke(null, x1, y1, x2, y2);
+        OwnScreens.Part part = strokePart(null, x1, y1, x2, y2);
+        if (part == OwnScreens.Part.NEVER) return OWN_NEVER;
+        // on Buddy's own screens every stroke asks: a sideways one inside a switch row still clicks it
+        if (part == OwnScreens.Part.ASK) blocked = askSwipe(x1, y1, x2, y2);
+        else if (tap) blocked = guard(null, Guard.nodeAt(windows(), x1, y1), null, false);
         if (blocked != null) return blocked;
         Stroke p = new Stroke();
         p.moveTo(x1, y1);
@@ -3016,18 +3111,33 @@ final class Tools {
         return ok ? "Swiped." + afterAction(before, 1000) : "Swipe was cancelled.";
     }
 
-    /**
-     * The checks every touch gets, for a scroll or swipe (element: what it was aimed at, may be null; then the
-     * points it touches): no touching while a card waits, and never on Buddy's own screens. null when it may go.
-     */
-    private String guardStroke(AccessibilityNodeInfo element, int... xy) {
-        if (svc.bubble() != null && svc.bubble().confirming()) {
-            return "BLOCKED: a card is waiting for the user's answer. Wait for it; don't touch the screen.";
-        }
-        boolean off = element != null && Guard.offLimits(svc, element);
+    private String askSwipe(int x1, int y1, int x2, int y2) throws InterruptedException {
+        OwnScreens.Seen from = seeAt(x1, y1), to = seeAt(x2, y2);
+        if (from == null || to == null) return SCREEN_CHANGED;
+        String no = askOwn("Swipe in Buddy",
+                noted(svc.getString(R.string.tools_card_swipe_in, svc.getString(R.string.app_name)), from.note));
+        if (no != null) return no;
+        Thread.sleep(300); // the card's panel closes first
+        return OwnScreens.still(from, seeAt(x1, y1)) && OwnScreens.still(to, seeAt(x2, y2)) ? null : SCREEN_CHANGED;
+    }
+
+    private OwnScreens.Seen seeAt(int x, int y) {
+        return OwnScreens.see(svc, OwnScreens.control(Guard.nodeAt(windows(), x, y)));
+    }
+
+    private String cardWaiting() {
+        return svc.bubble() != null && svc.bubble().confirming()
+                ? "BLOCKED: a card is waiting for the user's answer. Wait for it; don't touch the screen." : null;
+    }
+
+    /** The strictest part of Buddy a scroll or swipe touches: its element's (may be null) and its end points'. */
+    private OwnScreens.Part strokePart(AccessibilityNodeInfo element, int... xy) {
+        OwnScreens.Part part = OwnScreens.part(svc, element);
         List<AccessibilityWindowInfo> windows = windows();
-        for (int i = 0; !off && i + 1 < xy.length; i += 2) off = Guard.offLimits(svc, Guard.nodeAt(windows, xy[i], xy[i + 1]));
-        return off ? ownScreen("touches") : null;
+        for (int i = 0; i + 1 < xy.length; i += 2) {
+            part = OwnScreens.stricter(part, OwnScreens.part(svc, Guard.nodeAt(windows, xy[i], xy[i + 1])));
+        }
+        return part;
     }
 
     /** A finger's path that also remembers its points: the helper of background mode takes points, not a Path. */
@@ -3209,9 +3319,11 @@ final class Tools {
         }
         String best = top.get(0)[0];
         String bestLabel = top.get(0)[1];
-        // Buddy's own screens hold the safety settings: only the user opens them (unless they let agents in)
-        if (best.equals(svc.getPackageName()) && !Prefs.agentsTapBuddy(svc))
-            return "BLOCKED: agents can't open Buddy itself. Only the user uses Buddy's screens.";
+        // Buddy's own screens hold the safety settings: opening them asks (unless the user let agents in)
+        if (best.equals(svc.getPackageName()) && !Prefs.agentsTapBuddy(svc)) {
+            String no = openOwn();
+            if (no != null) return no;
+        }
         Intent launch = pm.getLaunchIntentForPackage(best);
         if (launch == null) return "App " + bestLabel + " cannot be launched.";
         // a team whose members take turns in an app: this one waits while another member has it
@@ -3567,8 +3679,10 @@ final class Tools {
         Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         ResolveInfo to = svc.getPackageManager().resolveActivity(i, 0);
         if (to != null && to.activityInfo != null && svc.getPackageName().equals(to.activityInfo.packageName)
-                && !Prefs.agentsTapBuddy(svc))
-            return "BLOCKED: that link opens Buddy itself. Only the user uses Buddy's screens.";
+                && !Prefs.agentsTapBuddy(svc)) {
+            String no = openOwn();
+            if (no != null) return no;
+        }
         if (background()) {
             if (url.indexOf('\t') >= 0 || url.indexOf('\n') >= 0) return "That's not a link.";
             try {
