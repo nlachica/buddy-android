@@ -35,3 +35,14 @@ VERDICT: REVISE
 Local javac harness (no Gradle here): github 467 tests, fdroid 435, one failure in each:
 `BypassTest.everyShortLabelOfATapReachesTheDecision` (the stub `android.jar` can't load `AccessibilityNodeInfo`; it also
 fails in this harness's earlier baseline run). Resources through aapt and the APK builds are CI-only; nothing was pushed.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+F1 [major] Trust cards in a chat still omit the affected app - `ChatActivity.java:2269-2312` builds a second set of app permission buttons in the protected Approvals sheet. Each calls `Prefs.setAppSafety` for every chat, but only `AppPermissionsActivity.java:218-231` attaches the app label and package. With two apps listed, either Trust button produces the same “Tap ‘Trust’ in Buddy” card. A text tap picks the first match (`Tools.java:1695-1702`), and the user cannot see which app that is on a hidden display. This misses the accepted plan review round 3 F1 requirement -> Reuse `AppPermissionsActivity.naming` on the chat sheet's compact control with the label and package. Extend `OwnScreensTest.java:208-219` to cover both entry points and distinct apps.
+
+F2 [minor] Counting colons accepts malformed destinations and rejects valid IPv6 - `Computers.java:285-305` treats two colons as sufficient for IPv6, then requires an alphanumeric first character. I ran the compiled parser and confirmed that both `n@[mac:22:0]` and `n@mac:22:0` become `n@mac:22:0`, while `n@[::1]:2222` is rejected. An approved typo can leave an unusable entry until corrected -> Validate colon-containing hosts as numeric IPv6 literals without DNS, keep the existing hostname checks for other hosts, and test these cases.
+
+F3 [minor] The prompt can request two approvals for one change - `Helper.java:170-175` tells agents to call `confirm` for changes in the rest of a chat, omitting the protected Approvals line and sheet (`ChatActivity.java:261-262,2192-2195`). In an Ask chat with Buddy on Hard, changing the chat's approval mode as instructed can show a confirm card and then a second card for the same change because `OwnScreens.ask` discards the first approval -> Include the Approvals line and sheet in the switch-on exceptions and assert that wording in the prompt test.
+
+The eight round 1 fixes are present. The five focused JUnit suites passed 91 tests per flavor in the existing local harness. Its Android stub still logged background HomeShortcuts errors. GitHub returned no push or PR workflow runs for `3c15bce`. Device and N-MBP checks remain pending.
+
+VERDICT: REVISE
