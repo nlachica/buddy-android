@@ -14,3 +14,39 @@ F9 [major] Key generation can report success without a public key - `Computers.j
 F10 [minor] The shell instructions still contradict the plan - The edit list at plan.md:138-143 misses `docs/GUIDE.md:162` (“or Buddy itself are refused”), the exception to the ask switch in `Tools.java:400-407`, and `SettingsTool.java:2333` (“shell_ask (read-only)”) -> Update all three and include the old phrases in the text check.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - Scheduled now redraws only when what it shows has changed, so a card alone leaves its rows in place and a
+real change still refuses the tap. The Chats list does change when a card waits, so it holds its redraw until the tap has
+ended. Coordinate taps must hit the same node as before the card, which covers two rows with the same label (Design 3).
+The key and the re-check rule are unit-tested. Whether the taps really execute needs a device: checks 4 and 6 in the plan.
+
+F2: accepted - the sign-in root gets its mark. Instead of marking each dialog, `Ui.bottomSheet` takes over the mark of its
+screen, which also covers the rule editor's and connection screen's sheets. The folder sheets behind Chat options were
+open too, and get marks. The source scan now names each site (Design 1, test plan).
+
+F3: accepted - adding or replacing through `buddy_settings` uses `askOnPhone`. On the tap side every own-screen card does,
+because a tap can't tell that it is the one adding a computer. `computer/` is out of `keepsCard`, so removing keeps today's
+rule. The test for the tap route is a source check; the settings route is tested through `phoneOnly` (Design 2 and 5).
+
+F4: accepted - every swipe on a carded part asks and is re-checked before it runs. `scroll` uses Android's scroll action,
+which touches nothing, so it needs no card; sliders are excluded. That settles the question to Nicholas, so it is gone from
+the plan (Design 2 and 3).
+
+F5: accepted - the missing refusals are in an addition to the audit in `decisions.md`, with the rule-run row spelled out.
+File isolation stays as it is.
+
+F6: accepted - the step's stop check also uses `NOT_DONE`. It becomes a pure function, and the test checks that "Not typed"
+stops the batch (Design 2, step 3).
+
+F7: accepted - Check and Save carry a line for the card naming the new address when a saved key would go there. The
+re-check compares that line, so a changed address stops the tap. The key is never in it (Design 2, step 4).
+
+F8: accepted - an own-screen card and the always-carded phone commands first drop the caller's pending approval. The prompt
+no longer asks for `confirm` before `buddy_settings` or taps in Buddy's own screens (Design 2, 6 and 7).
+
+F9: accepted - `Computers.parseKey` checks both halves before anything is stored, and every failure gives the same fixed
+text. A bad public key stored earlier is made again (Design 5).
+
+F10: accepted - all three texts are in the edit list and in the text check (Design 7, test plan).

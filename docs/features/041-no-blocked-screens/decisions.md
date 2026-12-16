@@ -78,3 +78,51 @@ Starts from the table in `research.md`. The Coder corrects a row if the code end
 | Notification-rule runs: settings, computers, phone commands, installs, schedules, Buddy's own protected screens | kept | someone else's text drives the run, and the user may be away |
 | Phone locked, paused, stopped, step cap, F-Droid build, site refuses the browser | kept | a state or the platform, not a permission |
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - Swipes ask, scrolling uses the scroll action (replaces "Scrolling goes without a card, sliders ask")
+- Options: free strokes except on sliders; card every scroll and swipe; card raw swipes and scroll by accessibility action.
+- Choice: the last. A sideways swipe inside a switch row still clicks it, so a raw stroke is never safe without a card. The
+  scroll action presses nothing, so it needs no card and no question to Nicholas.
+- By: Planner (claude-fable-5-2), after plan review F4
+
+## 2026-12-16 - Own-screen cards are answered on the phone only
+- Options: phone only for the Add a computer sheet; phone only for every own-screen card.
+- Choice: every one. A tap can't tell what it changes, and letting a computer or device in is reserved for the phone.
+  `buddy_settings` adds a computer the same way; removing one keeps its old rule, also in Bypass. This replaces the Bypass
+  sentence of the `computer/<name>` decision: the card stays because of `askOnPhone`, not `keepsCard`.
+- By: Planner (claude-fable-5-2), after plan review F3
+
+## 2026-12-16 - Sheets take over the mark of their screen
+- Options: mark each dialog; protect every confirm dialog in Buddy; inherit in `Ui.bottomSheet`.
+- Choice: inherit. One place, it covers dialogs upstream adds later, and it adds no cards on screens that are open today.
+- By: Planner (claude-fable-5-2), after plan review F2
+
+## 2026-12-16 - A saved key going to a new address is named on the card
+- Options: leave the generic card; ask for the key again; name the address on the card.
+- Choice: name it, and stop the tap if the address changes meanwhile. Asking for the key again would change the screens for
+  Nicholas too, and agents don't type keys.
+- By: Planner (claude-fable-5-2), after plan review F7
+
+## 2026-12-16 - Keeping a target valid while its card is open
+- Options: find the row again after the card; don't redraw for a card.
+- Choice: don't redraw. Scheduled compares what it shows; the Chats list waits until the tap has ended. Finding a row
+  again would need an identity on every row.
+- By: Planner (claude-fable-5-2), after plan review F1
+
+## 2026-12-16 - Audit: additions and changes after plan review round 1
+Rows here replace the earlier row on the same subject.
+
+| Refusal | Outcome | Why |
+|---|---|---|
+| Swipe on protected parts of Buddy | carded | see the swipe decision above |
+| Scroll there | allowed, by scroll action | presses nothing |
+| `share`, `save_to_downloads`: files outside the work folder or the chat's own files (`PhoneTools.java:235-264`) | kept | keeps Buddy's own data and other chats' files apart; the agent can hand out anything in its own folders |
+| `install_apk` from outside Buddy's Linux | kept | same boundary |
+| `chat/<id>/folder` while an agent works there (`SettingsTool.java:749-751, 779-781`) | kept | the app refuses Nicholas too |
+| Background browser: only http and https (`BrowserTools.java:165`) | kept | other schemes reach local files and browser internals; `open_url` opens other links on the phone |
+| `reply_notification`: a second reply, a newer message, or the user answered already | kept | prevents double or wrong replies; a later run can answer |
+| Notification-rule runs: `clipboard_read`, `share`, `save_to_downloads`, `take_photo`, `location`, `notifications`, `calendar_events`, `call_log`, `sms_list` (`PhoneTools.java:49-51, 133-135`); `buddy_settings`, `update_buddy`, `install_apk`, `wait_for_install`, `phone_shell`, `run_on_computer`, saving routines, notification rules, schedules, teams; Buddy's protected screens | kept | someone else's text drives the run, and the user may be away |
+| Tools that only work in Buddy's own chats, or for a team's leader | kept | there is no chat or team for them to act on |
+| Limits: length of a value or command, number of scheduled messages, repeats of one action | kept | limits, not permissions |
+| A covered element, an unknown app, setting, tab or file | kept | nothing there to act on |
+- By: Planner (claude-fable-5-2), after plan review F5
