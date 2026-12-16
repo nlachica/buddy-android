@@ -699,6 +699,7 @@ final class SettingsTool {
         return new Setting("computer/" + want, "user@address or user@address:port adds it or changes its address, "
                 + "\"\" removes it") {
             private String line; // the key line, fetched after the card
+            private Computers.Computer dest; // what check() read and the card shows: saved as it is
 
             @Override
             String get() {
@@ -718,7 +719,7 @@ final class SettingsTool {
                 if (m.get() == null && (want.isEmpty() || want.length() > 40 || CONTROL.matcher(want).find())) {
                     throw new IllegalArgumentException("a computer's name is 1 to 40 characters");
                 }
-                Computers.Computer typed = Computers.parse(want, v);
+                Computers.Computer typed = dest = Computers.parse(want, v);
                 if (typed == null) {
                     throw new IllegalArgumentException(name + " takes user@address or user@address:port (IPv6 with a "
                             + "port: user@[address]:port)");
@@ -747,7 +748,8 @@ final class SettingsTool {
                     Computers.remove(c, old.id);
                     return "";
                 }
-                Computers.add(c, Computers.parse(old != null ? old.name : want, value));
+                Computers.add(c, new Computers.Computer(dest.id, old != null ? old.name : want, dest.host, dest.user,
+                        dest.port, dest.mode));
                 return "\nPut this line in ~/.ssh/authorized_keys on that computer (a Mac needs Remote Login on, Windows "
                         + "needs OpenSSH Server), then try run_on_computer:\n" + line;
             }

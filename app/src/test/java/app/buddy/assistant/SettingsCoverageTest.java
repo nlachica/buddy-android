@@ -943,6 +943,20 @@ public class SettingsCoverageTest {
     }
 
     @Test
+    public void anAddSaysChangedOnlyWhenTheComputerIsThere() throws Exception {
+        android.content.Context c = FakePrefs.context();
+        AtomicInteger keys = new AtomicInteger();
+        String said = edit(computer(c, "mac", true, keys), "n@[mac:0]", card -> {
+            throw new AssertionError(card);
+        });
+        assertTrue(said, said.startsWith("Not changed:"));
+        assertTrue(Computers.all(c).isEmpty());
+        edit(computer(c, "v6", true, keys), "n@[fd7a::1]:2222", card -> YES);
+        Computers.Computer m = Computers.all(c).get(0);
+        assertEquals("fd7a::1 2222 n@[fd7a::1]:2222", m.host + " " + m.port + " " + m.where());
+    }
+
+    @Test
     public void lettingAComputerInIsAnsweredOnThePhoneOnly() throws Exception {
         assertTrue(SettingsTool.phoneOnly("computer/desk", "n@desk"));
         assertFalse(SettingsTool.phoneOnly("computer/desk", " "));

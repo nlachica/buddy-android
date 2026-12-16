@@ -287,6 +287,7 @@ final class Computers {
             if (close < 0) return null;
             String rest = host.substring(close + 1);
             host = host.substring(1, close);
+            if (host.indexOf(':') == host.lastIndexOf(':')) return null; // brackets are for IPv6 (two colons or more)
             if (!rest.isEmpty()) {
                 if (!rest.startsWith(":")) return null;
                 port = rest.substring(1);

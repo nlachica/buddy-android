@@ -35,7 +35,8 @@ public class ComputersTest {
         assertEquals("n@[fd7a::1]:2222", Computers.parse("desk", "n@[fd7a::1]:2222").where());
         assertEquals("n@fd7a::1", Computers.parse("desk", "n@[fd7a::1]").where());
         for (String bad : new String[]{"mac", "@mac", "n@", "-n@mac", "n n@mac", "n@-oProxyCommand=x", "n@mac:0",
-                "n@mac:65536", "n@mac:", "n@mac:ssh", "n@[mac", "n@[mac]22", "n@a@b"}) {
+                "n@mac:65536", "n@mac:", "n@mac:ssh", "n@[mac", "n@[mac]22", "n@a@b",
+                "n@[mac:0]", "n@[mac]", "n@[mac]:22", "n@[mac:22]:22"}) {
             assertNull(bad, parsed(bad));
         }
     }
