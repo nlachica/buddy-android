@@ -21,3 +21,17 @@ F8 [minor] The planned screen scan misses both chat sheets - `OwnScreensTest.jav
 The [Build workflow](https://github.com/nlachica/buddy-android/actions/runs/49914515594) passed for `bf9fea3`, including F-Droid reproducibility. The five focused JUnit suites reported 85 passing tests per flavor using the existing local harness. Its Android stub logged background HomeShortcuts errors. Device and Mac checks remain pending as planned.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+- F1: fixed in 38abc67. The path is split with `split("/", -1)`; a test reads the chat names with trailing slashes through `find`.
+- F2: fixed in cc91fa7. Brackets take IPv6 only, so `[mac:0]` is refused before the card, and the computer `check` read is the one saved. Tests: the failed add and an IPv6 round trip.
+- F3: fixed in be9a6a8. The swipe card names the starting control and keeps its note; both end points are still checked. The test covers the two card texts and that `askSwipe` passes the label and note (the card itself needs a device).
+- F4: fixed in f8f5557. Both switches carry a note with the scope, the new state and, for off, that commands run without a card. A switch flipped while the card waits changes the note, so the tap is refused.
+- F5: fixed in dc23967. `mayLand` refuses a part that asks without an own-screen card, also when no card was shown (a slow reviewer look) and for a short swipe, which lands as a tap.
+- F6: fixed in 08ea177. The name is trimmed before lookup, validation and saving.
+- F7: fixed in 48f1516. New fork string `own_perms_modes_intro`.
+- F8: fixed in aa2c638.
+
+Local javac harness (no Gradle here): github 467 tests, fdroid 435, one failure in each:
+`BypassTest.everyShortLabelOfATapReachesTheDecision` (the stub `android.jar` can't load `AccessibilityNodeInfo`; it also
+fails in this harness's earlier baseline run). Resources through aapt and the APK builds are CI-only; nothing was pushed.

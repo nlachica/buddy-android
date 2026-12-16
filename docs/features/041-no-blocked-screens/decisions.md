@@ -194,3 +194,11 @@ Rows here replace the earlier row on the same subject.
 - Audit correction: the "a tool is off" and "background browser is off" answers already named where to switch it on and
   never said "only the user", so they are unchanged (the table says "reworded").
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-16 - Code review round 1: card texts and checks that differ from the plan
+- The swipe card names the control the stroke starts on ("Swipe from “Trust” in Buddy"), not just "Swipe in Buddy".
+- The two "Ask before each command" switches add a line with the scope and which way the tap switches them.
+- A tap, or a stroke short enough to be one, that was not cleared by an own-screen card is refused if the point under it
+  asks by the time the finger comes down (`OwnScreens.mayLand`).
+- The bracket form of an address is for IPv6 only.
+- By: Coder (claude-sonnet-5-5), from review findings F2-F5
