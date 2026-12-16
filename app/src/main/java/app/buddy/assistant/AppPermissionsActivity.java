@@ -84,7 +84,7 @@ public class AppPermissionsActivity extends Screen {
 
     private void renderApps() {
         body.removeAllViews();
-        body.addView(text(this, getString(R.string.perms_modes_intro), 13, MUTED), full());
+        body.addView(text(this, getString(R.string.own_perms_modes_intro), 13, MUTED), full());
 
         body.addView(label(getString(R.string.perms_smart_reviewer)), gap(18));
         // a reviewer that isn't signed in is greyed out

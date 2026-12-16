@@ -1927,6 +1927,8 @@
     <string name="own_ask_all_on">Turns it on for every chat without its own setting: each phone command shows a card first.</string>
     <string name="own_ask_chat_off">Turns it off for the chat “%1$s” only: its phone commands then run without a card.</string>
     <string name="own_ask_chat_on">Turns it on for the chat “%1$s” only: each of its phone commands shows a card first.</string>
+    <!-- App permissions (replaces perms_modes_intro in the fork). -->
+    <string name="own_perms_modes_intro">Trust: the agent works on its own here, with no approval popups.\nHard: your button rules decide. Send, Pay, Delete… need your OK on a card.\nSmart: the rules, then a separate reviewer AI checks every other tap against your request.\nThe agent never taps Buddy\'s bubble or approval cards. A tap of its on these settings shows you a card first.</string>
     <string name="tools_card_replaces">It replaces “%1$s” (%2$s).</string>
     <!-- Under the switch “Let agents tap Buddy's screens” (replaces setup_agents_tap_info in the fork). -->
     <string name="own_agents_tap_info">Agents can use the Chats list, a chat and this Settings screen without a card for each tap. The parts that decide what they may do, and the screens for keys, computers, schedules and backup, show you an approval card for each action. Off, every tap in Buddy shows one. The bubble and approval cards are never theirs.</string>

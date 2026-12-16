@@ -367,5 +367,7 @@ public class OwnScreensTest {
                 "Only the user turns them on"}) {
             assertFalse(old, all.contains(old));
         }
+        assertTrue(source("AppPermissionsActivity").contains("R.string.own_perms_modes_intro"));
+        assertFalse(string("own_perms_modes_intro").contains("never tap Buddy"));
     }
 }
