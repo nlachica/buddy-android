@@ -957,6 +957,13 @@ public class SettingsCoverageTest {
     }
 
     @Test
+    public void spacesAroundAComputersNameAreDropped() throws Exception {
+        android.content.Context c = FakePrefs.context();
+        edit(computer(c, " N-MBP ", true, new AtomicInteger()), "n@mac", card -> YES);
+        assertEquals("N-MBP", Computers.find(c, " N-MBP").name);
+    }
+
+    @Test
     public void lettingAComputerInIsAnsweredOnThePhoneOnly() throws Exception {
         assertTrue(SettingsTool.phoneOnly("computer/desk", "n@desk"));
         assertFalse(SettingsTool.phoneOnly("computer/desk", " "));

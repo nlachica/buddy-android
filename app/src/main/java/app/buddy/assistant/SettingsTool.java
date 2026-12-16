@@ -690,8 +690,9 @@ final class SettingsTool {
     }
 
     /** As above; linux: is Buddy's Linux there; key: the public line, made if needed; saved: the line, if there is one. */
-    static Setting computer(Context c, String want, java.util.function.BooleanSupplier linux, Callable<String> key,
+    static Setting computer(Context c, String typed, java.util.function.BooleanSupplier linux, Callable<String> key,
                             Supplier<String> saved) {
+        String want = typed.trim(); // Computers.find trims what it looks for, so a saved name has no spaces around it
         Supplier<Computers.Computer> m = () -> {
             for (Computers.Computer x : Computers.all(c)) if (x.id.equals(want) || x.name.equalsIgnoreCase(want)) return x;
             return null;
@@ -719,8 +720,8 @@ final class SettingsTool {
                 if (m.get() == null && (want.isEmpty() || want.length() > 40 || CONTROL.matcher(want).find())) {
                     throw new IllegalArgumentException("a computer's name is 1 to 40 characters");
                 }
-                Computers.Computer typed = dest = Computers.parse(want, v);
-                if (typed == null) {
+                Computers.Computer read = dest = Computers.parse(want, v);
+                if (read == null) {
                     throw new IllegalArgumentException(name + " takes user@address or user@address:port (IPv6 with a "
                             + "port: user@[address]:port)");
                 }
@@ -728,7 +729,7 @@ final class SettingsTool {
                     throw new IllegalArgumentException("the key for computers is made in Buddy's Linux, which isn't "
                             + "installed yet: Linux tools in a chat (or Settings) installs it");
                 }
-                return typed.where();
+                return read.where();
             }
 
             @Override
