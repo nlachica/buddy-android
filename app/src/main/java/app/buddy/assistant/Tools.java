@@ -177,9 +177,9 @@ final class Tools {
         String pcs = Computers.names(svc);
         t.put(tool("run_on_computer",
                 "Run a command on one of the user's own computers over SSH (set up in Buddy's Settings → "
-                        + "Other devices" + (Flavor.FDROID ? "" : ", or with buddy_settings computer/<name>") + "). It runs in that computer's shell (cmd.exe on Windows unless its SSH server says "
-                        + "otherwise) as the user who added it, with no terminal: nothing interactive. The user approves "
-                        + "commands on a card first. Returns the output and the exit code."
+                        + "Other devices" + (Flavor.FDROID ? "" : ", or with buddy_settings computer/<name>") + "). It runs "
+                        + "in that computer's shell (cmd.exe on Windows unless its SSH server says otherwise) as the user who "
+                        + "added it, with no terminal: nothing interactive. The user approves commands on a card first. Returns the output and the exit code."
                         + (pcs.isEmpty() ? " No computer is set up yet: " + (Flavor.FDROID ? "say how to add one if the user "
                         + "asks for this." : "if the user asks for this, ask for its name, address and user and add it with "
                         + "buddy_settings computer/<name>.")
