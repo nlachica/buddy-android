@@ -159,3 +159,8 @@ Rows here replace the earlier row on the same subject.
 | The same lookups in a chat's message list and working line | kept | they repeat the agent's own words; `read_screen` still shows them, and a tap by element or position works |
 | `press` in background mode: only Back (`Tools.java:3085-3088`) | kept | Home, Recents and the shade act on the user's real screen; `open_app` switches apps |
 - By: Planner (claude-fable-5-2)
+
+- 2026-12-16 (orchestrator, plan loop exit 3): both round-3 findings accepted as written and folded into coding:
+  F1 the Trust card names "All apps" or the specific app + package and is rechecked after approval (distinct cards
+  tested); F2 "Check and add" card shows name, user, host, port and any existing destination it replaces, snapshot
+  compared before dispatch (changed destination = no SSH check, no write; tested). No further plan round.
