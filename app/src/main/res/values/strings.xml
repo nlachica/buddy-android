@@ -1916,7 +1916,7 @@
     <!-- 041 (fork): cards for an agent's actions on Buddy's own screens. English only, like the fork's other strings. -->
     <!-- %1$s = the control's label, e.g. a chat's name; %2$s = the app's name (Buddy). -->
     <string name="tools_card_hold_in">Press and hold “%1$s” in %2$s</string>
-    <!-- %1$s = the app's name (Buddy). -->
+    <!-- %1$s = the label of the control the swipe starts on, %2$s = the app's name (Buddy). -->
     <string name="tools_card_swipe_in">Swipe from “%1$s” in %2$s</string>
     <!-- Above the text the agent wants to type. %1$s = the app's name (Buddy). -->
     <string name="tools_card_type_in">Type in %1$s</string>
