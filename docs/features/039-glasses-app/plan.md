@@ -54,6 +54,13 @@ on the unpaired plugin (or **Pair** on its page) makes a 6-digit code, shown on 
 phone-only card with the same code (`WebDevices.askOnPhone`, which never auto-approves), and the token goes straight into
 the plugin's private `storage`. One plugin at a time.
 
+**The pairing card is answered by hand only.** With "Read replies aloud" and "Answer cards by voice" on, `Bubble.speakCard`
+reads a card out and then listens, so a caller without a token could open the microphone, and a "yes" in the room could pair
+it. So `Glasses.cardText` keeps the text of the last pairing card, and `speakCard` returns at once for that text; queued
+cards and its own retry come through there too. The route clears `CALLER_CHAT`, `CALLER_KEY` and `CALLER_REMOTE` first, as
+`/web/` does: the card then belongs to no chat, and Live voice only answers cards of its own chat. A code that isn't exactly
+`[0-9]{6}` gets 400 and no card.
+
 **The token lives as long as the listener.** While Buddy is down, another local process could take port 8765 and receive
 the token the plugin keeps sending. So Buddy holds the token in memory only and forgets it each time `McpServer` binds the
 port or stops. The price: after Buddy restarts (an update, a reboot, Android ending it) Nicholas pairs again, one click on
@@ -93,7 +100,9 @@ turn that hears nothing shows a `note` on the glasses, and the log says why (see
 It settles the biggest risk before any Buddy code: can a plugin reach a server in Buddy's Linux at `http://127.0.0.1`, show
 the answer on the glasses, and keep doing so with the MemoMind app in the background and the phone locked? Nothing after
 this step starts before its result is in `decisions.md`. Code lives in
-`/root/.buddy/work/tmp/039-spike/`, never in the repo. The SDK is already at `/tmp/mm039/repo` (`72cf1d8`).
+`/root/.buddy/work/tmp/039-spike/`, never in the repo. The SDK is already at `/tmp/mm039/repo` (`72cf1d8`; clone it again if
+it's gone). S1, S2, S3, S5 and S6 are the gate; S4 and S7 ride along because the plugin is on the glasses anyway. Afterwards
+the spike's plugin is removed in the MemoMind app and its folder deleted.
 
 **Pieces**
 - `server.py` (stdlib), two listeners:
@@ -137,6 +146,7 @@ is deliberate: Chromium stops hidden pages after about 5.
 | S6 fails and the server's own ticks have gaps too | The phone slept, so the plugin isn't proven either way. Repeat on the charger; if it then passes, go on, and the guide says the glasses catch up when the phone wakes |
 | Only S6 fails, ticks steady | Set the MemoMind app's battery use to Unrestricted and repeat. Still failing: go on, and the guide says the glasses follow Buddy while the phone's screen is on |
 | S5 fails, or both loopback addresses are blocked in S2 | Stop, ask Nicholas, then replan. Recommended to offer: Buddy draws through its own Bluetooth connection to the running Web Bridge. Smaller option: ship it working only with the MemoMind app in front |
+| Nothing shows in S3 although the display calls succeed | Import the stock `web_bridge.gmp` by itself and repeat. Still nothing: stop, ask Nicholas, then replan |
 | S1 is refused in every form | Stop and park the feature. Nicholas asks MemoMind how Workbench takes unsigned packages |
 | S4: single click never arrives, or the glasses' own menu takes it | The talk click becomes the double click: the one constant on each side, its tests and the guide. A long press is out (it closes the plugin) |
 | S4: no usable click at all | Stop, ask Nicholas, then replan: a head movement would need its own permission and a guard against false starts |
@@ -145,11 +155,13 @@ is deliberate: Chromium stops hidden pages after about 5.
 ### 2. Plugin: sources and logic
 `glasses/plugin/{manifest.json,index.html,style.css,plugin.js,buddy.js}`, `glasses/test/buddy.test.mjs`,
 `.github/workflows/build.yml` (`helper-tests`: `node --test glasses/test/*.test.mjs`).
-- `buddy.js` is pure and takes `fetch`, `draw`, `sleep` as arguments: `screen(state)` gives the two boxes' text (status line
-  and body; `idle` is just "Buddy"), `run()` is the loop. It draws only on change; backs off 2, 5, 15, 30 s when Buddy is
-  unreachable and says so once; on 401 it drops the token and shows "Click to pair"; on 403 `off` it says where the switch
-  is and looks again every 30 s. `press(event)` ignores all but `TALK` (the click S4 proved): paired, it posts the event;
-  unpaired, it pairs and shows the code.
+- `buddy.js` is pure and takes `fetch`, `draw`, `sleep` as arguments: `screen(state)` gives the two boxes' text (status
+  line and body; `idle` is just "Buddy"), `run()` is the loop. It draws only on change, and a state counts as drawn only
+  once both boxes were written. A failed write (`BUSY`, `RATE_LIMITED`) is repeated up to twice, 1 s apart; after that the
+  loop polls on with the received `v` and draws again at the next answer, 25 s later at most. A closed or replaced runtime
+  ends the loop. It backs off 2, 5, 15, 30 s when Buddy is unreachable and says so once; on 401 it drops the token and
+  shows "Click to pair"; on 403 `off` it says where the switch is and looks again every 30 s. `press(event)` ignores all
+  but `TALK` (the click S4 proved): paired, it posts the event; unpaired, it pairs and shows the code.
 - `plugin.js` wires it to the SDK: `createPage`, `subscribeEvents(['button', 'connection'])` and then the listeners, full
   redraw on `connection` and on lifecycle `running`, token in `gm.storage`, a **Pair** button with the code.
 - CSP: `connect-src http://127.0.0.1:8765` and nothing else. Permissions: `display`, `device.events` (`button`,
@@ -173,7 +185,8 @@ minutes. The package holds no secret.
 `GlassesTest.java`, `SettingsCoverageTest.java`.
 - Preferences file `glasses` holds only `on`. Not in `Backup.PREFS`, like `web_devices`. The token is in memory.
 - `handle(method, path, query, auth, origin, body, Phone)` returns code, headers and JSON. `Phone` is the seam for tests:
-  `on()`, `look()`, `talk()` (the `Talk` above) and `ask(code, gone)` (the card, on the request's thread).
+  `on()`, `look()`, `talk()` (the `Talk` above), `ask(code, gone)` (the card, on the request's thread) and `onMain(block)`:
+  `WebDevices.onMain` in the app, run in place in tests, where Android's handler does nothing.
 - `look()` is the Android side: it returns plain strings, the reply already through `Ui.linkText` (which needs Android's text
   classes, so it can't run in our tests). `view(look)` is plain Java: priority, hidden card, incognito, length cut to what S3
   measured, next expiry, hash.
@@ -191,10 +204,12 @@ minutes. The package holds no secret.
   revoked. `send` gets an overload for the CORS headers (`Max-Age` 600). `acceptLoop` calls `Glasses.forget()` right after
   each bind, `stop()` too.
 - Change signals: a `ChatHub.Listener` (chats, messages, cards) and one line in `Voice.screenHold` (listening starts, ends).
+- `Bubble.speakCard`: its first line leaves the pairing card alone (`Glasses.cardText`).
 - `Bubble.talk`: returns null when it started, else the reason (no microphone permission, or `Voice.listen`'s error), and
   takes an optional `Voice.Listener` that gets the outcome instead of `hub.send` and the toasts. Other callers are unchanged.
-- The event call runs `Glasses.tap` in one `WebDevices.onMain` block: switch and token once more, busy check, start. If
-  listening ended before `listen` returned, the result is `failed`, not `listening`. Nothing heard, or an error: a note.
+- The event call runs `Glasses.tap` in one `Phone.onMain` block: switch and token once more, busy check, start. No answer
+  from the block (it timed out or threw), or listening that ended before `listen` returned, is `failed`, not `listening`.
+  Nothing heard, or an error: a note.
 - Log tag `BuddyGlasses`: each event with its result, screen on, locked; 1.5 s into a turn, whether Android silenced any
   active recording (`isClientSilenced`); then heard, nothing or ended. Never the words.
 
@@ -204,8 +219,9 @@ a plugin is paired, and the pairing card's text. English only, as the fork's oth
 build a switch, as it has no `buddy_settings`.
 
 ### 8. Docs
-`docs/GUIDE.md`: a short "MemoMind glasses" section under Other devices (turn on, build, import, pair and pair again after a
-restart, what the click does, what is shown, limits from the spike) and a line in "Security in detail". `verify.md` gets the pending device checks.
+`docs/GUIDE.md`: a short "MemoMind glasses" section under Other devices (turn on, build, import, pair and pair again after
+a restart, what the click does, what is shown, limits from the spike) and a line in "Security in detail". `verify.md` gets
+the pending device checks.
 
 ## Test plan
 
@@ -213,19 +229,23 @@ restart, what the click does, what is shown, limits from the spike) and a line i
 |---|---|
 | Package builds on the phone with a script | Verifier runs `glasses/build.sh` in Buddy's Linux from a clean checkout, then again offline; `unzip -l` of both outputs. Not in CI, which would depend on MemoMind's repo |
 | Served over MMAPP/1, steps written down | `serve_test.py` in CI: exact OK line, hash matches the bytes, both errors. Spike S1 proves the real import; `glasses/README.md` has the steps |
-| Status and reply on the HUD | `GlassesTest`, on `view`: the exact text of a reply and of a clipped one, each state and its priority, card text, hidden card and incognito give no text, reply and note expiry, same content gives same `v`, changed content ends the wait. `buddy.test.mjs`: screen per state, draws only on change, redraw after reconnect, backoff, 401 and 403. On-glasses: pending |
+| Status and reply on the HUD | `GlassesTest`, on `view`: the exact text of a reply and of a clipped one, each state and its priority, card text, hidden card and incognito give no text, reply and note expiry, same content gives same `v`, changed content ends the wait. `buddy.test.mjs`: screen per state, draws only on change, redraw after reconnect, the second box refused once (the same state is drawn again without a reconnect), refused every time (the retries stop until the next answer), backoff, 401 and 403. On-glasses: pending |
 | Click starts a voice turn | `GlassesTest`, event call through the real `tap` with a fake recorder and sender: the talk click starts one listening, and its words are sent once; busy starts and stops nothing; a start error gives `failed` with the reason; refused, nothing heard, an error or cut off sends nothing; the other click, `nod` and junk are `ignored`. `buddy.test.mjs`: only the talk click posts, with the shown `v`. Code review confirms the real sender is `sendTalk(text, true)`. On-glasses: pending |
-| Local only, token, off by default, `buddy_settings` | `GlassesTest`: off → 403 for every call but the preflight, no or wrong token → 401, both readable (CORS headers); foreign `Origin` → 403. Off: `OPTIONS` gives 204 and no data, the call after it 403, with no card, look or microphone. Off, or a new pairing, while a poll waits: it ends at once with 403 or 401 and no text. Off and on while a pairing card waits, then approved: no token. Two `McpServer`s one after the other: the first one's token gets 401 from the second for `state` and `event`. `SettingsCoverageTest`: default off, reads, changes, denied stays, `keepsCard`. Code review confirms the route is unreachable when `remote` |
+| Local only, token, off by default, `buddy_settings` | `GlassesTest`: off → 403 for every call but the preflight, no or wrong token → 401, both readable (CORS headers); foreign `Origin` → 403. Off: `OPTIONS` gives 204 and no data, the call after it 403, with no card, look or microphone. Off, or a new pairing, while a poll waits: it ends at once with 403 or 401 and no text. Off and on while a pairing card waits, then approved: no token. Card denied: no token. A code of 5 or 7 digits, with letters or with non-ASCII digits: 400 and no card. After `forget()`, which is all that bind and stop call, the old token gets 401 for `state` and `event` and nothing records. `SettingsCoverageTest`: default off, reads, changes, denied stays, `keepsCard`. Code review confirms that the route is unreachable when `remote`, that `acceptLoop` and `stop()` call `forget()`, and that `speakCard` skips the pairing card before it speaks or listens. The real restart and the silent card: pending checks 1 and 7 |
 | CI green, guide section | Build workflow, including the F-Droid reproducibility check; `docs/GUIDE.md` |
 
 **Pending until the release is on the phone** (no blocking gate; `VERDICT: PARTIAL` until done):
-1. `buddy_settings glasses on`, import, pair: the card shows the page's code, and the plugin connects.
+1. `buddy_settings glasses on`, import, pair, with "Read replies aloud" and "Answer cards by voice" both on and the phone
+   unlocked: the card shows the page's code, isn't read out, and the microphone stays off until it is answered by hand. Deny
+   first: the plugin stays unpaired. Pair again and approve: it connects. Once more with another card already waiting.
 2. Click, ask "what time is it": listening, thinking, then the reply on the glasses, also spoken. Five times.
 3. The same with another app in front, then locked with the screen on, then screen off. `logcat -s BuddyGlasses` says whether the
    microphone was silenced. If it was, the glasses must show the note, and the guide gets the limit.
 4. A card in a test chat shows as waiting, and disappears once answered.
 5. Click during a phone call: nothing starts.
-6. `curl` to port 8765 on the phone's Tailscale address for `/glasses/state`: 404, with the switch on.
+6. With Tailscale connected, **Other devices** (or Phone tools on Tailscale) on and the glasses switch on, `curl` to port 8765
+   on the phone's Tailscale address for `/glasses/state`: 404. With both of those off nothing listens there, so "connection
+   refused" is recorded as "no listener", not as a pass.
 7. Setting off: the plugin says so. On again: it asks to pair. Restart Buddy: it asks to pair, and one click and one tap do it.
 8. An hour of wearing it with the plugin on: battery use of Buddy and MemoMind, noted in `verify.md`.
 

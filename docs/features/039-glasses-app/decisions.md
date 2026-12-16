@@ -66,3 +66,11 @@
 - Choice: button clicks only, one constant on each side. Long press closes the plugin, head movements need a guard against
   false starts, so with no usable click the plan stops. Phase 2 gives cards their own id, as two can read the same.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - The glasses pairing card is never read aloud or answered by voice
+- Options: as other cards; silence every phone-only card; only this one, by a flag passed down to `Card` or by its text.
+- Choice: only this one, by its text (`Glasses.cardText`, checked first in `Bubble.speakCard`). Read aloud, it would open the
+  microphone for a caller without a token and take a "yes" from the room without the codes being compared (plan review round 2,
+  F2). Silencing all phone-only cards would also change payments, which nobody asked for. The text holds the code, so it
+  tells the card apart, and another card with the same text would only stay silent.
+- By: Planner (claude-fable-5-2)

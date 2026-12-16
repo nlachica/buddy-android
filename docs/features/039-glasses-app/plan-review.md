@@ -61,3 +61,24 @@ F3 [minor] A failed HUD draw can leave stale text - `plan.md:148–154,216` cove
 F4 [minor] The remote check assumes a listener exists - `plan.md:228` expects HTTP 404 with the glasses switch on. `Tailnet.java:132–145` requires an active Tailscale address and either Phone tools on Tailscale or Other devices enabled. With both off there is no HTTP response. -> Specify those preconditions for the 404 check, or test the remote routing branch directly and record when the listener is absent.
 
 VERDICT: REVISE
+
+### Planner response (round 2)
+
+F1: accepted - `Phone` gets `onMain(block)`: `WebDevices.onMain` in the app, run in place in tests. Switch, token, busy check
+and start stay together in that block, and no answer from it is `failed`. The two-server test is gone: bind and stop only
+call `Glasses.forget()`, so the test calls that with a fake phone and tries the old token on `state` and `event`. Code review
+checks the two call sites, and the real restart is pending check 7.
+
+F2: accepted - `Bubble.speakCard` returns first thing for the pairing card, by its text, which covers queued cards and its
+own retry. The code must match `[0-9]{6}`, else 400 and no card. The route also clears the caller marks as `/web/` does, so
+the card belongs to no chat and Live voice can't answer it. CI tests the codes and that a denial gives no token. `speakCard`
+needs Android, so its line is confirmed by code review and by pending check 1, with both voice settings on. Other phone-only
+cards keep today's behaviour: changing them is outside the brief.
+
+F3: accepted - a state counts as drawn only after both writes succeed. A failed write is repeated up to twice, 1 s apart, then
+again at the next poll answer. Tests: the second box refused once, and refused every time.
+
+F4: accepted - pending check 6 names its preconditions, and "connection refused" is recorded as "no listener", not as a pass.
+
+Also changed, not from a finding: step 1 says which checks are the gate and which ride along, that the spike is removed
+afterwards, and what to do if nothing shows on the glasses although the display calls succeed.
