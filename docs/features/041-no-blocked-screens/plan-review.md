@@ -86,3 +86,9 @@ already works. `renderAutoWait` had the same fault and gets the same fix. The sc
 Cancel tap itself is device check 9 (Design 3).
 
 F6: accepted - a long press gets its own card text, "Press and hold “…” in Buddy", and the test compares the two (Design 2).
+
+## Round 3 - Plan Reviewer (gpt-6.3-astra)
+F1 [major] One app and every app get the same Trust card - The label-only card in `plan.md:84-93,103-107` says “Tap ‘Trust’ in Buddy” for both controls. `Ui.java:663-679` gives each clickable segment just the mode name. `AppPermissionsActivity.java:177-180` applies it to every app, while `:218-221` changes one. A text tap picks the first exact match (`Tools.java:1662-1676`), so the global change can be approved under the impression it affects one app. The user cannot see the row on a background display -> Use the planned card note to identify “All apps” or the specific app and package. Recheck it after approval and test that these two Trust actions produce distinct cards.
+F2 [major] Check and add can replace a computer without identifying it on the card - The settings route names the old and new destinations (`plan.md:150-153`), but the tap route checks only the button and its label. `OtherDevicesActivity.java:222-245` reads the form after approval and `Computers.java:75-79` silently replaces a matching name. Even subsequent command cards show just that name (`Tools.java:1954`). An unchanged “Check and add” button therefore authorizes a different host if the form changes, and gives no warning of replacement even with an unchanged form -> Reuse the card note on Check and add to show the name, user, host, port and any existing destination. Compare that snapshot before dispatch and test that a changed destination prevents the SSH check and write.
+
+VERDICT: REVISE
