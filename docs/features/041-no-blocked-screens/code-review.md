@@ -56,3 +56,11 @@ VERDICT: REVISE
 
 Local javac harness: github 467 tests, fdroid 435, one failure in each, the known
 `BypassTest.everyShortLabelOfATapReachesTheDecision` (stub `android.jar`). APK builds and resources are CI-only.
+
+## Round 3 - Code Reviewer (gpt-6.3-astra)
+
+No blocker or major finding remains. I verified that both Approvals entry points name the affected app on Trust cards, the computer parser validates IPv6 literals, and the prompt lists the chat's Approvals line and sheet among actions that ask automatically.
+
+The [Build workflow](https://github.com/nlachica/buddy-android/actions/runs/49920333619) passed for `07c5de8`, including helper tests, both APK builds and the F-Droid reproducibility check. I reran the five focused JUnit suites in the local harness. All 91 tests passed per flavor. The Android stub still logged background HomeShortcuts errors. The on-device approval flows and N-MBP connection remain for post-release verification.
+
+VERDICT: APPROVE
