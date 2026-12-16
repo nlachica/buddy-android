@@ -5,3 +5,45 @@
 - Choice: ... because ...
 - By: <role/model or Nicholas>
 -->
+
+## 2026-12-16 - A spike on the real glasses comes first and gates the rest
+- Options: build Buddy's side and the plugin, then test after release; spike first.
+- Choice: spike first (orchestrator's instruction). Import, loopback access, background and locked running can each sink
+  the design, and none of them needs Buddy code to test. The plan lists what each result changes.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - Stock GM Web Bridge and our own phone plugin, no glasses code
+- Options: own `.gmp` in C; the stock Web Bridge; Buddy speaking the documented Bluetooth protocol itself.
+- Choice: the stock bridge. It already draws text and forwards clicks and gestures, and needs no RISC-V toolchain on the
+  phone. Buddy's own Bluetooth connection is the fallback to offer if the plugin stalls in the background.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - Route on McpServer's loopback port, long poll with a content hash
+- Options: own server and port; `/web/*`; `/glasses/*` on McpServer. Version counter or content hash.
+- Choice: `/glasses/*` before the general token check and after the Tailscale branches: it reuses the header, stranger
+  and long-poll handling, and can't be reached remotely. A hash resyncs after a restart or a frozen page, and skips
+  redraws that change nothing.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - The plugin gets its token through a pairing card
+- Options: baked into the package; pasted from Settings; a code on the plugin's page and a phone-only card in Buddy.
+- Choice: the card, as Other devices pairs. A token in Buddy's Linux could be read by any agent there, which could then
+  start the microphone and, in phase 2, approve its own cards. Buddy keeps the hash; switching off forgets it.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - A click sends like "hey buddy", through Bubble.talk
+- Options: `Bubble.assist()`; `WakeWord.onWake`; a spoken variant of `Bubble.talk`.
+- Choice: the variant, with `ChatHub.sendTalk(text, true)`. `assist()` opens a panel while a chat runs or a card waits, and
+  `onWake` only works with the wake word switched on.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - Generic event call, only the button for now
+- Options: `/glasses/talk`; `/glasses/event` whose meaning Buddy decides.
+- Choice: the event call, carrying the `v` on screen, so phase 2 can add nod/shake and tell which card was meant. The
+  plugin doesn't subscribe to head gestures until then.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - SDK files are fetched at a pinned commit, not committed
+- Options: commit them; MemoMind's DevKit ZIP; six files at `72cf1d8` with pinned SHA-256.
+- Choice: the six files. Buddy's repo is public and MemoMind's terms cover the SDK; the DevKit ZIP is still Bridge 1.0.
+- By: Planner (claude-fable-5-2)
