@@ -204,6 +204,16 @@ public class OwnScreensTest {
                 OwnScreens.still(seen("add", "Check and add", "me@a:22"), seen("add", "Check and add", "me@b:22")));
     }
 
+    /** A stroke inside a row clicks what it starts on, so the card says which control that is. */
+    @Test
+    public void swipesFromTrustAndFromHardReadDifferently() throws Exception {
+        String card = string("tools_card_swipe_in");
+        assertFalse(String.format(card, "Trust", "Buddy").equals(String.format(card, "Hard", "Buddy")));
+        String swipe = method("Tools", "private String askSwipe(");
+        assertTrue(swipe.contains("getString(R.string.tools_card_swipe_in, label,"));
+        assertTrue(swipe.contains("from.label") && swipe.contains("from.note"));
+    }
+
     @Test
     public void aRefusalEndsABatch() {
         for (String word : Tools.NOT_DONE) {

@@ -3157,8 +3157,10 @@ final class Tools {
     private String askSwipe(int x1, int y1, int x2, int y2) throws InterruptedException {
         OwnScreens.Seen from = seeAt(x1, y1), to = seeAt(x2, y2);
         if (from == null || to == null) return SCREEN_CHANGED;
-        String no = askOwn("Swipe in Buddy",
-                noted(svc.getString(R.string.tools_card_swipe_in, svc.getString(R.string.app_name)), from.note));
+        // a stroke can click what it starts on, so the card names that control: Trust and Hard are not one swipe
+        String label = from.label == null ? "this" : from.label;
+        String no = askOwn("Swipe from “" + label + "”",
+                noted(svc.getString(R.string.tools_card_swipe_in, label, svc.getString(R.string.app_name)), from.note));
         if (no != null) return no;
         Thread.sleep(300); // the card's panel closes first
         return OwnScreens.still(from, seeAt(x1, y1)) && OwnScreens.still(to, seeAt(x2, y2)) ? null : SCREEN_CHANGED;
