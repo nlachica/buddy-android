@@ -1038,7 +1038,7 @@ final class Tools {
     private static final java.util.Map<String, String> lastStep = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Answers that mean the action didn't happen: Buddy refused it, the user said no, or it failed. */
-    private static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:",
+    static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:",
             "NOT ANSWERED", "Error"};
 
     /** Did this answer say the action wasn't done? (its first words) */
@@ -1050,6 +1050,24 @@ final class Tools {
         String t = first == null ? "" : first.optString("text").trim();
         for (String w : NOT_DONE) if (t.startsWith(w)) return true;
         return false;
+    }
+
+    /**
+     * Does this step's answer end a batch: a refusal, an answer from the user, or anything that didn't happen? Judged by
+     * the tool's own words: a result that quotes what it touched (the text found, an app's name, a link) is judged by
+     * how it starts, or a button called "Blocked numbers" would read as a refusal. unchangedOk: a screen that reads the
+     * same is no reason to stop here.
+     */
+    static boolean stops(String action, String r, boolean unchangedOk) {
+        String low = r.toLowerCase(Locale.ROOT);
+        if (low.startsWith("failed")) return true;
+        for (String w : NOT_DONE) if (r.startsWith(w)) return true;
+        if ("open_app".equals(action) || "open_url".equals(action)) return !r.startsWith("Opened");
+        if ("find".equals(action) || "wait_for".equals(action) || "wait".equals(action)) return false;
+        return low.contains("blocked") || low.contains("denied") || low.contains("not done") || low.contains("could not")
+                || low.contains("couldn't") || low.contains("cancelled") || low.contains("changes requested")
+                || low.contains("not tapped") || low.contains("not sent") || low.contains("stopped")
+                || r.contains(NOTHING_CHANGED) && !unchangedOk;
     }
 
     /** A chat's run starts: its count starts again. */
@@ -1884,19 +1902,7 @@ final class Tools {
             r = "FAILED: " + e.getMessage();
             stop = true;
         }
-        // a refusal, an answer from the user, or anything that didn't happen ends the batch. Judged by the tool's own
-        // words: a result that quotes what it touched (the text found, an app's name, a link) is judged by how it
-        // starts, or a button called "Blocked numbers" would read as a refusal
-        String low = r.toLowerCase(Locale.ROOT);
-        boolean quotes = "find".equals(action) || "open_app".equals(action) || "open_url".equals(action)
-                || "wait_for".equals(action) || "wait".equals(action);
-        if (low.startsWith("failed")) stop = true;
-        else if ("open_app".equals(action) || "open_url".equals(action)) stop |= !r.startsWith("Opened");
-        else if (!quotes && (low.contains("blocked") || low.contains("denied") || low.contains("not done")
-                || low.contains("could not") || low.contains("couldn't") || low.contains("cancelled")
-                || low.contains("changes requested") || low.contains("not tapped") || low.contains("not sent")
-                || low.contains("stopped") || (r.contains(NOTHING_CHANGED) && !st.has("until") && !(routine && "scroll".equals(action)))))
-            stop = true;
+        stop |= stops(action, r, st.has("until") || routine && "scroll".equals(action));
         if (!stop && a != null) noteStep(tool, a, r);
         // (what it found by its text goes on the line only now: its words aren't the tool's)
         if (a != null && a.has("found") && !r.startsWith("FAILED")) r = "(\"" + a.getString("found") + "\") " + r;
@@ -2896,17 +2902,44 @@ final class Tools {
     }
 
     private String typeText(JSONObject a) throws Exception {
+        try {
+            return typeNow(a);
+        } finally {
+            ownDone();
+        }
+    }
+
+    private String typeNow(JSONObject a) throws Exception {
         String text = a.getString("text");
         AccessibilityNodeInfo target = node(a);
         if (target == null) target = findFocusedInput();
         if (target == null)
             throw new IllegalStateException("No text field is focused. Tap the text field first, then type.");
-        if (OwnScreens.part(svc, target) != OwnScreens.Part.OPEN) return OWN_NEVER;
+        OwnScreens.Part part = OwnScreens.part(svc, target);
+        if (part == OwnScreens.Part.NEVER) return OWN_NEVER;
         // passwords, PINs and codes are the user's to type: Buddy doesn't put one in for an agent, and so none ends up
         // in the steps kept of a run
         if (target.isPassword()) {
             return "Not typed: this is a password field. Passwords, PINs and codes are the user's to type: call ask "
                     + "with this field in highlight so they enter it themselves, then go on.";
+        }
+        // 041: a field of Buddy's own that asks: one card for the typing, and for Enter if it is to be pressed
+        OwnScreens.Seen own = null;
+        if (part == OwnScreens.Part.ASK) {
+            String no = cardWaiting();
+            if (no != null) return no;
+            own = OwnScreens.see(svc, target);
+            if (own == null) return "Not typed: the screen changed. Call read_screen and do the step again.";
+            String app = svc.getString(R.string.app_name);
+            boolean enter = a.optBoolean("submit");
+            no = askOwn(enter ? "Press Enter to send in Buddy" : "Type in Buddy", noted(svc.getString(enter
+                    ? R.string.tools_card_enter_in : R.string.tools_card_type_in, app),
+                    svc.getString(R.string.tools_card_quote, text)));
+            if (no != null) return no.replaceFirst("^Not tapped", "Not typed");
+            Thread.sleep(300); // the card's panel closes first
+            if (!OwnScreens.still(own, OwnScreens.see(svc, target))) {
+                return "Not typed: the screen changed while Buddy was asking. Call read_screen and do the step again.";
+            }
         }
         firstUse(str(target.getPackageName()));
         REC_NODE.set(target);
@@ -2964,7 +2997,7 @@ final class Tools {
             // 020: Bypass keeps this card in a payment app, on a web page or in a browser, and for a draft that names a
             // secret or money (the field's whole text, not only what was typed now)
             boolean money = !send || web || Guard.browser(svc, target.getPackageName()) || Bypass.secretOrMoney(value);
-            String blocked = search ? null
+            String blocked = own != null || search ? null // (own: its card named Enter already)
                     : "hard".equals(mode) ? guardAction("Press Enter to send", card, text, send, byRule.getAsBoolean(), false, money)
                     : "smart".equals(mode) ? review("Press Enter to send", card, target, text, byRule, money) : null;
             if (blocked != null) return result + " Not sent: " + blocked;
@@ -3078,7 +3111,7 @@ final class Tools {
             String after = afterAction(before, 500);
             return "Scrolled " + dir + "." + (after.isEmpty() ? " Call read_screen to see the new content." : after);
         }
-        return "Nothing there scrolls " + dir + " (the end of the list, or that part doesn't scroll).";
+        return NOTHING_CHANGED + ": nothing there scrolls " + dir + " (the end of the list, or that part doesn't scroll).";
     }
 
     private String swipe(JSONObject a) throws Exception {

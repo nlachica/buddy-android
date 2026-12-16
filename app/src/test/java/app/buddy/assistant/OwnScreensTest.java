@@ -204,6 +204,28 @@ public class OwnScreensTest {
                 OwnScreens.still(seen("add", "Check and add", "me@a:22"), seen("add", "Check and add", "me@b:22")));
     }
 
+    @Test
+    public void aRefusalEndsABatch() {
+        for (String word : Tools.NOT_DONE) {
+            assertTrue(word, Tools.stops("type", word + " something", false));
+            assertTrue(word, Tools.stops("wait_for", word + " something", true));
+        }
+        assertTrue(Tools.stops("type", "Not typed: this is a password field.", false));
+        assertTrue(Tools.stops("type", "Typed 5 characters. Not sent: DENIED", false));
+        assertFalse(Tools.stops("type", "Typed 5 characters.", false));
+        assertFalse(Tools.stops("find", "FOUND after 0 scrolls: \"Blocked numbers\"", false));
+        assertTrue(Tools.stops("scroll", "NOTHING CHANGED: nothing there scrolls down.", false));
+        assertFalse(Tools.stops("scroll", "NOTHING CHANGED: nothing there scrolls down.", true));
+    }
+
+    @Test
+    public void typingChecksThePasswordThenAsksOnce() throws Exception {
+        String type = method("Tools", "private String typeNow(");
+        assertTrue(type.indexOf("isPassword()") < type.indexOf("askOwn("));
+        assertTrue("nothing is touched before the yes", type.indexOf("askOwn(") < type.indexOf("performAction("));
+        assertTrue("no second card for Enter", type.contains("own != null || search ? null"));
+    }
+
     // ------------------------------------------------------------- the marks, in the sources
 
     private static String source(String name) throws Exception {

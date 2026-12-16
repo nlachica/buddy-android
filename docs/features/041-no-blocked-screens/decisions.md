@@ -170,3 +170,11 @@ Rows here replace the earlier row on the same subject.
 - Choice: the latter. For a row (the control is a container) `buttonLabel` looks beside it and can name a neighbour; the
   row's title is inside it. `Guard.shortLabel` became package-visible for this.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-16 - F1 and F2 card lines (how the orchestrator's two round-3 findings were built)
+- F1: every mode button (not only Trust) carries the line "All apps" or "<label> (<package>)", since they all read the
+  same on every row.
+- F2: "Check and add" carries the existing `web_card_computer` text with `user@host:port` (port always written), plus
+  `tools_card_replaces` when a saved computer has that name. The after-card check compares the whole line, so a changed
+  field or saved list stops the tap before the SSH check and the write.
+- By: Coder (claude-sonnet-5-5)
