@@ -126,3 +126,36 @@ Rows here replace the earlier row on the same subject.
 | Limits: length of a value or command, number of scheduled messages, repeats of one action | kept | limits, not permissions |
 | A covered element, an unknown app, setting, tab or file | kept | nothing there to act on |
 - By: Planner (claude-fable-5-2), after plan review F5
+
+## 2026-12-16 - The card names the control under the finger
+- Options: the element the agent named; the control that will be pressed.
+- Choice: the control that will be pressed, for the card, its note and the check after it. The centre of a list can lie on
+  a Save button, and the list itself stays the same while that button changes.
+- By: Planner (claude-fable-5-2), after plan review round 2, F2
+
+## 2026-12-16 - Text search sees Buddy's screens, but not the chat's own messages
+- Options: keep skipping Buddy; search all of it; search it without cards, the message list and the working line.
+- Choice: the last. Skipping Buddy makes a text tap fail before any card. The message list repeats what the agent said, so
+  `wait_for` would find its own words there.
+- By: Planner (claude-fable-5-2), after plan review round 2, F1
+
+## 2026-12-16 - The public key line is read from the private key
+- Options: repair the cached line by making a new key; return an error; read the line from the private key.
+- Choice: read it, and never overwrite an existing key. All computers share that key, so a new one would lock Buddy out of
+  each of them. It also removes the cached copy, which was the part that could go bad.
+- By: Planner (claude-fable-5-2), after plan review round 2, F4
+
+## 2026-12-16 - Rows in a chat redraw by key (adds to "Keeping a target valid while its card is open")
+- Options: hold every chat redraw while a card waits, as the Chats list does; a key per row.
+- Choice: a key per row. A held chat would show a finished run as still working, for up to 5 minutes.
+- By: Planner (claude-fable-5-2), after plan review round 2, F5
+
+## 2026-12-16 - Audit: additions after plan review round 2
+
+| Refusal | Outcome | Why |
+|---|---|---|
+| Text taps and steps, routine replay and `wait_for` don't see Buddy's windows (`Tools.java:1638, 1661, 2182, 2211`) | lifted; taps found this way are carded like others | brief |
+| The same lookups in the bubble, approval cards and the Waiting list | kept | those stay untouchable |
+| The same lookups in a chat's message list and working line | kept | they repeat the agent's own words; `read_screen` still shows them, and a tap by element or position works |
+| `press` in background mode: only Back (`Tools.java:3085-3088`) | kept | Home, Recents and the shade act on the user's real screen; `open_app` switches apps |
+- By: Planner (claude-fable-5-2)

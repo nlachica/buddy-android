@@ -50,6 +50,11 @@ Non-goals:
   editor's app picker). `protect` and `forbid` share one delegate class, so the mark can be read back from a view.
 - Marks that are missing today: the root of `SignInActivity`, and the folder sheet behind Chat options
   (`ChatActivity.java:2894`) with its two confirm dialogs (2903, 2929) and the new-folder sheet (2993).
+- **Finding things by text.** `visibleTexts`, `findText`, `findAll` and `byId` in `Tools.java` skip every Buddy window, so
+  a `do_steps` tap on "Add a computer", a routine step or `wait_for` never sees Buddy's screens. They share one check
+  instead: overlay windows are skipped, and so is anything inside a `forbid` mark. The chat's message list and its working
+  line are skipped too (`Ui.unsearched`, a third extra with those two uses). They repeat the agent's own words, so
+  `wait_for "Sent"` would be true at once. A tap found by text then goes through Design 2 as a coordinate tap.
 - The Team setup sheet stays `protect`, so it is carded. Starting a team through a carded tap still needs Nicholas's yes.
 - `Guard.offLimits` is deleted. If upstream changes it, the sync conflicts and someone looks.
 
@@ -76,11 +81,17 @@ consulted: the app's Trust mode, the never-ask list, run rules, the smart review
 - Every refusal starts with a word in `Tools.NOT_DONE`. `Tools.step` has its own list, which misses "Not typed"; it will
   stop on `NOT_DONE` as well. The stop rule moves to a pure `Tools.stops(...)` so it can be tested.
 
+**The card is about the control that gets pressed,** not the element the agent named. The centre of a list can lie on its
+Save button. `OwnScreens.control(hit)` is the node under the finger, or the nearest one around it that is clickable or
+long-clickable. Its label and note go on the card, and Design 3 checks that same control. The verdict is the stricter of
+the named element's and the hit node's. For an off-screen element the control is the one `performAction` will press.
+
 What each tool does on an `ASK` part:
 
 | Tool | Behaviour |
 |---|---|
-| `tap`, `long_press` | card "Tap “Add a computer” in Buddy" (existing string `tools_card_tap_in`) |
+| `tap` | card "Tap “Add a computer” in Buddy" (existing string `tools_card_tap_in`) |
+| `long_press` | card "Press and hold “Groceries” in Buddy", because on a chat row that opens its menu |
 | `type_text` | password check first (refused, no card), then a card "Type in Buddy" with the text. With `submit`, the card says "Press Enter to send in Buddy" with the text, and the later Enter check doesn't ask again |
 | `scroll` | no card and no touch: `ACTION_SCROLL_UP/DOWN/LEFT/RIGHT` on the nearest scrollable part that has no `getRangeInfo()` (so never a slider). Nothing scrollable: it says so |
 | `swipe`, any length | card "Swipe in Buddy", then the re-check in Design 3 |
@@ -92,27 +103,32 @@ only a real scroll action is free. A stroke that touches a `NEVER` part stays bl
 **A saved key going to a new address.** Check and Save in the service editor, and Save in the MCP editor, send the saved
 key to whatever address is in the field. `Ui.cardNote(view, text)` puts a line on such a button (an extra on its
 accessibility node, worked out when it is read). It is there only when the key field is empty, a key is saved and the
-address differs from the saved one: "This sends the saved key to https://new.example/v1". `askOwn` refreshes the target
+address differs from the saved one: "This sends the saved key to https://new.example/v1". `askOwn` refreshes the control
 before asking and adds the line to the card. The re-check compares it, so a changed address stops the tap.
 
-New strings are `tools_card_type_in`, `tools_card_swipe_in` and `tools_card_saved_key`, English only with a translator
-comment, as the fork's other strings are.
+New strings are `tools_card_hold_in`, `tools_card_type_in`, `tools_card_swipe_in` and `tools_card_saved_key`, English only
+with a translator comment, as the fork's other strings are.
 
 ### 3. After the card: is it still the same screen?
 `tap()` already re-checks after a card. For an `ASK` target one rule, `OwnScreens.still(...)`, replaces that check: the
-node refreshes, has the same label and the same card note, and isn't `NEVER`. If not: "Not tapped: the screen changed".
-- **Element tap:** the tap follows the element if it moved, as today.
-- **Coordinate tap and swipe:** the node found before the card must still be the one under the finger (a swipe: under its
-  start and its end). Comparing labels alone would accept another row's "Pause".
+control refreshes, has the same label and the same card note, and isn't `NEVER`. If not: "Not tapped: the screen changed".
+- **Element tap:** the tap follows the element if it moved, as today. The control at its new centre must be the one the
+  card named.
+- **Coordinate tap and swipe:** the control found before the card must still be the one under the finger (a swipe: under
+  its start and its end). Comparing labels alone would accept another row's "Pause".
 - **Off-screen path** (`performAction`): the same rule. `CARD_SHOWN` is reset at the top of `tap()`.
 - **Typing:** the field must pass the rule, else "Not typed: the screen changed".
 - `Tools.java:2566` (an off-limits node means "no verdict, tap anyway") goes, for every app: a `NEVER` node at the final
   point answers "the screen changed".
 
 **Buddy redraws its own lists when a card shows and when it is answered** (`hub.changed()`), which would fail this check
-every time. Two fixes:
+every time. Three fixes:
 - `SchedulesActivity.onChatsChanged` redraws only if what it shows changed: a pure key of each chat's id, name, agent,
   running state, schedule and reminders, in order. A real change still redraws, so the old row's tap is refused.
+- `ChatActivity` rebuilds three rows on every refresh: scheduled messages (`renderLater`), an interrupted chat
+  (`renderInterrupted`) and waiting for a limit (`renderAutoWait`). Each gets a key of what it shows, as `renderApproval`
+  in the same file already has (for scheduled messages: id, time shown and text). The rest of the chat, the approval card
+  included, stays live.
 - `MainActivity.onChatsChanged` skips the redraw while `OwnScreens.asking()`. Its rows do change when a card waits, so a
   key won't do. A row opens its own chat by id, so a row that is a moment old still does what the card said. `asking()` runs
   from before the card until the tap, typing or swipe has ended (a `finally`), then `hub.changed()` redraws it.
@@ -137,10 +153,15 @@ list below.
   never shown. A replacement gets a new id and keeps the existing name's spelling.
 - **Key:** made in `prepare()`, after approval and off the main thread. It can take up to 60 s the first time. If it
   fails, nothing is saved.
-- **Checking the key:** a pure `Computers.parseKey(output)` takes the private key from its BEGIN line to its END line and
-  needs exactly one `ssh-ed25519 …` line after the separator. Anything else (timeout, missing file, mixed output) fails
-  with one fixed text that contains no raw output, before anything is stored. A stored public key that isn't such a line
-  is made again. Settings → Other devices uses the same code, so it shows the same text.
+- **One source for the key line.** A private key in OpenSSH's format carries its public half in plain text.
+  `Computers.publicLine(privateKey)`, pure Java, reads the `ssh-ed25519 … buddy-phone` line from it (checked here against
+  `ssh-keygen`: the same line). So the saved public line and the `===PUB===` part of the script go, and no bad cached line
+  can exist.
+  - A key file is there: the line comes from it. **It is never overwritten**, because every computer uses that one key. If
+    it can't be read, the answer is the fixed error text and nothing is written.
+  - No key file: make one, take BEGIN to END from the output, and save it only if `publicLine` can read it. It is written
+    to a temporary file and renamed, so a stop halfway leaves no broken key.
+  - Every failure gives one fixed text without raw output. Settings → Other devices and the paired page use the same code.
 - **Answer:** the public key line, where it goes (`~/.ssh/authorized_keys`), that a Mac needs Remote Login on and Windows
   needs OpenSSH Server, and to try `run_on_computer` next. Reading `computer/<name>` later shows the line again.
 - **No SSH test before saving.** It can't pass until the key is on the computer.
@@ -164,8 +185,11 @@ Each says what is true now: Buddy's screens can be used when the user asks, a ca
 the bubble and cards are never touched, and `buddy_settings` is usually the shorter way.
 
 - **Prompt:** `linux/system-prompt.md` (the "Never tap or type in Buddy's own bubble, cards or screens" sentence and the
-  notification-rule line) and the switch-on paragraph in `Helper.writePermissions`. Its line 25 gets an exception: no
-  `confirm` before `buddy_settings` or a tap in Buddy's own screens, because those show their own card.
+  notification-rule line) and the switch-on paragraph in `Helper.writePermissions`. Its line 25 gets an exception for
+  `buddy_settings` only, which asks by itself. For taps the paragraph depends on the switch (a pure
+  `Helper.ownScreens(boolean on)`). Off: every tap in Buddy shows its own card, so no `confirm` first. On: the listed parts
+  show their own card, so no `confirm` there; the Chats list, a chat and the main Settings screen don't, so before a change
+  there `confirm` as usual, or use `buddy_settings`.
 - **Tool descriptions:** `buddy_settings` (computers), `run_on_computer`, the "no computer" answer, `phone_shell`
   (`Tools.java:400-407`: commands that name Buddy always ask), and `shell_ask (read-only)` in the settings list
   (`SettingsTool.java:2333`).
@@ -180,18 +204,18 @@ the bubble and cards are never touched, and `buddy_settings` is usually the shor
 ## Steps
 One commit each.
 
-1. **Marks and verdict.** `Ui.java`: `forbid`, shared delegate, `cardNote`, inherited mark in `bottomSheet`, javadoc of
+1. **Marks and verdict.** `Ui.java`: `forbid`, `unsearched`, shared delegate, `cardNote`, inherited mark in `bottomSheet`, javadoc of
    `protect`. `ChatActivity.java:425` and `WaitingActivity.java:57` use `forbid`. The missing marks in `SignInActivity` and
-   `ChatActivity`. New `OwnScreens.java` with `Part`, the pure rule, the node walk, `ask`, `asking` and `still`. New
+   `ChatActivity`. New `OwnScreens.java` with `Part`, the pure rule, the node walk, `control`, `ask`, `asking` and `still`. New
    `OwnScreensTest`.
 2. **Taps, strokes, opening.** `Tools.java`: `guard`, `askOwn`, `guardStroke`, scroll by action, `open_app`, `openUrl`,
-   the re-checks; `ownScreen` shrinks to the `NEVER` text. Delete `Guard.offLimits`. `Bubble.showCard` condition. The redraw
-   fixes in `SchedulesActivity` and `MainActivity`. String `tools_card_swipe_in`.
+   the re-checks, and the four lookups by text or id; `ownScreen` shrinks to the `NEVER` text. Delete `Guard.offLimits`. `Bubble.showCard` condition. The redraw
+   fixes in `SchedulesActivity`, `ChatActivity` and `MainActivity`. Strings `tools_card_hold_in`, `tools_card_swipe_in`.
 3. **Typing and batches.** `Tools.typeText`: order, card, re-check, no second card on `submit`. `Tools.stops`. String
    `tools_card_type_in`.
 4. **Saved key and new address.** `cardNote` on the three buttons in `ServiceEditor` and `McpServersActivity`. String
    `tools_card_saved_key`.
-5. **Add a computer.** `Computers.java`: `parse`, `parseKey`. `SettingsTool.java`: `computer()` with an injectable Linux
+5. **Add a computer.** `Computers.java`: `parse`, `publicLine`, `publicKey`. `SettingsTool.java`: `computer()` with an injectable Linux
    check and key source for tests, listing, description, `phoneOnly`. `SettingsCoverageTest`, `SettingsReplacedEntryTest`,
    `ChatApprovalsSettingTest`.
 6. **Phone-command settings and the shell split.** `SettingsTool.java`, `Tools.java`; `ApprovalGateTest`,
@@ -214,22 +238,35 @@ One commit each.
 - every combination of Buddy or not, forbidden, protected, and switch on or off
 - `ask`: approved, denied, changes, timed out, not now, self-approved, rule run (no card shown at all). After each answer
   no `confirm` approval is left for that caller
-- `still`: same target; gone; another label; another row with the same label; changed card note; now `NEVER`
+- `still`: same control; gone; another label; another row with the same label; changed card note; now `NEVER`; the named
+  element unchanged but another control under its centre
+- the rule for `control`, on a list of (clickable, long-clickable) flags from the hit node up: Save inside a scroll
+  container gives Save, for a long press too; nothing clickable gives the hit node
+- tap and long press give different card texts
+- `Helper.ownScreens`: on keeps `confirm` for the main Settings screen and names the parts that ask by themselves; off
+  says every tap asks
 - Scheduled key: the same after a card and its step notes; different when a schedule is paused, edited, removed or
   reordered, or a reminder goes
+- scheduled-message key in a chat: the same for the same reminders; different when one is removed or its text or time
+  changes
 - card note: there for an empty key field, a saved key and a new address; not for the same address, a typed key or no
   saved key; never contains the key
 - `Tools.stops`: every `NOT_DONE` word stops a batch, "Not typed" included; "Typed 5 characters." doesn't
 - source scan, as `BypassTest` already does, naming each site: the root of every listed screen, `SignInActivity`'s
   included; both service sheets; the Add a computer sheet; the Linux chip and its sheet; the Chat options button, sheet,
   schedule sheet and folder sheets; the inheritance in `bottomSheet`. `forbid` is used in exactly the two places, only
-  `ChatActivity` can answer a card from a screen (`answerFromApp`, `pickFromApp`), `askOwn` uses `askOnPhone`, and `swipe`
-  has no path around the card
+  `ChatActivity` can answer a card from a screen (`answerFromApp`, `pickFromApp`), `askOwn` uses `askOnPhone`, `swipe`
+  has no path around the card, the four lookups have no filter on Buddy's package left and use the shared check, and
+  `unsearched` is on the message list and the working line only
 
 **Computers:**
 - parsing: host, port, IPv6, bad user, leading `-`, port 0 and 65536
-- key output: good; no public line; error text instead; two lines; timeout after the separator; private key mixed in. Each
-  bad one saves no key and no computer, and the answer has none of the output
+- `publicLine`: a key built in the test (no real key in the repo) gives its line; cut off, another key type, an encrypted
+  key and plain text give nothing
+- making a key: output ending in the real `\n[exit 0]` works; no key in it, an error text or a timeout before the END line
+  saves no key and no computer, and the answer has none of the output
+- a key file that is there already: its line comes back and no key is made; an unreadable one gives the error. Its bytes
+  are the same after both
 - add after one card saves the computer and returns the key line
 - deny saves nothing and never makes a key
 - adding and replacing are phone-only; removing isn't, and still follows Bypass as today
@@ -249,6 +286,9 @@ commands, `SHELL_OWN` matches the Buddy ones, and plain commands match neither.
 6. Scheduled with two chats that each have a schedule: an approved Pause on the second one pauses that one only; denying
    changes nothing.
 7. `scroll` on a carded screen moves the list without a card.
+8. `do_steps` with a tap on the text "Add a computer": a card, approve opens the sheet, deny stops the batch. The same tap
+   replayed from a routine, and `wait_for` with that text, find it too.
+9. With the switch off, Cancel on a scheduled message in a chat: after Approve that one is gone.
 
 If a screen moves while the card is open, the tap isn't made and the agent is told to read the screen again, so a
 failure here is safe.
@@ -259,6 +299,8 @@ failure here is safe.
 - **Phone only.** A card for Buddy's own screens can't be answered from a paired browser. `buddy_settings` cards still can,
   except adding a computer.
 - **The Chats list stands still** while such a card waits, at most 5 minutes. It redraws right after.
+- **An unreadable key file** can't be repaired from the app. That takes a damaged file, and a
+  clear error is better than a new key that locks Buddy out of every computer.
 - **The address menu** in the service editor is a system popup without a mark. It only fills in the form; Save asks.
 - **A vague card.** "Tap “this” in Buddy" for a button without a label. Nicholas sees the screen behind it, except for a
   chat in background mode.

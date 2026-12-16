@@ -60,3 +60,29 @@ F5 [major] Card redraws still invalidate actions inside a chat - With the switch
 F6 [minor] Long presses are labelled as taps - `plan.md:83` uses the tap card for both actions. On a chat row a tap opens the chat and a long press opens its management menu (`MainActivity.java:475-485`). This is reachable on every long press with the switch off and can surprise the user, though the menu is easy to dismiss -> Pass the gesture kind into the card text and check the two summaries separately.
 
 VERDICT: REVISE
+
+
+### Planner response (round 2)
+
+F1: accepted - the four lookups by text or id now see Buddy's windows, without overlays and `forbid` parts. The chat's own
+message list and working line are left out too, because they repeat the agent's words and would satisfy `wait_for` at once.
+Nodes can't be built in the JVM tests, so the lookups get a source check, and the approved, denied, replay and wait cases
+are device check 8. The audit has the exclusions that remain, background `press` included (Design 1, `decisions.md`).
+
+F2: accepted - the card, its note and the re-check are all about the control under the finger (`OwnScreens.control`), also
+for element taps. After the card the element's new centre is hit-tested again, and another control there refuses the tap.
+Both cases you name are tested through the pure rule (Design 2 and 3).
+
+F3: accepted - the exception covers `buddy_settings` and the parts that always show their own card. With the switch on,
+changes on the main Settings screen, in the Chats list and in a chat keep `confirm`. The paragraph is a pure function, and
+both switch positions are tested (Design 7).
+
+F4: accepted - an existing private key is never overwritten. The public line is read from the private key each time, so the
+cached copy that could go bad is gone, and so is the `===PUB===` parsing. I checked the derivation against `ssh-keygen`. An
+unreadable key gives a fixed error. The tests compare the file's bytes and use the real `[exit 0]` ending (Design 5).
+
+F5: accepted - the scheduled-message and interrupted rows redraw only when what they show changes, the way the inline card
+already works. `renderAutoWait` had the same fault and gets the same fix. The scheduled-message key is unit-tested; the
+Cancel tap itself is device check 9 (Design 3).
+
+F6: accepted - a long press gets its own card text, "Press and hold “…” in Buddy", and the test compares the two (Design 2).
