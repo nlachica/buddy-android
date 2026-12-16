@@ -2172,7 +2172,7 @@ final class SettingsTool {
         }
         String[] bn = buttonName(name);
         if (bn != null) return buttonRule(svc, bn[0], bn[1]);
-        String[] p = name.split("/");
+        String[] p = name.split("/", -1); // a trailing slash is another name, or it would skip keepsCard
         if (p.length == 3 && p[0].equals("chat") && chat(svc, p[1]) != null && chat(svc, p[1]).parent.isEmpty()) {
             switch (p[2]) {
                 case "linux_tools":

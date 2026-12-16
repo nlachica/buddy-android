@@ -2,6 +2,7 @@ package app.buddy.assistant;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.ArrayList;
@@ -860,6 +861,18 @@ public class SettingsCoverageTest {
         SettingsTool.Setting s = SettingsTool.schedule(null, "c1");
         refused(s, "{\"text\":\"hi\",\"timed\":false,\"events\":[\"charger_on\",\"moon\"]}");
         assertTrue(s.check("{\"text\":\"hi\",\"timed\":false,\"events\":[\"charger_on\"],\"cap\":2}").contains("charger_on"));
+    }
+
+    /** keepsCard goes by the whole name, so a name the lookup reads more loosely would change without its card. */
+    @Test
+    public void aTrailingSlashNamesNoChatSetting() {
+        for (String n : new String[]{"shell_ask", "approvals", "linux_tools", "tool/notify", "allowed/com.example"}) {
+            for (String slash : new String[]{"/", "//"}) {
+                assertNull(n + slash, SettingsTool.find(null, "chat/c1/" + n + slash));
+            }
+        }
+        assertTrue(SettingsTool.keepsCard("chat/c1/shell_ask", false));
+        assertTrue(SettingsTool.keepsCard("chat/c1/approvals", false));
     }
 
     // ---------------------------------------------------------------- 041: adding a computer
