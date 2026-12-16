@@ -71,6 +71,20 @@ public class OwnScreensTest {
     }
 
     @Test
+    public void anOrdinaryTapsYesNeverLandsOnAPartThatAsks() throws Exception {
+        assertTrue(OwnScreens.mayLand(false, OPEN));
+        assertFalse("an unchanged container, another child under its centre", OwnScreens.mayLand(false, ASK));
+        assertTrue(OwnScreens.mayLand(true, ASK));
+        assertFalse(OwnScreens.mayLand(false, NEVER));
+        assertFalse(OwnScreens.mayLand(true, NEVER));
+        String tap = method("Tools", "private String tapNow(");
+        assertTrue("after the card, before the finger", tap.indexOf("mayLand(own != null") > tap.indexOf("CARD_SHOWN.get()")
+                && tap.indexOf("mayLand(own != null") < tap.indexOf("gesture("));
+        String swipe = method("Tools", "private String swipeNow(");
+        assertTrue(swipe.indexOf("mayLand(false") > swipe.indexOf("guard(") && swipe.indexOf("mayLand(false") < swipe.indexOf("gesture("));
+    }
+
+    @Test
     public void onlyTheUsersOwnYesGoesAheadAndNoConfirmIsLeft() throws Exception {
         McpServer.CALLER_CHAT.set("own-screens");
         String[][] answers = {

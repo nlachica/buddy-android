@@ -2598,11 +2598,12 @@ final class Tools {
                 if (coveredBy(n, x, y) != null) return SCREEN_CHANGED;
             }
             AccessibilityNodeInfo now = Guard.nodeAt(windows(), x, y);
-            if (OwnScreens.part(svc, now) == OwnScreens.Part.NEVER) return SCREEN_CHANGED;
             // on Buddy's own screens: the control the card named. Elsewhere, at a point: the same button under the finger
             if (own != null ? !OwnScreens.still(own, OwnScreens.see(svc, OwnScreens.control(now)))
                     : n == null && !java.util.Objects.equals(sameButton(hit), sameButton(now))) return SCREEN_CHANGED;
         }
+        // a review card or look takes a while: a part of Buddy that asks may have scrolled under the finger
+        if (!OwnScreens.mayLand(own != null, OwnScreens.part(svc, Guard.nodeAt(windows(), x, y)))) return SCREEN_CHANGED;
         if (n != null || hit != null) used((n != null ? n : hit).getPackageName());
         String label = Guard.buttonLabel(n != null ? n : hit);
         svc.showActivity(label == null ? svc.getString(R.string.activity_tapping_plain)
@@ -3143,7 +3144,10 @@ final class Tools {
         if (part == OwnScreens.Part.NEVER) return OWN_NEVER;
         // on Buddy's own screens every stroke asks: a sideways one inside a switch row still clicks it
         if (part == OwnScreens.Part.ASK) blocked = askSwipe(x1, y1, x2, y2);
-        else if (tap) blocked = guard(null, Guard.nodeAt(windows(), x1, y1), null, false);
+        else if (tap) {
+            blocked = guard(null, Guard.nodeAt(windows(), x1, y1), null, false);
+            if (blocked == null && !OwnScreens.mayLand(false, strokePart(null, x1, y1, x2, y2))) blocked = SCREEN_CHANGED;
+        }
         if (blocked != null) return blocked;
         Stroke p = new Stroke();
         p.moveTo(x1, y1);

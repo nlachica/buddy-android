@@ -51,6 +51,11 @@ final class OwnScreens {
         return a.compareTo(b) <= 0 ? a : b;
     }
 
+    /** May the finger come down on this part now? carded: the user's yes was for a part of Buddy that asks. */
+    static boolean mayLand(boolean carded, Part now) {
+        return now == Part.OPEN || carded && now == Part.ASK;
+    }
+
     /** What a finger on hit presses: hit itself or the nearest one around it that takes a press; else hit. */
     static <T> T control(T hit, UnaryOperator<T> parent, Predicate<T> pressable) {
         T cur = hit;
