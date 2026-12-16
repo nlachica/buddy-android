@@ -49,3 +49,15 @@ F7: accepted - `v` is for redraws only, and phase 2 must use a per-card id. Noth
 
 Also changed, not from a finding: the spike's server logs its own tick, so a sleeping phone isn't mistaken for a stalled
 plugin in S6.
+
+## Round 2 - Plan Reviewer (gpt-6.3-astra)
+
+F1 [major] The event test still depends on Android dispatch - `plan.md:175–176,196–197,217` puts the real `tap` inside `WebDevices.onMain`, but the fake `Phone` supplies only the recorder and sender for that call. Without a service, `WebDevices.java:285–310` posts to an Android handler and waits up to 10 seconds. The JVM stubs return defaults (`app/build.gradle.kts:100–103`), so the runnable never executes. The two-server check at line 218 also starts a Tailscale thread that reads uninitialized application preferences (`McpServer.java:181–188,232–235`, `Tailnet.java:132–134`, `Prefs.java:12–13`). -> Let the phone adapter dispatch the event block, using `onMain` in production and inline execution in tests. Keep reauthorization, busy check and start together inside that block. Exercise token invalidation through the same bind/stop callbacks with a fake phone, then check the real restart on device as planned.
+
+F2 [major] An unpaired request can start the microphone - `plan.md:33,51–55` relies on `WebDevices.askOnPhone` to authorize pairing. The phone-only marker hides a card from web clients (`WebDevices.java:136–166`), but `Bubble.java:3025,3036–3055,3067–3079,3100–3101` reads it aloud and starts listening for approval when both voice preferences are enabled and the phone is unlocked. With the glasses switch on, a local caller without a token can therefore trigger recording and a spoken yes can grant access without comparing codes. -> Exclude glasses pairing cards from voice handling before `speakCard`, including when dequeued. Require exactly six ASCII digits before showing the card. Verify that with both voice preferences on, pairing waits for explicit phone approval without opening the mic, and denial issues no token.
+
+F3 [minor] A failed HUD draw can leave stale text - `plan.md:148–154,216` covers network backoff and reconnects, but the SDK can reject an individual text update with `BUSY` or `RATE_LIMITED` while still connected (`PhoneSDK/docs/web-plugin/developer-guide.md:576–610` at `72cf1d8`). If the second box fails and the plugin records the new hash, the old body can remain under the new status until another change. -> Record a successful draw only after both writes succeed. Test one transient rejection followed by a bounded retry of the same state without a reconnect.
+
+F4 [minor] The remote check assumes a listener exists - `plan.md:228` expects HTTP 404 with the glasses switch on. `Tailnet.java:132–145` requires an active Tailscale address and either Phone tools on Tailscale or Other devices enabled. With both off there is no HTTP response. -> Specify those preconditions for the 404 check, or test the remote routing branch directly and record when the listener is absent.
+
+VERDICT: REVISE
