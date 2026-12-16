@@ -226,7 +226,7 @@ public class AppPermissionsActivity extends Screen {
     }
 
     /** 041: the mode buttons read the same on every row, so an agent's card says whose they are. */
-    private static LinearLayout naming(LinearLayout modes, String app) {
+    static LinearLayout naming(LinearLayout modes, String app) {
         for (int i = 0; i < modes.getChildCount(); i++) cardNote(modes.getChildAt(i), () -> app);
         return modes;
     }

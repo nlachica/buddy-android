@@ -210,7 +210,10 @@ public class OwnScreensTest {
         String perms = source("AppPermissionsActivity");
         assertTrue(perms.contains("getString(R.string.perms_all_apps)));"));
         assertTrue(perms.contains("a.label + \" (\" + a.pkg + \")\"));"));
+        assertTrue("the chat's Approvals sheet has the same buttons",
+                method("ChatActivity", "private void approvalsSheet()").contains("label + \" (\" + pkg + \")\"));"));
         assertFalse(OwnScreens.still(seen("trust", "Trust", "All apps"), seen("trust", "Trust", "Mail (com.mail)")));
+        assertFalse(OwnScreens.still(seen("trust", "Trust", "Bank (com.bank)"), seen("trust", "Trust", "Mail (com.mail)")));
         String add = method("OtherDevicesActivity", "private void addSheet()");
         assertTrue(add.contains("cardNote(save,"));
         assertTrue(add.contains("tools_card_replaces"));

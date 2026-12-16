@@ -2306,10 +2306,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 final String label = name;
                 paint[0] = () -> {
                     holder.removeAllViews();
-                    holder.addView(compact(this, AppPermissionsActivity.modes(this), Guard.mode(this, pkg, label), m -> {
+                    holder.addView(AppPermissionsActivity.naming(compact(this, AppPermissionsActivity.modes(this),
+                            Guard.mode(this, pkg, label), m -> {
                         Prefs.setAppSafety(this, pkg, m);
                         paint[0].run();
-                    }));
+                    }), label + " (" + pkg + ")"));
                 };
                 paint[0].run();
                 r.addView(holder);
