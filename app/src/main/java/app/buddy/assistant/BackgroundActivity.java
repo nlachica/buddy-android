@@ -381,8 +381,10 @@ public class BackgroundActivity extends Screen {
                 });
         shell.setPaddingRelative(dp(this, 4), dp(this, 8), dp(this, 4), dp(this, 12));
         body.addView(shell, full());
+        boolean[] asks = {Prefs.phoneShellAsk(this)}; // as the switch shows it
         ask[0] = switchRow(this, getString(R.string.background_shell_ask), getString(R.string.background_shell_ask_info),
-                Prefs.phoneShellAsk(this), on -> Prefs.setPhoneShellAsk(this, on));
+                asks[0], on -> Prefs.setPhoneShellAsk(this, asks[0] = on));
+        cardNote(ask[0], () -> getString(asks[0] ? R.string.own_ask_all_off : R.string.own_ask_all_on));
         ask[0].setPaddingRelative(dp(this, 4), dp(this, 8), dp(this, 4), dp(this, 12));
         ask[0].setVisibility(Prefs.phoneShell(this) ? View.VISIBLE : View.GONE);
         body.addView(ask[0], full());

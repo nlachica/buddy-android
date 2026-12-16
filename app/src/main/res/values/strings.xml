@@ -1922,6 +1922,11 @@
     <string name="tools_card_type_in">Type in %1$s</string>
     <!-- Under the card for “Check and add” a computer, when a saved one with that name gets replaced.
          %1$s = its name, %2$s = its user@address:port. -->
+    <!-- Under the card for a tap on “Ask before each command” (041): which switch it is and what the tap does. -->
+    <string name="own_ask_all_off">Turns it off for every chat without its own setting: their phone commands then run without a card.</string>
+    <string name="own_ask_all_on">Turns it on for every chat without its own setting: each phone command shows a card first.</string>
+    <string name="own_ask_chat_off">Turns it off for the chat “%1$s” only: its phone commands then run without a card.</string>
+    <string name="own_ask_chat_on">Turns it on for the chat “%1$s” only: each of its phone commands shows a card first.</string>
     <string name="tools_card_replaces">It replaces “%1$s” (%2$s).</string>
     <!-- Under the switch “Let agents tap Buddy's screens” (replaces setup_agents_tap_info in the fork). -->
     <string name="own_agents_tap_info">Agents can use the Chats list, a chat and this Settings screen without a card for each tap. The parts that decide what they may do, and the screens for keys, computers, schedules and backup, show you an approval card for each action. Off, every tap in Buddy shows one. The bubble and approval cards are never theirs.</string>

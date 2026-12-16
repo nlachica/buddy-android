@@ -2664,8 +2664,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         // phone commands: whether this chat's ask first (issue #101), where it can run them at all
         if (ses.parent.isEmpty() && ses.dev && Prefs.phoneShell(this) && Background.setUp(this)) {
             boolean ask = "ask".equals(ses.shellAsk) || (!"never".equals(ses.shellAsk) && Prefs.phoneShellAsk(this));
-            addToGroup(this, gMay, iconSwitchRow(this, R.drawable.ms_shield_person, may, getString(R.string.background_shell_ask),
-                    getString(R.string.chat_shell_ask_short), ask, on -> hub.setShellAsk(ses, on)), 62);
+            boolean[] asks = {ask}; // as the switch shows it
+            LinearLayout askRow = iconSwitchRow(this, R.drawable.ms_shield_person, may, getString(R.string.background_shell_ask),
+                    getString(R.string.chat_shell_ask_short), ask, on -> hub.setShellAsk(ses, asks[0] = on));
+            cardNote(askRow, () -> getString(asks[0] ? R.string.own_ask_chat_off : R.string.own_ask_chat_on, ses.title));
+            addToGroup(this, gMay, askRow, 62);
         }
         // which phone tools this chat's agent gets (ToolsActivity); the rest follow Settings. A sub-agent goes by its
         // chat's, so it has no row of its own

@@ -214,6 +214,20 @@ public class OwnScreensTest {
         assertTrue(swipe.contains("from.label") && swipe.contains("from.note"));
     }
 
+    /** Both “Ask before each command” switches read the same, so the card says which and which way. */
+    @Test
+    public void theAskBeforeEachCommandSwitchesSayScopeAndDirection() throws Exception {
+        java.util.Set<String> notes = new java.util.HashSet<>();
+        for (String n : new String[]{"own_ask_all_off", "own_ask_all_on", "own_ask_chat_off", "own_ask_chat_on"}) {
+            notes.add(string(n));
+        }
+        assertEquals(4, notes.size());
+        assertTrue(source("BackgroundActivity").contains("asks[0] ? R.string.own_ask_all_off : R.string.own_ask_all_on"));
+        assertTrue(source("ChatActivity").contains("asks[0] ? R.string.own_ask_chat_off : R.string.own_ask_chat_on"));
+        assertFalse("switched meanwhile", OwnScreens.still(seen("ask", "Ask before each command", string("own_ask_all_off")),
+                seen("ask", "Ask before each command", string("own_ask_all_on"))));
+    }
+
     @Test
     public void aRefusalEndsABatch() {
         for (String word : Tools.NOT_DONE) {
