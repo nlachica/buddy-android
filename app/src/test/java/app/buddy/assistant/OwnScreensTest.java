@@ -284,4 +284,24 @@ public class OwnScreensTest {
         assertEquals("the message list and the working line", java.util.Arrays.asList("ChatActivity", "ChatActivity"),
                 naming("(?<![.\\w])unsearched\\(column\\("));
     }
+
+    @Test
+    public void theSavedKeyGoingSomewhereNewIsNamed() {
+        String[] was = {"https://a.example", "https://b.example/v1"};
+        String[] moved = {"https://a.example", " https://new.example/v1 "};
+        assertEquals("https://new.example/v1", OwnScreens.savedKeyTo("", () -> true, was, moved));
+        assertEquals("https://n.example", OwnScreens.savedKeyTo("", () -> true, was,
+                new String[]{"https://n.example", "https://n.example"}));
+        assertNull(OwnScreens.savedKeyTo("", () -> true, was, was.clone()));
+        assertNull(OwnScreens.savedKeyTo("", () -> true, was, new String[]{"", "https://b.example/v1"}));
+        assertNull(OwnScreens.savedKeyTo("sk-typed", () -> true, was, moved));
+        assertNull(OwnScreens.savedKeyTo("", () -> false, was, moved));
+    }
+
+    @Test
+    public void theThreeButtonsThatSendASavedKeySaySo() throws Exception {
+        assertTrue(source("ServiceEditor").contains("cardNote(save, note)"));
+        assertTrue(source("ServiceEditor").contains("cardNote(checkNow, note)"));
+        assertTrue(source("McpServersActivity").contains("cardNote(save, "));
+    }
 }

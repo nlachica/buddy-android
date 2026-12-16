@@ -7,6 +7,7 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.LongFunction;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
@@ -105,6 +106,21 @@ final class OwnScreens {
                     .append('\0').append(l.text);
         }
         return b.toString();
+    }
+
+    /**
+     * The addresses a tap would send a saved key to for the first time: those typed that differ from the saved ones.
+     * null when there are none, or a key was typed (that one is sent instead). saved: is there a saved key to send
+     * (asked last, it has to be decrypted).
+     */
+    static String savedKeyTo(String typedKey, BooleanSupplier saved, String[] was, String[] now) {
+        if (!typedKey.trim().isEmpty()) return null;
+        java.util.Set<String> to = new java.util.LinkedHashSet<>();
+        for (int i = 0; i < now.length; i++) {
+            String a = now[i].trim();
+            if (!a.isEmpty() && !a.equals(was[i])) to.add(a);
+        }
+        return to.isEmpty() || !saved.getAsBoolean() ? null : String.join(", ", to);
     }
 
     /** A control as a card names it: which node, its label, its note (see Ui.cardNote), and whether it is off limits. */
