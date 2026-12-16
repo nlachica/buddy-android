@@ -164,3 +164,9 @@ Rows here replace the earlier row on the same subject.
   F1 the Trust card names "All apps" or the specific app + package and is rechecked after approval (distinct cards
   tested); F2 "Check and add" card shows name, user, host, port and any existing destination it replaces, snapshot
   compared before dispatch (changed destination = no SSH check, no write; tested). No further plan round.
+
+## 2026-12-16 - The card's label is the control's own first text
+- Options: `Guard.buttonLabel(control)`; the first text or description inside the control, then `buttonLabel`.
+- Choice: the latter. For a row (the control is a container) `buttonLabel` looks beside it and can name a neighbour; the
+  row's title is inside it. `Guard.shortLabel` became package-visible for this.
+- By: Coder (claude-sonnet-5-5)

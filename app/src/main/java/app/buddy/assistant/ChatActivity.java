@@ -264,7 +264,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
 
         // running strip
         // (a column: its one line, or in its place the card of a model on this phone at work, see paintEngineCard)
-        strip = column(this);
+        strip = unsearched(column(this)); // (the working line repeats the agent's words)
         strip.setBackground(rounded(this, CARD, 12));
         stripRow = row(this);
         stripRow.setPaddingRelative(dp(this, 12), dp(this, 6), dp(this, 6), dp(this, 6));
@@ -401,7 +401,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 if (f == null || f == this) super.onSizeChanged(w, h, ow, oh);
             }
         };
-        messages = column(this);
+        messages = unsearched(column(this));
         messages.setPaddingRelative(dp(this, 16), dp(this, 8), dp(this, 16), dp(this, 12));
         scroll.addView(messages);
         watchEnd();
@@ -422,7 +422,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         root.addView(recheck, rcp);
 
         // inline approval card (when an agent asks for an OK)
-        approval = protect(column(this)); // the inline approval card: only the user answers it
+        approval = forbid(column(this)); // the inline approval card: only the user answers it
         LinearLayout.LayoutParams ap = full();
         ap.leftMargin = ap.rightMargin = dp(this, 12);
         ap.bottomMargin = dp(this, 8);
@@ -2891,7 +2891,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         c.addView(rows, full());
         ScrollView sv = new ScrollView(this);
         sv.addView(c);
-        final Dialog d = bottomSheet(this, sv);
+        final Dialog d = bottomSheet(this, protect(sv));
         final java.util.function.Consumer<String> pick = rel -> {
             final Runnable set = () -> {
                 String err = hub.setFolder(ses, rel);
@@ -2901,7 +2901,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             if (rel.equals(ses.folder) && !ownFolder()) d.dismiss();
             else if (ses.messages.isEmpty()) set.run();
             else confirmSheet(this, rel.isEmpty() ? getString(R.string.files_project_none_title) : getString(R.string.files_project_title, rel),
-                    getString(R.string.files_project_text), getString(R.string.files_project_yes), false, set);
+                    getString(R.string.files_project_text), getString(R.string.files_project_yes), false, true, set);
         };
         new Thread(() -> {
             final java.util.List<String> names = new java.util.ArrayList<>();
@@ -2927,7 +2927,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                     if (ownFolder()) d.dismiss();
                     else if (ses.messages.isEmpty()) set.run();
                     else confirmSheet(this, getString(R.string.files_project_title, getString(R.string.chat_own_folder)),
-                            getString(R.string.files_project_text), getString(R.string.files_project_yes), false, set);
+                            getString(R.string.files_project_text), getString(R.string.files_project_yes), false, true, set);
                 }), full());
                 rows.addView(projectRow(getString(R.string.chat_project_none), getString(R.string.chat_project_none_info),
                         ses.folder.isEmpty() && !ownFolder(), () -> pick.accept("")), full());
@@ -2990,7 +2990,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(this, 48));
         op.topMargin = dp(this, 14);
         c.addView(ok, op);
-        final Dialog d = bottomSheet(this, c);
+        final Dialog d = bottomSheet(this, protect(c));
         ok.setOnClickListener(v -> {
             String n = field.getText().toString().trim();
             if (!FilePlaces.validProject(n) || n.startsWith(".")) {

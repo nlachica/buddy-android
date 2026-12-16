@@ -54,7 +54,7 @@ public class WaitingActivity extends Screen {
         frame.setBackgroundColor(BG);
         frame.setFitsSystemWindows(true);
         frame.addView(root);
-        setContentView(protect(frame));
+        setContentView(forbid(frame));
     }
 
     @Override
