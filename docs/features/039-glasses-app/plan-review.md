@@ -18,3 +18,34 @@ F6 [minor] The spike can select an input the shipped plugin ignores - Line 121 a
 F7 [minor] A display hash cannot identify an approval - Plan lines 39–47 promise that echoing `v` distinguishes cards, but two consecutive cards can show identical text, especially after clipping. `WebDevices.java:132–139` explicitly handles duplicate text. There is no approval action in phase 1, so this has no current authorization impact. -> Keep `v` for redraws and document that phase 2 must bind answers to a distinct per-card identifier. No approval implementation is needed now.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - `look()` (Android side) now returns plain strings, already through `Ui.linkText`. `view()` is plain Java and
+keeps priority, redaction, clipping, expiry and hashing; CI asserts the exact reply and the exact clipped text.
+
+F2: accepted - the decisions moved into `Glasses.tap(Talk)`, with recording and sending as the only fakes. `Bubble.talk`
+returns its start error and hands its outcome to a given listener. Busy check and start run in one main-thread block; the
+pairing card stays on the request's thread. All the cases you list are in the test plan. One limit: that the real sender is
+`sendTalk(text, true)` is confirmed by code review, because that adapter needs Android.
+
+F3: accepted - `Glasses.forget()` clears the token, raises a generation and wakes the polls; a poll checks switch and token
+again after waiting. A pairing whose generation changed closes its card and installs nothing. Both are tested with the
+request already waiting.
+
+F4: accepted - origin first, then a data-free 204 for `OPTIONS` even when off, then the switch and the token. 401 and 403 carry
+the CORS headers. The test you describe is in the plan.
+
+F5: accepted - the simple fix: the token is in memory and forgotten at every bind and stop, so nothing is stored on Buddy's
+side. A click on the unpaired glasses starts pairing, which keeps re-pairing to one click and one tap. The tradeoff is question
+2 for Nicholas, and the test runs two servers one after the other. A process holding the port can still relay a pairing
+begun while Buddy is down; that is now listed under Risks as accepted.
+
+F6: accepted, narrowed - the talk click is one constant on each side (subscription, dispatch, tests, guide): single, else
+double. Both use the same `button` permission, so the manifest doesn't change. With no usable click the plan stops and
+replans. The spike and the plugin now call `subscribeEvents` before adding listeners.
+
+F7: accepted - `v` is for redraws only, and phase 2 must use a per-card id. Nothing is built for it now.
+
+Also changed, not from a finding: the spike's server logs its own tick, so a sleeping phone isn't mistaken for a stalled
+plugin in S6.

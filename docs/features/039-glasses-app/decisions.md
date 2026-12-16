@@ -47,3 +47,22 @@
 - Options: commit them; MemoMind's DevKit ZIP; six files at `72cf1d8` with pinned SHA-256.
 - Choice: the six files. Buddy's repo is public and MemoMind's terms cover the SDK; the DevKit ZIP is still Bridge 1.0.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - The glasses token lives as long as Buddy's listener (changes "the plugin gets its token through a pairing card")
+- Options: keep the token's hash across restarts; in memory, forgotten at each bind and stop; signed requests.
+- Choice: in memory. With Buddy down, another local process could take the port and collect a token that still works later
+  (plan review F5). Cost: pairing again after a restart, so a click on the unpaired glasses starts it. Signed requests avoid
+  that but need more code; Nicholas is asked.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - The click's decisions are plain Java in Glasses.tap, Bubble.talk only starts and reports
+- Options: fake the whole tap in tests; a "spoken" variant inside `Bubble.talk`; a small `Talk` seam under `Glasses.tap`.
+- Choice: the seam. Busy, start error, silence and cut-off are then tested without a phone (plan review F2), and `Bubble.talk`
+  only gains a return value and an optional listener. The words still go out with `ChatHub.sendTalk(text, true)`.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - The talk click is single, else double; `v` never identifies a card
+- Options: any input the spike sees; a button click only.
+- Choice: button clicks only, one constant on each side. Long press closes the plugin, head movements need a guard against
+  false starts, so with no usable click the plan stops. Phase 2 gives cards their own id, as two can read the same.
+- By: Planner (claude-fable-5-2)
