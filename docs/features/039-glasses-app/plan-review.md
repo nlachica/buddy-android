@@ -82,3 +82,9 @@ F4: accepted - pending check 6 names its preconditions, and "connection refused"
 
 Also changed, not from a finding: step 1 says which checks are the gate and which ride along, that the spike is removed
 afterwards, and what to do if nothing shows on the glasses although the display calls succeed.
+
+## Round 3 - Plan Reviewer (gpt-6.3-astra)
+
+No blocker or major finding remains. The plan covers all six done-when items. The real-glasses spike remains a prerequisite for implementation.
+
+VERDICT: APPROVE
