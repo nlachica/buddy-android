@@ -3,6 +3,12 @@ package app.buddy.assistant;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.util.Log;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -457,6 +463,137 @@ final class GlassesLink {
         private byte[] chunk(String words) {
             return ("data: " + completion(words == null ? obj() : obj("role", "assistant", "content", words),
                     words == null ? "stop" : JSONObject.NULL) + "\n\n").getBytes(UTF_8);
+        }
+    }
+
+    enum Phrase { NONE, WORKING, CARD, HANDOVER }
+    enum End { RUNNING, QUEUED, ANSWERED, NO_REPLY }
+
+    static Phrase phrase(long ms, boolean said, boolean card, boolean previousCard) {
+        if (ms >= 120000) return Phrase.HANDOVER;
+        if (card && !previousCard) return Phrase.CARD;
+        if (!said && ms >= 6000) return Phrase.WORKING;
+        return Phrase.NONE;
+    }
+
+    static End end(boolean running, long autoWaitAt, boolean answered) {
+        if (running) return End.RUNNING;
+        if (autoWaitAt != 0) return End.QUEUED;
+        return answered ? End.ANSWERED : End.NO_REPLY;
+    }
+
+    static boolean notifyPhone(End end, long ms, boolean handed, boolean gone) {
+        return (end == End.ANSWERED || end == End.NO_REPLY) && (ms > 20000 || handed || gone);
+    }
+
+    static GlassesLink phone() {
+        return Phone.link;
+    }
+
+    /** One chat and at most one turn listening to it. Only ask enters from a socket thread. */
+    private static final class Phone implements Asker, ChatHub.Listener, Runnable {
+        static final GlassesLink link = new GlassesLink(() -> Secrets.get(BuddyApp.context(), KEY),
+                new Phone(), line -> Log.i("BuddyGlasses", line), 30000);
+        private final Handler main = new Handler(Looper.getMainLooper());
+        private final Context app = BuddyApp.context();
+        private Sessions.Session chat;
+        private Reply reply;
+        private long start;
+        private boolean said, answered, card, handed;
+        private PowerManager.WakeLock wake;
+
+        @Override public void ask(String text, Reply r) {
+            main.post(() -> deliver(text, r));
+        }
+
+        private void deliver(String text, Reply r) {
+            if (text.isEmpty() || BuddyService.get() == null) {
+                r.text(app.getString(text.isEmpty() ? R.string.memo_empty : R.string.watch_buddy_off));
+                r.end();
+                return;
+            }
+            ChatHub hub = ChatHub.get(app);
+            Sessions.Session ses = hub.sessions.find(Prefs.glassesChat(app));
+            if (ses == null) {
+                ses = hub.sessions.create(Prefs.backend(app), false, Prefs.devMode(app));
+                Prefs.setGlassesChat(app, ses.id);
+                hub.rename(ses, app.getString(R.string.memo_chat));
+            }
+            String refusal = hub.send(ses, text);
+            if (refusal != null) {
+                r.text(refusal);
+                r.end();
+                return;
+            }
+            if (chat != null) release(); // a note to the running chat takes over its replies
+            chat = ses;
+            reply = r;
+            start = SystemClock.elapsedRealtime();
+            said = answered = card = handed = false;
+            if (!ses.running) {
+                checkEnd();
+                return;
+            }
+            ses.watch = true;
+            hub.addListener(this);
+            wake = app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "buddy:glasses");
+            wake.acquire(15 * 60000L);
+            main.postDelayed(this, 1000);
+        }
+
+        @Override public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
+            if (chat != ses || handed || (msg.kind != Bubble.Kind.BUDDY && msg.kind != Bubble.Kind.ERROR)) return;
+            String words = Voice.spoken(app, msg.text.isEmpty() ? msg.label() : msg.text);
+            if (words.isEmpty()) return;
+            reply.text(words.length() > 3000 ? words.substring(0, 3000) + "…" : words);
+            answered = said = true;
+        }
+
+        @Override public void run() {
+            boolean waiting = BuddyService.cardWaiting(chat.id);
+            Phrase due = phrase(SystemClock.elapsedRealtime() - start, said, waiting, card);
+            card = waiting;
+            if (due == Phrase.HANDOVER) {
+                reply.text(app.getString(R.string.memo_handover));
+                reply.end();
+                handed = true;
+                return;
+            }
+            if (due != Phrase.NONE) {
+                reply.text(app.getString(due == Phrase.CARD ? R.string.memo_card : R.string.memo_working));
+                said = true;
+            }
+            main.postDelayed(this, 1000);
+        }
+
+        @Override public void onChatsChanged() {
+            // ChatHub may already have posted a follow-up for notes the agent missed.
+            if (chat != null && (!chat.running || ChatHub.get(app).sessions.find(chat.id) == null)) main.post(this::checkEnd);
+        }
+
+        private void checkEnd() {
+            if (chat == null) return;
+            boolean exists = ChatHub.get(app).sessions.find(chat.id) == chat;
+            End state = end(exists && chat.running, exists ? chat.autoWaitAt : 0, answered);
+            if (state == End.RUNNING) return;
+            if (!handed && state != End.ANSWERED) {
+                reply.text(app.getString(state == End.QUEUED ? R.string.memo_queued : R.string.memo_no_reply));
+            }
+            if (exists && notifyPhone(state, SystemClock.elapsedRealtime() - start, handed, reply.gone())) {
+                KeepAwake.notifyEnded(app, chat);
+            }
+            release();
+        }
+
+        private void release() {
+            if (!handed) reply.end();
+            main.removeCallbacks(this);
+            ChatHub.get(app).removeListener(this);
+            chat.watch = false;
+            chat = null;
+            reply = null;
+            if (wake != null && wake.isHeld()) wake.release();
+            wake = null;
         }
     }
 }

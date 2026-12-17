@@ -407,4 +407,35 @@ public class GlassesLinkTest {
         assertEquals(Arrays.asList("bad request body"), logs);
         assertTrue(asks.isEmpty());
     }
+
+    @Test public void progressCardAndHandover() {
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(5000, false, false, false));
+        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(6000, false, false, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(6000, true, false, false));
+        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(6000, false, true, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(7000, true, true, true));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(8000, true, false, true));
+        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(9000, true, true, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(119000, true, false, false));
+        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(119000, false, false, false));
+        for (boolean said : new boolean[]{false, true}) {
+            assertEquals(GlassesLink.Phrase.HANDOVER, GlassesLink.phrase(120000, said, true, false));
+        }
+    }
+
+    @Test public void queuedNowOrAfterARunLeavesNotificationToChatHub() {
+        for (boolean answered : new boolean[]{false, true}) {
+            assertEquals(GlassesLink.End.RUNNING, GlassesLink.end(true, 0, answered));
+            GlassesLink.End queued = GlassesLink.end(false, 1, answered);
+            assertEquals(GlassesLink.End.QUEUED, queued);
+            assertFalse(GlassesLink.notifyPhone(queued, 0, false, false));
+            assertFalse(GlassesLink.notifyPhone(queued, 130000, true, true));
+            GlassesLink.End done = GlassesLink.end(false, 0, answered);
+            assertEquals(answered ? GlassesLink.End.ANSWERED : GlassesLink.End.NO_REPLY, done);
+            assertFalse(GlassesLink.notifyPhone(done, 20000, false, false));
+            assertTrue(GlassesLink.notifyPhone(done, 20001, false, false));
+            assertTrue(GlassesLink.notifyPhone(done, 1, true, false));
+            assertTrue(GlassesLink.notifyPhone(done, 1, false, true));
+        }
+    }
 }
