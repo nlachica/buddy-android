@@ -14,7 +14,7 @@ import org.junit.Test;
 public class GlassesAudioTest {
     private static final class Fake implements GlassesAudio.Port {
         int state = GlassesAudio.OTHER;
-        boolean start, stop;
+        boolean start, stop, speaking;
         long now = 1000;
         final List<String> log = new ArrayList<>();
 
@@ -22,6 +22,7 @@ public class GlassesAudioTest {
         @Override public boolean start() { log.add("start"); return start; }
         @Override public boolean stop() { log.add("stop"); return stop; }
         @Override public long now() { return now; }
+        @Override public boolean speaking() { return speaking; }
         @Override public void log(String line) { log.add(line); }
     }
 
@@ -128,6 +129,41 @@ public class GlassesAudioTest {
         f.state = GlassesAudio.OTHER;
         assertTrue(g.waiting());
         assertEquals("[glasses switch failed, start, stop]", f.log.toString());
+    }
+
+    @Test
+    public void noTryStartsWhileAReadingPlaysAndTheNextAskStartsIt() {
+        f.speaking = true;
+        for (int state : new int[]{GlassesAudio.OTHER, GlassesAudio.BUSY, GlassesAudio.PENDING}) {
+            f.state = state;
+            assertFalse(g.waiting());
+        }
+        assertEquals("[]", f.log.toString());
+        f.speaking = false;
+        f.state = GlassesAudio.OTHER;
+        assertTrue(g.waiting());
+        assertEquals("[start, stop]", f.log.toString());
+    }
+
+    @Test
+    public void aTryUnderWayIsNotCutShortBySpeaking() {
+        f.state = GlassesAudio.BUSY;
+        assertTrue(g.waiting());
+        f.speaking = true;
+        assertTrue(g.waiting());
+        f.now += 3000;
+        assertFalse(g.waiting());
+        assertEquals("[glasses switch failed]", f.log.toString());
+    }
+
+    @Test
+    public void aWaitThatSeesOtherWhileSpeakingNeverStarts() {
+        f.state = GlassesAudio.BUSY;
+        assertTrue(g.waiting());
+        f.speaking = true;
+        f.state = GlassesAudio.OTHER;
+        assertTrue(g.waiting());
+        assertEquals("[]", f.log.toString());
     }
 
     @Test
