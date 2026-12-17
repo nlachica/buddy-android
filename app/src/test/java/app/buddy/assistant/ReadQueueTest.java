@@ -362,6 +362,64 @@ public class ReadQueueTest {
         assertEquals("[here b]", f.log.toString());
     }
 
+    /** 047: the phone is "busy" while the glasses become the active headset; short readings wait, in order. */
+    @Test
+    public void quietReadingsWaitForTheGlassesInOrder() {
+        f.watchWins = false;
+        f.phoneBusy = true;
+        q.speak("a", false, true);
+        q.speak("b", false, true);
+        f.runWait();
+        assertEquals("[]", f.log.toString());
+        f.phoneBusy = false;
+        f.runWait();
+        assertEquals("[phone a]", f.log.toString());
+        f.phoneBusy = true; // the glasses were lost meanwhile: b waits again
+        f.lastDone().run();
+        assertEquals("[phone a]", f.log.toString());
+        f.phoneBusy = false;
+        f.runWait();
+        assertEquals("[phone a, phone b]", f.log.toString());
+    }
+
+    @Test
+    public void stopDuringTheGlassesWaitDropsTheReading() {
+        f.watchWins = false;
+        f.phoneBusy = true;
+        q.speak("a", false, true);
+        q.stop();
+        f.phoneBusy = false;
+        f.runWait();
+        assertEquals("[stopProducers]", f.log.toString());
+    }
+
+    @Test
+    public void aWatchThatWinsWhileWaitingButNotAfterIsOnePlaybackWithNoFind() {
+        f.phoneBusy = true;
+        f.watchWins = true;
+        q.speak("a", false, true);
+        f.watchWins = false; // the glasses are the active headset now
+        f.phoneBusy = false;
+        f.runWait();
+        assertEquals("[phone a]", f.log.toString());
+    }
+
+    /** 047: a saved "watch" without a link is Auto's fallback: quiet, so no watch lookup (the F-Droid build has no link). */
+    @Test
+    public void aStaleWatchKeyWithNoLinkIsQuiet() {
+        assertTrue(WatchVoice.quiet(false, "watch"));
+        assertTrue(WatchVoice.quiet(false, ""));
+        assertTrue(WatchVoice.quiet(true, ""));
+        assertFalse(WatchVoice.quiet(true, "watch"));
+        f.watchWins = false; // target() is "" with no link
+        f.phoneBusy = true;
+        q.speak("a", false, WatchVoice.quiet(false, "watch"));
+        f.phoneBusy = false;
+        f.runWait();
+        assertEquals("[phone a]", f.log.toString());
+        assertEquals(0, f.finds.size());
+    }
+
     @Test
     public void thePhoneGettingBusyDuringTheFindWaitsAndAsksAgain() {
         q.speak("a", false, true);

@@ -361,6 +361,34 @@ public class AudioRouteTest {
         assertEquals(LS2, AudioRoute.want("", true, COMM, COMM_N, OUT, OUT_N)); // dictation: the headset's mic
     }
 
+    // 047: once the glasses are the active headset, Android lists them alone and today's rules do the rest
+    private static final int[] GCOMM = {EARPIECE, SPEAKER, SCO, SCO}, GOUT = {SPEAKER, A2DP};
+    private static final String[] GCOMM_N = {"SM-G990W", "SM-G990W", "MemoMind One-DFB3", "Galaxy Watch4"},
+            GOUT_N = {"SM-G990W", "MemoMind One-DFB3"};
+
+    @Test
+    public void withTheGlassesAsTheOnlyBluetoothHeadsetEveryPathFindsThem() {
+        assertEquals("", AudioRoute.pick("", false, true, true)); // read aloud: Android's media link, not the watch
+        assertEquals("", AudioRoute.livePick("", false, GOUT, true));
+        assertEquals(2, AudioRoute.liveDevice("", GCOMM, GCOMM_N, GOUT, GOUT_N, new HashSet<>()));
+        assertEquals("7:MemoMind One-DFB3", AudioRoute.want("", true, GCOMM, GCOMM_N, GOUT, GOUT_N));
+    }
+
+    @Test
+    public void afterAFailedSwitchOnlyTheArctisIsListedAndWins() {
+        String[] cn = {"SM-G990W", "SM-G990W", "Arctis Pro Wireless", "Galaxy Watch4"}, on = {"SM-G990W", "Arctis Pro Wireless"};
+        assertEquals(2, AudioRoute.liveDevice("", GCOMM, cn, GOUT, on, new HashSet<>()));
+        assertEquals("7:Arctis Pro Wireless", AudioRoute.want("", true, GCOMM, cn, GOUT, on));
+    }
+
+    @Test
+    public void settingsNowStaysTheCurrentRoute() {
+        String[][] gone = {{"", "Auto"}};
+        assertEquals("auto \u2192 Arctis Pro Wireless (LS2 Freecom isn't connected)",
+                SettingsTool.audioNow("7:LS2 Freecom", "", gone, "Arctis Pro Wireless"));
+        assertEquals("auto \u2192 Arctis Pro Wireless", SettingsTool.audioNow("", "", gone, "Arctis Pro Wireless")); // switch timed out
+    }
+
     @Test
     public void aSpeakerThatNeverTakesTheRouteEndsTheCall() { // round 1 F2
         assertTrue(AudioRoute.refuseSlip("7:LS2 Freecom", false));
@@ -653,5 +681,14 @@ public class AudioRouteTest {
         assertEquals(6, rec[AudioRoute.SAVED]);
         rec = tick(false, 15, 15, rec, v); // hang-up
         assertEquals(6, v.level);
+    }
+
+    @Test
+    public void autoWaitingForTheGlassesLetsGoOfBuddysOwnOldLinkOnly() {
+        assertTrue(AudioRoute.releasing("Arctis", false, false, "")); // Arctis pick, then Auto
+        assertFalse(AudioRoute.releasing(null, false, false, "")); // nothing of ours
+        assertFalse(AudioRoute.releasing("Arctis", true, false, "")); // another app's call
+        assertFalse(AudioRoute.releasing("Arctis", false, true, "")); // a live call
+        assertFalse(AudioRoute.releasing("Arctis", false, false, "Arctis")); // still wanted
     }
 }

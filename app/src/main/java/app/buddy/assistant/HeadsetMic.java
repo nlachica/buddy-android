@@ -6,6 +6,7 @@ import android.bluetooth.BluetoothHeadset;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
 import android.content.Context;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -45,7 +46,7 @@ final class HeadsetMic {
                     headset = (BluetoothHeadset) proxy;
                     try {
                         java.util.List<BluetoothDevice> on = headset.getConnectedDevices();
-                        if (!on.isEmpty() && headset.startVoiceRecognition(on.get(0))) device = on.get(0);
+                        if (!on.isEmpty() && !glassesFirst(c, on) && headset.startVoiceRecognition(on.get(0))) device = on.get(0);
                     } catch (SecurityException ignored) {
                     }
                     watch(a, me, false, 0);
@@ -59,6 +60,13 @@ final class HeadsetMic {
             }, BluetoothProfile.HEADSET);
         } catch (SecurityException ignored) {
         }
+    }
+
+    /** 047: Auto puts connected glasses first and AudioRoute brings up their microphone: a switch to another headset here would collide. */
+    private static boolean glassesFirst(Context c, java.util.List<BluetoothDevice> on) {
+        if (Build.VERSION.SDK_INT < 31 || !AudioRoute.auto(c)) return false;
+        for (BluetoothDevice d : on) if (GlassesAudio.glasses(d.getName())) return true;
+        return false;
     }
 
     /**

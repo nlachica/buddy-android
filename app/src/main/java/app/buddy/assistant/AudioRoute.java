@@ -20,7 +20,7 @@ import java.util.function.IntPredicate;
 /**
  * Which audio device Buddy's voice uses: Auto or one of the devices Android offers for calls (speaker, earpiece, a
  * Bluetooth watch or headset). Auto is the order phones use: a connected media headset (Android's own routing, the
- * latest one), then the Galaxy Watch for read aloud, but only while it is worn (033), then the phone speaker (docs/features/016-audio-auto-priority).
+ * latest one; 047: connected MemoMind glasses are made that headset first), then the Galaxy Watch for read aloud, but only while it is worn (033), then the phone speaker (docs/features/016-audio-auto-priority).
  * 031: while you dictate, Auto uses a connected Bluetooth headset's call link, so its microphone is the input. While Buddy's voice is on and a device is chosen, Buddy runs as a
  * call: that device becomes Android's communication device and the phone is in communication mode, which also moves
  * media (read aloud) and the recognizers' input along. A voice session is that time plus a quiet tail; a poll ends it
@@ -47,6 +47,8 @@ final class AudioRoute {
     /** 035: see mediaStep; the volume record Prefs keeps (without seen) until it is given back. */
     private static int[] media = noMedia();
     private static boolean mutedSaid, unsaved;
+    /** 047: connected MemoMind glasses first under Auto; null until the first ask. */
+    private static GlassesAudio glasses;
 
     private AudioRoute() {
     }
@@ -117,14 +119,14 @@ final class AudioRoute {
         return i == UNNAMED ? c.getString(R.string.audio_headset) : null;
     }
 
-    private static int[] types(List<AudioDeviceInfo> l) {
+    static int[] types(List<AudioDeviceInfo> l) {
         if (l == null) return null;
         int[] t = new int[l.size()];
         for (int i = 0; i < t.length; i++) t[i] = l.get(i).getType();
         return t;
     }
 
-    private static String[] names(List<AudioDeviceInfo> l) {
+    static String[] names(List<AudioDeviceInfo> l) {
         String[] n = new String[l.size()];
         for (int i = 0; i < n.length; i++) n[i] = String.valueOf(l.get(i).getProductName());
         return n;
@@ -165,6 +167,26 @@ final class AudioRoute {
             return;
         }
         WatchVoice.find(c, node -> label.accept(node != null && headsetNow(c) == null ? c.getString(R.string.audio_watch) : androidNow(c))); // a headset may have come while asked
+    }
+
+    /** 047: Auto is in effect: nothing saved, or the saved device is away. Android 12+. */
+    static boolean auto(Context c) {
+        String saved = Prefs.audioDevice(c);
+        return saved.isEmpty() || indexOf(choices(c), saved) < 0;
+    }
+
+    /**
+     * 047: Buddy's voice should wait for the glasses to become Android's active headset (GlassesAudio). Also starts the
+     * switch. False below Android 12 and with no MemoMind glasses. Main thread.
+     */
+    static boolean waiting(Context c) {
+        if (Build.VERSION.SDK_INT < 31) return false;
+        if (glasses == null) {
+            final Context a = c.getApplicationContext();
+            glasses = new GlassesAudio(new GlassesAudio.Android(a,
+                    () -> on ? other : a.getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL));
+        }
+        return glasses.waiting();
     }
 
     /** Index of the key in choices(), or -1 when that device isn't there. */
@@ -424,6 +446,14 @@ final class AudioRoute {
         return noEarpiece && (mode == AudioManager.MODE_NORMAL || mode == AudioManager.MODE_IN_COMMUNICATION);
     }
 
+    /**
+     * 047: while the voice waits for the glasses, Buddy's own link to a headset that is no longer wanted (a pick switched to
+     * Auto) is let go: it would keep the glasses BUSY for the whole wait. Not in a live call, nor another app's call.
+     */
+    static boolean releasing(String applied, boolean other, boolean live, String want) {
+        return applied != null && !other && !live && want.isEmpty();
+    }
+
     @TargetApi(31)
     private static void reconcile() {
         AudioManager am = app.getSystemService(AudioManager.class);
@@ -431,6 +461,10 @@ final class AudioRoute {
         boolean live = CodexLive.on();
         afterLive(mode);
         sawLive |= live;
+        if (waiting(app)) { // 047: nothing is applied until the glasses are the active headset or the wait ends
+            if (releasing(applied, other, liveRule(mode, LiveWatch.noEarpiece()), want(app))) drop(am);
+            return;
+        }
         if (liveRule(mode, LiveWatch.noEarpiece())) {
             live(am);
             return;
@@ -675,6 +709,7 @@ final class AudioRoute {
         }
         media[SEEN] = -1;
         mutedSaid = false;
+        if (glasses != null) glasses.reset();
         on = other = ownMode = dirty = sawLive = stuck = speakerSlipped = false;
         applied = refused = null;
         liveRefused.clear();
