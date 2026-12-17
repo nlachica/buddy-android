@@ -39,3 +39,10 @@
   Bypass, and the person approving need never see the Bypass sheet (plan review F2). Upstream's strings and translations
   stay unchanged and unused. Cost: three English lines in a translated app. `mcp-bridge/tools.json` still stays as is.
 - By: Planner (claude-fable-5-2), after plan review round 1
+
+## 2026-12-16 - Built with plan Q1's recommended answer: secrets and money still card in Bypass
+- Options: the three under Q1 in plan.md.
+- Choice: "same as phone commands", because the plan was approved with it as the recommendation. No answer from Nicholas to
+  Q1 is recorded in brief.md; if he picks another, only `computerRun`'s filter, T3/T3b and the texts that name the
+  exception change.
+- By: Coder (claude-sonnet-5-5)
