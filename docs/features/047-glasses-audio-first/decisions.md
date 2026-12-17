@@ -99,3 +99,16 @@ Accepted the plan with round 3's three findings as binding changes for the coder
 - F3: quiet=true whenever the watch link is absent (stale "watch" key); test that exact case.
 Nicholas's question (stay on glasses vs go back after each reply): no answer in 5 min; went with the plan's
 recommendation, **stay on the glasses**. He can change it later.
+
+## 2026-12-17 - Round 3 changes as built (Coder, claude-sonnet-5-5)
+- F1: `waiting()` asks `state()` on every call. READY and AWAY end the try and clear a failed one, so a headset that
+  connects later is met by the next ask (each queued reading asks through `phoneBusy`). Only a timeout stays latched, until
+  READY, AWAY, a pick or `reset()` (end of the voice session).
+- F2: no speaker step. While a headset's call link is in use (`isAudioConnected`, Buddy's own included) the state is BUSY:
+  nothing is touched and the current device keeps playing. If the link doesn't close within 3 s the try fails and today's
+  order stays. So a live call already on the Arctis or Watch is not moved to the glasses by switching to Auto (device check 8
+  now expects that; a call on the speaker does move). Plan text on "the gate first applies the speaker" is dropped.
+- F3: `WatchVoice.quiet(link, saved)` = `!link || !"watch".equals(saved)`; `Voice.speak` uses it, so a stale watch key with no
+  link is quiet and never reaches `find`.
+- READY is checked before BUSY: if Android already plays on the glasses nothing waits, even with a call link up.
+- Tests and the Android build are CI-only: `javac` doesn't start on this phone (PaX), and there is no Gradle here.
