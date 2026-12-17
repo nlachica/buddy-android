@@ -111,3 +111,12 @@
 - Choice: plan assumes Claude Code only (see above), because other agents miss nothing and all six chats that have run on the phone are Claude Code chats. Open until Nicholas or the orchestrator confirms it in the brief.
 - By: Planner (claude-fable-5-2), plan review round 4 F1
 
+
+## 2026-12-17 orchestrator: plan loop ended without APPROVE (round 3)
+
+- Round 3 F1 (on-demand loading only for Claude): decided, Claude only. Nicholas runs his chats on Claude Code; other
+  agents keep loading Composio and Tasker from the start, so nothing is missing for them, only the speed-up. Not
+  worth widening this change; recorded, not asked.
+- Round 3 F2 (a second question to a still-live Claude process without the servers): binding for the coder. The
+  load request must be honoured on every result of that process, not only the first; or, simpler, a glasses
+  question sent to a live process that was started without the servers restarts it with them when it asks. Test it.
