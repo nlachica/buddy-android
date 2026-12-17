@@ -52,3 +52,11 @@ F2: fixed in the round 2 commit. The poll and the click each remember the token 
 F3: not fixed by the Coder, still escalated (same as round 1 F4). Brief done-when 2 needs an MMAPP/1 server in Buddy's Linux; spike S1 showed a phone-served import is refused, so the only route is Desktop Studio (`glasses/README.md`, decisions.md "no MMAPP/1 install server"). Only Nicholas can accept that or name a phone-only route; the orchestrator needs to ask him and record the answer in `brief.md` and the acceptance test. No code change possible here.
 
 Run here: `node --test glasses/test/buddy.test.mjs` 19/19 pass. No Java changed, so JUnit not rerun. CI not run.
+
+## Round 3 - Code Reviewer (gpt-6.3-astra)
+
+F1 [blocker] Installation still requires a computer (round 2 F3) - `docs/features/039-glasses-app/brief.md:31,39–40` still requires an MMAPP/1 server in Buddy's Linux. `glasses/README.md:18–26` requires Desktop Studio, and `docs/features/039-glasses-app/plan.md:277–283` confirms the server and paired ZIP are absent. Workbench rejected the phone-served package during the spike. No acceptance of the computer requirement is recorded. -> The orchestrator should get Nicholas's decision. If he accepts Studio, record that clarification and update the import acceptance test. Otherwise, establish a supported phone-only import path and implement and test it before approval.
+
+Round 2 F1 and F2 are resolved. I reviewed `main...bd88ad7` and found no other blocker or major issue. All 19 Node tests and 79 focused JUnit tests passed. I built the package in a temporary directory with the pinned SDK cache, checked ZIP integrity and confirmed that the bundled SDK handled a saved token, drew both HUD fields and posted a single click through a simulated bridge. [CI 49964097224](https://github.com/nlachica/buddy-android/actions/runs/49964097224) passed both jobs, including F-Droid reproducibility. I did not test a fresh SDK download, Workbench import or the post-release hardware checks.
+
+VERDICT: REVISE
