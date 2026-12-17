@@ -25,7 +25,7 @@ import java.util.concurrent.Executors;
 /**
  * Minimal MCP server (Streamable HTTP, JSON responses only) bound to 127.0.0.1.
  * Also accepts POST /event from the helper in Buddy's Linux to stream Claude Code output to the bubble.
- * Every request must carry "Authorization: Bearer <token>".
+ * MCP requests carry "Authorization: Bearer <token>". Hi Memo checks its own key in GlassesLink.
  */
 final class McpServer {
     static final int PORT = 8765;
@@ -191,6 +191,7 @@ final class McpServer {
     void stop() {
         running = false;
         Glasses.forget();
+        GlassesLink.closeAll();
         try {
             if (socket != null) socket.close();
             if (tailnetSocket != null) tailnetSocket.close();
@@ -388,6 +389,10 @@ final class McpServer {
                 Glasses.Reply r = Glasses.handle(method, path, q >= 0 ? rawPath.substring(q + 1) : null, headers.get("authorization"),
                         headers.get("origin"), body, new Glasses.Real(BuddyApp.context()));
                 send(out, r.code, "application/json", r.body, r.headers);
+                return;
+            }
+            if (GlassesLink.takes(method, path, headers)) {
+                GlassesLink.phone().serve(s, in, out, path, q >= 0 ? rawPath.substring(q + 1) : null, headers, () -> known(s));
                 return;
             }
             // the browser coming back from Sign in with OpenRouter: no token (it's the browser), so OpenRouterAuth takes

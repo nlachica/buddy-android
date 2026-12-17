@@ -9,8 +9,10 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import org.json.JSONArray;
+import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -341,6 +343,90 @@ public class SettingsKeysTest {
         assertTrue(SettingsTool.linuxCaller("aaa", on));
         assertFalse(SettingsTool.linuxCaller("bbb", off));
         assertFalse(SettingsTool.linuxCaller("zzz", null));
+    }
+
+    @Test
+    public void glassesKeyIsGeneratedOnlyAfterApprovalAndNeverShown() throws Exception {
+        assertTrue(SettingsTool.keepsCard("glasses/key", false));
+        assertEquals("glasses/key", SettingsTool.find(null, "glasses/key").name);
+        String refused = new SettingsTool(null).call(new JSONObject().put("name", "glasses/key").put("key_file", "~/k"));
+        assertTrue(refused.startsWith("key_file goes with"));
+
+        List<String> calls = new ArrayList<>(), cards = new ArrayList<>();
+        String[] saved = {null}, clip = {null};
+        SettingsTool.Setting s = SettingsTool.glassesKey(() -> saved[0], key -> {
+            calls.add("copy");
+            clip[0] = key;
+        }, key -> {
+            calls.add("save");
+            saved[0] = key.isEmpty() ? null : key;
+        }, () -> calls.add("close"));
+        SettingsTool.Asker yes = card -> {
+            cards.add(card);
+            return YES;
+        };
+        assertTrue(s.read().startsWith("glasses/key = none"));
+        for (String v : Arrays.asList(KEY, " ", "NEW", "on")) {
+            String r = SettingsTool.change(s, v, CARD, yes, Runnable::run);
+            assertTrue(r.startsWith("Not changed:"));
+            assertFalse(r.contains(KEY));
+        }
+        assertTrue(cards.isEmpty());
+        assertEquals("Not changed. DENIED", SettingsTool.change(s, "new", CARD, c -> "DENIED", Runnable::run));
+        assertTrue(calls.isEmpty());
+        for (int i = 0; i < 2; i++) {
+            String old = saved[0];
+            String result = SettingsTool.change(s, "new", CARD, yes, Runnable::run);
+            assertEquals(Arrays.asList("copy", "save", "close"), calls);
+            calls.clear();
+            assertTrue(saved[0].matches("[0-9a-f]{48}"));
+            assertEquals(saved[0], clip[0]);
+            assertNotEquals(old, saved[0]);
+            assertTrue(s.read().startsWith("glasses/key = set"));
+            assertTrue(result.contains("Access Token (SSE)") && result.contains("Gateway WS URL") && result.contains("SSE Chat URL"));
+            for (String out : Arrays.asList(result, s.read(), cards.get(i))) {
+                assertFalse(out.contains(saved[0]));
+                if (old != null) assertFalse(out.contains(old));
+            }
+        }
+        String removed = SettingsTool.change(s, "", CARD, yes, Runnable::run);
+        assertEquals(Arrays.asList("save", "close"), calls);
+        assertEquals(null, saved[0]);
+        assertTrue(s.read().startsWith("glasses/key = none"));
+        assertFalse(removed.contains(clip[0]) || cards.get(2).contains(clip[0]));
+    }
+
+    @Test
+    public void glassesKeyChangedDuringApprovalCannotBeOverwritten() throws Exception {
+        String[] saved = {KEY};
+        SettingsTool.Setting s = SettingsTool.glassesKey(() -> saved[0],
+                key -> { throw new AssertionError("copied"); }, key -> { throw new AssertionError("saved"); },
+                () -> { throw new AssertionError("closed"); });
+        String result = SettingsTool.change(s, "new", CARD, card -> {
+            saved[0] = KEY + "2";
+            return YES;
+        }, Runnable::run);
+        assertTrue(result.contains("changed while the card was open (now: set)"));
+        assertFalse(result.contains(KEY));
+    }
+
+    @Test
+    public void glassesKeyFailureLeavesTheOldKeyAndSocketsAlone() throws Exception {
+        for (boolean copyFails : new boolean[]{true, false}) {
+            String[] saved = {KEY}, clip = {null};
+            SettingsTool.Setting s = SettingsTool.glassesKey(() -> saved[0], key -> {
+                clip[0] = key;
+                if (copyFails) throw new IllegalStateException(key);
+            }, key -> {
+                if (copyFails) throw new AssertionError("saved after a failed copy");
+                throw new Exception(key);
+            }, () -> { throw new AssertionError("closed after failure"); });
+            String r = SettingsTool.change(s, "new", CARD, card -> YES, Runnable::run);
+            assertTrue(r.startsWith("Not changed: Couldn't " + (copyFails ? "copy" : "save")));
+            assertTrue(r.contains(copyFails ? "open connections still work" : "copied key won't work"));
+            assertFalse(r.contains(clip[0]) || r.contains(KEY));
+            assertEquals(KEY, saved[0]);
+        }
     }
 
     @Test

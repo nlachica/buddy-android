@@ -75,3 +75,8 @@
 - Options: duplicate body parsing and HTTP errors in GlassesLink, or give the existing helpers package access.
 - Choice: reuse readBody, TooLarge, send and gone. This keeps chunked requests and body limits consistent. While waiting for an HTTP answer, check for a hang-up once a second so a silent non-streaming client can also trigger the phone notification.
 - By: Coder (gpt-6.3-astra)
+
+## 2026-12-16 - Check for a replaced key while the approval card is open
+- Options: compare only set or none, or compare the key digest as other key settings do.
+- Choice: use SettingsTool.digest for the snapshot and show only set or none. A second approval cannot overwrite a key that changed while the first card was open.
+- By: Coder (gpt-6.3-astra)
