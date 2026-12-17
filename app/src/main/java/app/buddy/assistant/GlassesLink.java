@@ -268,12 +268,12 @@ final class GlassesLink {
         int min = p.optInt("minProtocol", 4), max = p.optInt("maxProtocol", 4);
         String role = p.optString("role", "operator");
         boolean valid = matches(secret, auth.optString("token"));
-        boolean protocol = min <= 4 && max >= 4;
+        int version = max >= 4 && min <= 4 ? 4 : max >= 3 && min <= 3 ? 3 : 0; // highest of 4, 3 inside the range
         log.accept("connect token=" + auth.has("token") + " deviceToken=" + auth.has("deviceToken")
                 + " password=" + auth.has("password") + " device=" + p.has("device")
                 + " role=" + ("operator".equals(role) || "node".equals(role) ? role : "other")
-                + " range=" + min + "-" + max + (!valid ? " refused token" : !protocol ? " refused protocol" : " accepted"));
-        if (!valid || !protocol) {
+                + " range=" + min + "-" + max + (!valid ? " refused token" : version == 0 ? " refused protocol" : " accepted"));
+        if (!valid || version == 0) {
             refuse(c, id, !valid ? "unauthorized" : "protocol mismatch");
             c.send(WebSocket.close(valid ? 1002 : 1008));
             return false;
@@ -282,7 +282,7 @@ final class GlassesLink {
         JSONObject defaults = obj("defaultAgentId", "main", "mainKey", "main", "mainSessionKey", "agent:main:main");
         JSONObject snapshot = obj("presence", new JSONArray(), "health", obj(), "uptimeMs", elapsed(START),
                 "stateVersion", obj("presence", 0, "health", 0), "sessionDefaults", defaults);
-        c.send(response(id, true, obj("type", "hello-ok", "protocol", 4,
+        c.send(response(id, true, obj("type", "hello-ok", "protocol", version,
                 "server", obj("version", BuildInfo.VERSION, "connId", UUID.randomUUID().toString()),
                 "features", obj("methods", new JSONArray().put("health").put("chat.send"),
                         "events", new JSONArray().put("connect.challenge").put("chat").put("tick")),
