@@ -43,3 +43,25 @@
 - Options: glasses first always; glasses first only under Auto, or while the picked device is away.
 - Choice: the second. The brief asks for Auto's list, and 016 makes an away pick behave as Auto.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - Make the glasses the phone's active headset (replaces "Auto resolves to the glasses' call device")
+- Options: resolve Auto to the glasses' call device; a short `startVoiceRecognition(glasses)` and stop, then today's Auto;
+  `MediaRouter2` with the extra `BLUETOOTH_SCAN` permission; switching as soon as a headset connects.
+- Choice: the short voice recognition. On Nicholas's phone, with the Arctis active, Android doesn't list the glasses to apps
+  at all, so the first option can't work (plan review round 1, F1). The call is public and already used in `HeadsetMic`; AOSP
+  16 keeps the device active afterwards and moves media to it. Not yet proven on this phone.
+- This also drops three earlier decisions: "Read aloud keeps the media link when Android already plays on the glasses"
+  (it now always uses it), "A failed glasses link puts Auto back on today's order for 5 minutes" (now one 3 s try per voice
+  session, F3), and the 5 s hold (now 3 s).
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - Readings wait for the switch in both builds
+- Options: only with the watch link (github build); both, through the existing quiet queue.
+- Choice: both. The brief has no exception for F-Droid, and it is one condition in `Voice.speak` (F2). Readings that don't
+  wait for the glasses keep today's path.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - The glasses stay the active headset after Buddy's voice (assumed, ask Nicholas)
+- Options: stay; switch back to the previous headset after each voice session.
+- Choice: stay, as the plan's assumption, because it is simplest and avoids two switches per reply. Music and calls move too.
+- By: Planner (claude-fable-5-2), pending Nicholas
