@@ -21,3 +21,10 @@ F2: accepted - Traced the idle switch through reset, refresh, per-agent catalogu
 F3: accepted - Kept the red/green JVM regression and CI as gates. Reduced device verification to two short smoke checks, pending in `verify.md` if unavailable.
 
 F4: accepted - Confined changes to display and picker call sites plus the regression test. No changes to `ChatHub`, `Sessions`, `SettingsTool`, `Lite`, `ChatUsage` or features 039/043.
+
+## Round 2 - Plan Reviewer (claude-sonnet-5-5)
+Checked against code: `Models.effective/efforts/chip/shownModel` all read `s.backend`/`s.model` (Models.java:296, 365, 434, 449); `switchLater(ses, backend, model)` exists with the null-vs-"" semantics the plan relies on (ChatHub.java:1099-1106). A display-only session fed through those readers is a sound, small fix, and round 1's F1/F2/F4 are resolved.
+F1 [minor] Display session must copy every field the readers use - `shownModel`/`efforts` also read `actualModel`, `effort`, `Lite` preference and `Auto.applies(session)` (chip). The plan lists these; make the helper's unit test also assert `Auto.applies` is false for the display session, and that the helper never leaks into `sessions.save`/hub calls (grep-check in verify). -> Add to test plan item 3.
+F2 [minor] JVM test risk - `shownModel` calls `label`/`BuddyApp.str` on some branches; the plan already restricts to plain IDs absent from fixtures. If `label()` touches Android resources, the red assertion may crash instead of failing on the value. -> Confirm in the red run that the failure is the assertion (`claude-old` vs `codex-new`), not an exception; the plan says to record it, keep that.
+F3 [minor] Surface count (ChatActivity, Bubble, MainActivity, TeamUi, WebDevices, index.html) is still wide for a bug fix, but each edit is a reader swap and the non-goals are respected. Accept; keep the Coder to reader swaps only, and drop any surface where the swap is not a one-liner, noting it in decisions.md.
+VERDICT: APPROVE
