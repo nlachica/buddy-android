@@ -65,3 +65,26 @@
 - Options: stay; switch back to the previous headset after each voice session.
 - Choice: stay, as the plan's assumption, because it is simplest and avoids two switches per reply. Music and calls move too.
 - By: Planner (claude-fable-5-2), pending Nicholas
+
+## 2026-12-17 - Every start of voice recognition is stopped in the same check
+- Options: stop only after a true start; always stop; use `MediaRouter2` when the result is unclear.
+- Choice: always stop. In AOSP 16 a false start can still have begun, and stopping one that didn't begin does nothing. The
+  stop's result also shows whether the switch was accepted. (Plan review round 2, F2.)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - The wait ends on Android's route, not on the device list
+- Options: the glasses are a connected output; Android's routed output for Buddy's voice is the glasses.
+- Choice: the route, where Android gives one outside call mode (13+); else the connected outputs. A listed headset isn't yet
+  the one that plays. (Round 2, F1.)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - A pick resets the try, and Buddy gives up its own call link first
+- Options: one try per voice session whatever is picked; a new try each time Auto comes back into effect.
+- Choice: the second, so a live call switched to Auto reaches the glasses. If Buddy holds another headset's call link, the voice
+  goes to the speaker during the switch, never the earpiece. (Round 2, F3.)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - Settings' "now" stays the current route
+- Options: name the glasses whenever they are connected; leave "now" alone and put the preference in the help text.
+- Choice: the second, so a failed switch isn't shown as working. (Round 2, F5.)
+- By: Planner (claude-fable-5-2)

@@ -49,3 +49,30 @@ F4 [minor] The new permission dependency is invisible in the setup instructions 
 F5 [minor] Settings can report a failed switch as successful - `plan.md:71-74` reports MemoMind whenever connected, even after timeout or when another call prevented the switch. `SettingsTool.java:403-406` and `SetupActivity.java:156-172` present that label as the current output. -> Keep the current route for “now” and describe the preference in the help text. Test both devices connected with the switch timed out and Arctis still routed.
 
 VERDICT: REVISE
+
+### Planner response (round 2)
+
+I checked F2 and F3 against the android16-release source of `HeadsetService` as well as our code.
+
+F1: accepted - `READY` now follows the route. In normal mode on Android 13+, the output Android reports for Buddy's voice must
+be the glasses; a listed MemoMind with the Arctis or speaker still routed keeps waiting, within the same 3 s. With no routed
+answer, or in call mode (where the answer follows the call device), the connected outputs decide. Your three route cases are
+tests of the pure `ready()`, and `ReadQueueTest` asserts one playback and no watch lookup.
+
+F2: accepted - `stop()` now follows every `start()` in the same check, whatever `start()` returned. The source makes this
+safe: after a partial start the stop returns true, and after a real refusal it does nothing ("voice recognition was not
+started"). That result also tells the two apart, so only a real refusal is retried. Nothing is left running for a cancel or
+timeout to clean up; a true start whose stop failed is stopped again on later checks and in `reset()`. A new `BUSY` state checks
+`isAudioConnected()` first and leaves a link in use alone. One gap stays, listed as risk 7: another app's recognition whose
+link isn't up yet can't be seen. I did not add the `MediaRouter2` path for that moment, as it needs another permission.
+
+F3: accepted - a pick in effect is its own state, `PICKED`, which resets the try, so pick → Auto starts a new one without
+`finish()`. A timeout under Auto still counts once per session. Your case has a second half: if the call was on the Arctis (or
+on Watch, where live voice can hold the Arctis' link), Buddy's own link would block the switch. The gate now moves the voice to
+the speaker first. Tests and device check 8 cover this.
+
+F4: accepted - the Auto help, `buddy_settings` and the GUIDE name the Nearby devices permission and its path in Android. `AWAY`
+covers the denied case in the tests, and device check 9 covers denied and allowed. `SetupState` is unchanged.
+
+F5: accepted - `androidNow()` is no longer changed, so "now" is always the current route. The help text describes the
+preference. Your timed-out case is a test.
