@@ -20,3 +20,15 @@ F7 [nit] Duplicate query parsing - `app/src/main/java/app/buddy/assistant/Glasse
 Checked `main...f915ef1`. All 11 Node tests and 77 focused JUnit tests passed locally using the existing Java 17 harness. [Build 49959198784](https://github.com/nlachica/buddy-android/actions/runs/49959198784) passed both jobs, including F-Droid reproducibility. The existing package passed ZIP integrity checks. I verified remote routing, bind/stop revocation calls, the voice-card guard and `sendTalk(text, true)` in source. I did not rebuild the package or run the post-release device checks.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+
+F1: fixed in 146aa71. `sdkStore` in `buddy.js` unwraps `{value}` (missing key gives null); `plugin.js` uses it. Node tests: a reload with a saved token sends `Bearer saved`, a first launch with `{value: null}` asks to pair.
+F2: fixed in 146aa71. `pair()` no longer calls `forget()` first. The candidate token is made after the card, then the generation, switch and token replacement happen inside `lock` (`forget()` now takes the same lock), and the replacement wakes old polls. Tests: denied replacement keeps the pairing, revocation during approval gives no token, rotation (existing). GUIDE says the origin only filters and a denied request leaves the token.
+F3: fixed in 146aa71. `says` caches the message only after a successful draw. Node test: an identical "off" answer redraws after three failed writes.
+F4: not fixed by the Coder, escalated. Brief done-when 2 (a server in Buddy's Linux over MMAPP/1) can't be met: spike S1 (decisions.md, 2026-12-16 spike results) showed phone-served import is refused ("only accessible to its developer"), and the plan says no other design (`## Coder blocker` in plan.md). Nicholas needs to decide through the orchestrator: accept Desktop Studio as the install route (then the brief's done-when 2 and the acceptance test change; `glasses/README.md` has the steps), or name a phone-only route. Not approvable until that is recorded.
+F5: fixed in 146aa71. When the talk turn starts, the log (tag `BuddyGlasses`) gets screen on and locked; 1.5 s later, if the turn is still open, recordings listed and how many `isClientSilenced`; an empty list or an exception reads "sample unavailable", not "silenced=0". No words. Android-only code: compiled, not run here (device check, verify step 3).
+F6: fixed in 146aa71. `SettingsCoverageTest` asserts the glasses switch reads `off` on fresh preferences; `thePairingCardIsRecognisedByItsText` sets the card text (`cardText` is now package-private) and checks the real text is true, a payment card text and null false.
+F7: fixed in 146aa71. `WebDevices.param` is package-private and `Glasses` uses it (its own copy is gone; a missing `v` is null, which never equals a view's `v`).
+
+Run here: `node --test glasses/test/buddy.test.mjs` 14/14 pass; JUnit `GlassesTest` + `SettingsCoverageTest` 79/79 pass (javac harness, no Gradle). CI not run.
