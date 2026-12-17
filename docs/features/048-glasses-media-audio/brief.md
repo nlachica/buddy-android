@@ -52,3 +52,11 @@ device = Auto while MemoMind glasses are connected) play **on the glasses**, nev
 
 ## Clarifications
 <!-- Nicholas's later answers, dated, appended -->
+
+- 2026-12-17 (Nicholas): "Even in call mode it should've just used the glasses for audio and mic tho". So the
+  call path is also acceptable, and wanted for the mic: when Buddy is in communication mode with the glasses
+  connected, the communication device must be the glasses' Handsfree/SCO (voice and mic on the glasses), never the
+  earpiece. Research why getAvailableCommunicationDevices didn't list the glasses (nor the Watch's Handsfree) even
+  with BLUETOOTH_CONNECT granted, and how to get the glasses' SCO device (e.g. it appears only once HFP is the
+  active headset or SCO is up; TYPE_BLUETOOTH_SCO in getDevices outputs). Pick whichever path (media A2DP or the
+  glasses' call link) reliably puts the reply in the glasses; the mic on the glasses is a plus.
