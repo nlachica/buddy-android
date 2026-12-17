@@ -24,3 +24,9 @@ F3: accepted - each check now needs the unfiltered system log plus `dumpsys audi
 by pid/uid and shown on the glasses' media link from start to stop. Missing route evidence is inconclusive. Watch on and Watch off
 each get their own log.
 F4: accepted - the `onRequestPermissionsResult` callback is gone; `onResume` already redraws the page. Device check 6 covers deny and allow.
+
+## Round 2 - Plan Reviewer (gpt-6.3-astra)
+F1 [minor] An existing wait can still open SCO during speech - The guard in plan.md:82-84 only runs when `since == 0`. A poll can start a BUSY wait while phone TTS warms up, then see OTHER after speech starts and call `port.start()` for the first time (Voice.java:1101-1117,1150-1157, GlassesAudio.java:93-104). This needs a route change during delayed TTS startup and could interrupt that reading. -> Also guard the actual `port.start()` call with `!port.speaking()`, keeping stop retries and timeout handling. Test BUSY while silent, then OTHER while speaking.
+F2 [minor] Five seconds measures one headset attempt - Plan.md:90-93,183-185 treats it as a bound on audible earpiece time. The glasses wait can defer `live()` before the clock starts, a new apply resets it, and the speaker still needs confirmation (AudioRoute.java:310-312,464-470,535-542, CodexLive.java:775-778). -> Keep the existing fallback decision, describe the five seconds as grace per request, and measure any exposure from first audible output through the actual route change in check 3.
+F3 [minor] The pass criteria conflict across device checks - Plan.md:147-154 requires a player on the glasses' media link for every check. Check 3 requires SCO and check 6 has no playback (plan.md:161-167). -> Apply the A2DP requirement to reply playback only. For live voice verify the recording input and playback output separately on the glasses, and use the permission and UI state for check 6.
+VERDICT: APPROVE
