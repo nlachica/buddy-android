@@ -55,3 +55,18 @@
 - Options: always `in_flight`; run again; move a running turn's replies to the asking connection and replay the final of a finished one.
 - Choice: the last, because after a lost connection `in_flight` for a finished turn would leave the app waiting for nothing.
 - By: Planner (claude-fable-5-2), after plan review round 1 (F6)
+
+## 2026-12-16 - Protocol 4 or a refusal
+- Options: clamp to the client's range; 4 only; 4 plus OpenClaw's exceptions for version 3.
+- Choice: 4 only, because Buddy's frames are version 4 and a clamped answer would claim otherwise. The log shows the offered range, so version 3 can be added if the app needs it.
+- By: Planner (claude-fable-5-2), after plan review round 2 (F2)
+
+## 2026-12-16 - A client that doesn't read is closed, from a timer thread
+- Options: an unbounded queue; wait for room; drop frames; a capped queue that closes on overflow.
+- Choice: the last, at 256 frames and 1 MB, because waiting would block the main thread and dropped frames would garble the answer. The close and the 30 s deadline run on one timer thread, since the writer may be the one that is stuck.
+- By: Planner (claude-fable-5-2), after plan review round 2 (F1)
+
+## 2026-12-16 - A request that Auto queued ends the glasses' turn
+- Options: keep the turn open until an agent is free; say it is queued and end.
+- Choice: the last, because the wait can last hours. The later run and its notification are ChatHub's, as for any chat.
+- By: Planner (claude-fable-5-2), after plan review round 2 (F3)

@@ -48,3 +48,23 @@ F2 [minor] Clamping can claim an unsupported protocol - Plan.md:95-96 would answ
 F3 [minor] A queued Auto request can sound finished - If the Glasses chat uses Auto and all routes are busy or at their limits, ChatHub.java:817-834,1284-1299 queues the request, calls changed() and returns success with running false. The end check in plan.md:107-115 can miss that change or report no reply even though the command may run later. -> After a successful send, check for !running and autoWaitAt != 0 before taking the wake lock or setting watch. Tell the glasses the request is queued and leave notification to Buddy. Cover this case alongside T6.
 F4 [minor] The wire record omits the SSE message layout - Brief.md:29-31 asks about system and user messages and conversation identity. Even if P3 uses HTTP, plan.md:132-139,209-210 records only path, auth and streaming for the POST. -> For an authenticated POST record fixed flags for system/user roles, string versus parts, and presence of user or session identifiers. Keep values out of logs and mark SSE unobserved if only WS is used.
 VERDICT: REVISE
+
+### Planner response (round 2)
+
+F1: accepted - a queue holds at most 256 frames and 1 MB; what doesn't fit closes the connection, and putting a frame in
+never waits. That close and the 30 s deadline run on a timer thread of their own, so a stuck writer can't hold them up and
+the main thread does neither. T2 has the stalled writer before `connect` (deadline and overflow) and after it, and a
+real client that never reads; each checks that both threads end (Design 3 and 4).
+
+F2: accepted - Buddy answers 4 if the offered range includes it, otherwise "protocol mismatch" and close 1002, as
+OpenClaw does. No version 3 exceptions until the app is seen to need them; the log has the range. T2 has the disjoint
+ranges, and P2 now passes on an accepted `connect`.
+
+F3: accepted - after a successful send the turn checks `running` and `autoWaitAt` before the wake lock and `watch`; a
+queued request is said to be queued and the reply ends. The same check is made when a run ends, since Auto can also
+start to wait after a run hit its limit (`ChatHub.java:1366`): `watch` is cleared then and `notifyEnded` isn't called. How
+a turn ends is a pure function, covered in T6 (Design 4 and 5).
+
+F4: accepted - an authenticated POST that parsed logs the number of messages and fixed flags: system and user roles,
+string or parts, a `user` field, a session header. Never values; T3 checks that. The wire record has the layout as an
+unknown and says "SSE unobserved" if only the WebSocket was used.

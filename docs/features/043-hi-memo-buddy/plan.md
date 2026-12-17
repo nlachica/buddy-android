@@ -44,7 +44,7 @@ S→C {"type":"res","id":"1","ok":true,"payload":{"type":"hello-ok","protocol":4
      "snapshot":{"presence":[],"health":{},"stateVersion":{"presence":0,"health":0},"uptimeMs":n,
        "sessionDefaults":{"defaultAgentId":"main","mainKey":"main","mainSessionKey":"agent:main:main"}},
      "auth":{"role":<asked>,"scopes":<asked>},
-     "policy":{"maxPayload":1048576,"maxBufferedBytes":4194304,"tickIntervalMs":30000}}}
+     "policy":{"maxPayload":1048576,"maxBufferedBytes":1048576,"tickIntervalMs":30000}}}
 C→S {"type":"req","id":"2","method":"chat.send","params":{"sessionKey":k,"message":"…","idempotencyKey":r}}
 S→C {"type":"res","id":"2","ok":true,"payload":{"runId":r,"status":"started"}}
 S→C {"type":"event","event":"chat","payload":{"runId":r,"sessionKey":k,"seq":1,"state":"delta","deltaText":"It's 5.",
@@ -54,7 +54,8 @@ S→C … "state":"final" with the whole text in "message"
 
 **Unknown until P2 and P3 show it** (each goes into `verify.md` from the log lines): which transport carries a glasses
 turn; where the app puts the token; the roles and protocol range it asks for; whether it calls methods beyond the
-three; whether it shows and speaks deltas or only the final; how long it waits for an answer.
+three; the layout of its POST, if it sends one (system and user roles, string or parts, what identifies the
+conversation); whether it shows and speaks deltas or only the final; how long it waits for an answer.
 
 ## Design
 **One hook in `McpServer`, two new files, one setting.**
@@ -84,16 +85,25 @@ GlassesLink: transport (WS gateway | SSE) ──ask(text, Reply)──► main t
    hash, masked client frames, fragments, ping/pong/close, a size limit (64 KB before connect, 1 MB after), text only.
    No extensions are accepted, so the client doesn't compress. No library: the repo has none and needs about 120 lines.
    *Timeouts:* the socket comes with `handle`'s 30 s read timeout, which would end a quiet connection. It stays until
-   `connect` is accepted, and the writer thread closes a connection that hasn't got that far 30 s after the upgrade,
-   however slowly it sends. Then `setSoTimeout(0)`: both ends are on this phone, so a client that dies closes the socket.
+   `connect` is accepted, and a connection that hasn't got that far 30 s after the upgrade is closed, however slowly it
+   sends and whatever its writer is doing (the deadline in 4). Then
+   `setSoTimeout(0)`: both ends are on this phone, so a client that dies closes the socket.
 4. **`GlassesLink.java`**: the protocol and the turn.
    - *Writing.* Each request or connection has a queue; one thread takes from it with a timeout and writes (no socket
      writes on the main thread). On a timeout it writes the keep-alive: `: ping` every 10 s on SSE, a `tick` event every
      30 s on WS. For WS the request thread reads and a second thread writes; for SSE the request thread writes. A failed
      write marks the reply as gone and closes the socket, which also ends the waiting reader.
+   - *A client that doesn't read.* A queue holds at most 256 frames and 1 MB. Putting one in never waits: what doesn't
+     fit closes the connection. That close and the 30 s deadline for `connect` run on one daemon timer thread of
+     `GlassesLink` (a `ScheduledExecutorService`), so neither needs the writer, which may be stuck in a write, or the main
+     thread. The close ends a stuck write and the reader's read; the reader, on its way out, interrupts a writer that
+     waits for the queue, so both threads end at once.
    - *Gateway methods.* `connect` (any role: the app may open a node connection too, which just stays open), `health`
-     → `{"ok":true}`, `chat.send`. Anything else: `ok:false`, `INVALID_REQUEST`, "unknown method". `protocol` is 4
-     clamped to the client's min/max. An `idempotencyKey` among the last 20 runs nothing again. Its turn still on:
+     → `{"ok":true}`, `chat.send`. Anything else: `ok:false`, `INVALID_REQUEST`, "unknown method". Buddy
+     speaks protocol 4 only: if the client's min to max includes it (or they are missing), `protocol` is 4; otherwise
+     `ok:false`, `INVALID_REQUEST`, "protocol mismatch" with `details.code` `PROTOCOL_MISMATCH`, and close 1002, as
+     OpenClaw does (`message-handler-CzwI6JjW.js:1011-1031`). Its exceptions for version 3 come only if the app turns
+     out to need them. An `idempotencyKey` among the last 20 runs nothing again. Its turn still on:
      `status:"in_flight"`, and the replies move to the connection that asked. Its turn over: `status:"ok"` as in OpenClaw
      (`chat-pg-BxhF6.js:3845`), then a `final` with the text that turn ended with, the 2 min hand-over words included.
    - *Bad input.* A body or frame that doesn't parse gets a fixed answer (400; on WS `INVALID_REQUEST` and close 1008).
@@ -105,7 +115,10 @@ GlassesLink: transport (WS gateway | SSE) ──ask(text, Reply)──► main t
      approvals, model and tools Nicholas sets on it stay. It is an ordinary chat in every other way, its **Linux tools**
      switch included: it starts as Nicholas's new chats do (off unless he changed that), and Buddy doesn't turn it on.
    - *The turn* (main thread, at most one). `hub.send(ses, text)`; a chat already working takes it as a note
-     (`ChatHub.java:754`), and the new request takes over the replies, the old one is ended with what it had. Then
+     (`ChatHub.java:754`), and the new request takes over the replies, the old one is ended with what it had.
+     If the chat isn't running after a successful send, the turn ends there, with no wake lock and no `watch`: a chat on
+     Auto whose agents are all busy or at their limits has only queued the request (`autoWaitAt != 0`,
+     `ChatHub.java:817-834`), see "Queued" in 5. Otherwise
      `ses.watch = true` (no read-aloud and no end notification by ChatHub, `ChatHub.java:2923,3031`), a partial wake lock
      for at most 15 min as `WatchLink.holdWake`. Every BUDDY or ERROR message of the chat is sent as it comes, through
      `Voice.spoken`, cut at 3000 characters as for the watch. The end is seen as in `WatchLink.endCheck`: one main-thread
@@ -121,8 +134,12 @@ GlassesLink: transport (WS gateway | SSE) ──ask(text, Reply)──► main t
    - at the run's end, if it took over **20 s**, was handed over like that, or the reply's client has gone:
      `KeepAwake.notifyEnded`, so the answer is on the phone even if the app had stopped waiting (its own timeout is not
      known). A hang-up never stops the run.
+   - **Queued** (the chat isn't running and `autoWaitAt != 0`, right after the send or when a run ended on a limit):
+     "Every agent is busy or at its limit. Your request is queued in the Glasses chat.", and the reply ends. `watch` is
+     cleared and there is no `notifyEnded`: ChatHub tells of the wait and of the later run as for any chat.
 
-   Which phrase is due is a pure function of the elapsed time and flags, so it is tested without a phone.
+   Which phrase is due, and how a turn ends (goes on, queued, answered, no reply), are pure functions of the elapsed time
+   and flags, so they are tested without a phone.
 6. **Setting `glasses/key`** (`SettingsTool`). `new` makes a key, puts it on the phone's clipboard marked sensitive, then
    saves it, then closes open connections. In that order a failed copy changes nothing: the old key and its connections
    go on, and the answer says so. If the save fails, it says the old key still holds and the copied one doesn't work.
@@ -132,9 +149,11 @@ GlassesLink: transport (WS gateway | SSE) ──ask(text, Reply)──► main t
 7. **Log lines** (tag `BuddyGlasses`), because the app's real traffic is first seen after the release. Fixed words, yes/no
    flags, numbers and times only:
    - a POST: the expected path or "other path", `Authorization` as bearer, other or none, a token in the query or not,
-     streaming asked or not;
+     streaming asked or not. Once its token is accepted and the body parsed, also: how many messages, a `system` one
+     or not, a `user` one or not, the last user content as string, parts or other, a `user` field or not, an
+     `x-openclaw-session-key` header or not;
    - a `connect`: which of `token`, `deviceToken` and `password` are in `auth`, a `device` or not, role operator, node or
-     other, the protocol range and the version answered, accepted or refused;
+     other, the protocol range, accepted or refused and why (token, protocol);
    - a `chat.send`: which of `sessionKey`, `message` and `idempotencyKey` it has, new or repeated;
    - the first text, the end and a hang-up, with the milliseconds since the request; bad input as "bad JSON, <n> bytes".
 
@@ -157,12 +176,12 @@ Alternatives, one line each:
 ## Steps
 1. **WebSocket codec.** New `app/src/main/java/app/buddy/assistant/WebSocket.java` and
    `app/src/test/java/app/buddy/assistant/WebSocketTest.java`.
-2. **Protocol.** New `GlassesLink.java` with `takes`, `serve`, the gateway and SSE transports, the writer queue, the log lines
-   and the set of open sockets with `closeAll`. Two small interfaces: `Reply {text, end, gone}` and
+2. **Protocol.** New `GlassesLink.java` with `takes`, `serve`, the gateway and SSE transports, the capped writer queue, the
+   timer, the log lines and the set of open sockets with `closeAll`. Two small interfaces: `Reply {text, end, gone}` and
    `Asker {ask(String, Reply)}`; the key is a `Supplier<String>`, the log a `Consumer<String>`. New
    `GlassesLinkTest.java` over real loopback sockets with a fake `Asker`.
 3. **The turn.** In `GlassesLink.java`: the production `Asker` (chat, listener, timer, wake lock, notification) and the pure
-   phrase function with its tests. `Prefs.java`: `glassesChat` get/set. `Sessions.java`: the comment of `watch` names the
+   phrase and end functions with their tests. `Prefs.java`: `glassesChat` get/set. `Sessions.java`: the comment of `watch` names the
    glasses too. `res/values/strings.xml`: chat name and the phrases (English only, as 032-042).
 4. **Hook and setting.** `McpServer.java`: the call in `handle`, `GlassesLink.closeAll()` in `stop()`.
    `SettingsTool.java`: `glasses/key` in `find`, a line in `listing`, a clause in the tool description.
@@ -184,10 +203,10 @@ JVM tests run in CI (`testGithubDebugUnitTest`); there is no JVM on the phone.
 | Done-when | Proof |
 |---|---|
 | Frames are right | **T1** `WebSocketTest`: RFC 6455's accept example; masked text with 7, 16 and 64-bit lengths; a message in fragments with a ping between them; ping answered; close answered; unmasked, reserved-bit and oversized frames close the connection; UTF-8 both ways. |
-| The app gets Buddy's answer | **T2** `GlassesLinkTest`, WS: challenge first; connect → hello-ok with every required field; chat.send → ack with the idempotency key as runId, deltas whose `message` is the text so far, one final; unknown method refused; protocol clamped; two connections at once. **Quiet connection:** the socket starts with a 200 ms read timeout, the client connects, says nothing for 1 s, then sends and gets its final on the same connection; one that never sends `connect`, and one that drips bytes, are closed at the deadline (a short one in the test). **Repeated key:** during the turn from a second connection → `in_flight` and the final arrives there; after the end, from a new connection → `ok` and the same final; the `Asker` is called once. A failed write ends the reader. **T3** SSE: chunks in order, `[DONE]`, `text/event-stream`; not streaming → one JSON; content as string and as parts; 400 without a user message, 413 over 1 MB. |
+| The app gets Buddy's answer | **T2** `GlassesLinkTest`, WS: challenge first; connect → hello-ok with every required field; chat.send → ack with the idempotency key as runId, deltas whose `message` is the text so far, one final; unknown method refused; offers of 3-4, 4-4 and 4-5 → 4, of 5-6 and 3-3 → "protocol mismatch" and closed; two connections at once. **Quiet connection:** the socket starts with a 200 ms read timeout, the client connects, says nothing for 1 s, then sends and gets its final on the same connection; one that never sends `connect`, and one that drips bytes, are closed at the deadline (a short one in the test). **Stalled writer:** with an output whose write blocks until the socket is closed, one ping before `connect` blocks the writer: the deadline still closes the socket and both threads end; more pings than the queue holds close it before the deadline; the same after `connect`, where `Reply.text` returns at once while the writer is stuck and the overflow closes the socket. Once over a real socket: a client that sends pings and never reads is closed, and both threads end. **Repeated key:** during the turn from a second connection → `in_flight` and the final arrives there; after the end, from a new connection → `ok` and the same final; the `Asker` is called once. A failed write ends the reader. **T3** SSE: chunks in order, `[DONE]`, `text/event-stream`; not streaming → one JSON; content as string and as parts; 400 without a user message, 413 over 1 MB; the log line has the right flags with and without a system message, a `user` field and a session header, and none of their values. |
 | Unauthenticated requests refused | **T4**: no key saved, no header, wrong token → 401 on the POST, and on the upgrade when no key is saved; the `Asker` never called; wrong `auth.token`, or a first frame that isn't `connect` → refused and closed; Buddy's own token and a run token refused; `closeAll` ends an open connection. **Bad input:** a cut-off `connect` frame holding a marker as its token, a cut-off `chat.send` and POST body holding a marker as speech, a bad `Content-Length`: `serve` returns without throwing (so McpServer's own log line never runs), the answer is the fixed one, and the log is exactly the fixed line (the test JVM's JSON errors differ from Android's, so comparing the line is what proves it). An unknown method is logged by name after connect; one with spaces or 48 characters as "?". No test log or answer holds the token. `takes` is false for `/mcp`, `/event`, `/llm/…/chat/completions` and `/mcpx/…/chat/completions`. |
 | Token via buddy_settings, stored like other keys | **T5** `SettingsKeysTest`: `new` stores 48 hex characters, replaces an old key, calls copy, save and close in that order; a copy that throws leaves the old key saved and the connections open, and says so; a save that throws too, with its own words; `""` removes; anything else and a key_file refused; the card, the read and the result never hold the key; `keepsCard("glasses/key")`. |
-| Long runs, cards | **T6**: the phrase function at 5/6/119/120 s, with and without text said, a card that comes, stays, goes and comes again; the notification rule at 20 s, handed over, client gone. |
+| Long runs, cards | **T6**: the phrase function at 5/6/119/120 s, with and without text said, a card that comes, stays, goes and comes again; the notification rule at 20 s, handed over, client gone; the end function: running → goes on; not running with `autoWaitAt` set, right after the send and after a run → queued, no end notification, whatever was said before; not running without it → answered or no reply. |
 | CI green | `build.yml` on the PR: unit tests, GitHub and F-Droid APKs, the no-Google-code and reproducibility checks. |
 
 After the release, on the phone. P1-P2 need only the phone, P3-P9 Nicholas with the glasses on; until done they are
@@ -197,7 +216,7 @@ MemoMind app for P2-P8.
 | | Check | Pass |
 |---|---|---|
 | P1 | From Buddy's Linux: `curl` POST without a token, and with a wrong one; the same on the Tailscale address | 401, 401; not served |
-| P2 | Key made and pasted, "Test Connection" in OpenClaw Config | "Handshake succeeded", with the version Buddy's log says it answered |
+| P2 | Key made and pasted, "Test Connection" in OpenClaw Config | "Handshake succeeded", and Buddy's log has the `connect` as accepted, with the range the app offered |
 | P3 | Enable OpenClaw on, phone locked, screen off 5+ min: "Hi Memo, what time is it" | the answer is on the glasses; the log has the turn from request to end |
 | P4 | Linux tools checked on in the Glasses chat, then "Hi Memo, turn off the living room lights" | the lights go off, the glasses say so, and the Glasses chat shows the step that did it |
 | P5 | A follow-up that needs the last answer | same chat, right answer |
@@ -207,7 +226,8 @@ MemoMind app for P2-P8.
 | P9 | Enable OpenClaw off | Memo AI answers again |
 
 **Wire record.** With P2 and P3, `verify.md` gets one line for each unknown listed under "What the app needs": what the
-log showed, and what Nicholas saw and heard (partial text or only the end). What wasn't seen stays written as unknown.
+log showed, and what Nicholas saw and heard (partial text or only the end). What wasn't seen stays written as unknown;
+if every turn came over the WebSocket, the SSE lines say "SSE unobserved".
 
 **Sign-off.** A mismatch in P2 or P3 is fixed, released and both are run again; until a voice turn works through
 OpenClaw Config the verdict stays PARTIAL. The app's Custom LLM page with the SSE URL and key (same endpoint, no code)
