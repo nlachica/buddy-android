@@ -37,3 +37,17 @@
 - Choice: the second, with a tap that opens Android's dialog. Without the permission Buddy can't see paired devices, so the signs
   are Buddy's glasses switch, a Hi Memo key, or a listed MemoMind device.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - Call mode is withdrawn inside use(), before any voice starts (plan review round 1 F1)
+- Options: at session start and end plus in `reconcile()` on seeing mode 3 (the first plan); once when a live call ends; directly in
+  `use()` before every voice start.
+- Choice: `use()`, plus the session end. The reading starts as soon as `use()` returns, so a posted or polled withdrawal can be too
+  late, and a request left by the WebView is neither owned nor visible. Skipped in a live call and while a connected device needs
+  call mode. Replaces "at every session edge" above.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - No mute or hold of live voice while the glasses' call link connects (plan review round 1 F2)
+- Options: mute or hold the voice until Android reports the glasses; keep 031's bound (up to 5 s of earpiece, then the speaker).
+- Choice: keep 031's. 030 dropped the same mechanism because Nicholas wants it simple, muted words are lost, and Hi Memo replies
+  don't use that link. Device check 3 measures it on the glasses.
+- By: Planner (claude-fable-5-2); Nicholas may overrule

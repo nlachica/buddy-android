@@ -58,19 +58,26 @@ same process), so the fix covers both.
        boolean own()  // for ownsMode()
        void drop()    // if own: clear()
        void clear()   // unless live(): set(NORMAL), whoever in this process asked; own = false either way
+       void before(boolean on, boolean wanted)  // voice is about to start: if (!on || !wanted) clear()
    }
    ```
 
    `setMode(MODE_NORMAL)` withdraws only the caller's own request, so a phone call or another app's call isn't touched. In a
    live call the WebView owns the mode, so nothing is withdrawn then, as today.
 
-2. **Call it where a request can be left behind** (`AudioRoute`):
-   - `dropMode()` becomes `callMode.drop()`.
+2. **Call it before Buddy's voice starts, and when a session ends** (`AudioRoute`):
+   - `use()` calls `callMode.before(on, wanted)` **directly, right after its Android 12 check**: before it reads the mode and before
+     `main.post`. `Voice.speak` starts the reading right after `use()` returns, so a withdrawal in the posted part could come
+     after the player and the wake microphone. It runs at NORMAL too, and in a session that is already on. That covers a
+     reply in the quiet tail of a live call, whose leftover request Buddy doesn't own and can't see. `use()`'s callers are all
+     on the main thread, where `on` lives.
+   - `wanted` = call mode is for a device that is here: `indexOf(choices(a), want(a)) > 0` (index 0 is Auto). It is false for
+     read aloud under Auto, for Watch, and for a pick that is away; true for a connected pick and for dictation through a
+     headset, which keep their mode as today.
+   - `dropMode()` becomes `callMode.drop()`, so Buddy's own request is withdrawn as soon as its link is let go (the brief's guard).
    - `finish()`, the end of each voice session: `callMode.clear()`.
-   - `use()`, when no session is on (`!on`) and no live call is on: `callMode.clear()` **before** it reads the mode. An old
-     request then can't pass for another app's call (`other`).
-   - `reconcile()`, when Auto wants nothing and `mode` is IN_COMMUNICATION and `!other`: `callMode.clear()` after `drop(am)`.
-     This is the brief's guard: a reply right after a live call, in the same session, isn't left on the earpiece.
+
+   Nothing is withdrawn from the 300 ms poll, so another app's call causes no repeated writes.
 
 3. **047's switch never starts while a reading plays.** `GlassesAudio.Port` gets `boolean speaking()` (`Voice.phoneSpeaking()`).
    In `waiting()`, just before a new try begins (`since == 0`): if `speaking()`, return false. A try under way finishes as
@@ -81,8 +88,9 @@ same process), so the fix covers both.
    on the glasses until the mode changed.
 
 5. **Call mode uses the glasses, voice and mic.** This needs no new code. Once the glasses are the active headset, `liveDevice()`
-   and the capturing `want()` choose their call device by name, and the live rule never uses the earpiece. 047's `AudioRouteTest`
-   covers it; a device check confirms it.
+   and the capturing `want()` choose their call device by name, and never choose the earpiece. 047's `AudioRouteTest` covers the
+   choice only. While the call link connects, Android can still report the earpiece: at most 5 s (`EARPIECE_MS`), then the
+   speaker takes over. 031 accepted that for every headset, and it stays (Risk 6). Device check 3 measures it for the glasses.
 
 6. **Missing permission.** Pure rule `AudioRoute.nearbyMissing(auto, allowed, glassesUsed, devices)`: Auto is in effect, Nearby
    devices is not allowed, and either Buddy's glasses feature is in use (`Glasses.on`, or a Hi Memo key `GlassesLink.KEY` exists)
@@ -102,15 +110,17 @@ Alternatives considered:
 - `setPreferredDevice` on the glasses' output: not available for Android's text-to-speech or the WebView voice.
 - Wake microphone without `VOICE_COMMUNICATION`: gives up echo cancelling, and the old request stays.
 - Only delete the `getMode()` condition in `dropMode()`: misses a request left by the WebView.
+- Withdraw in `reconcile()` when it sees mode 3: too late, the reply has already moved to the earpiece.
+- Mute or hold live voice until the glasses' link is up: dropped in 030 and 031 to keep it simple; muted words are lost.
 
 ## Steps
 
 1. **`J/CallMode.java` and `CallModeTest.java`**: the class above, not used yet.
-2. **`J/AudioRoute.java`**: replace `ownMode` with `callMode` in `reconcile()`, `dropMode()`, `ownsMode()` and `finish()`; add the
-   `clear()` calls in `finish()`, `use()` and `reconcile()`. `ownsMode()` keeps its meaning for `AutoPause` and `ManualMic`.
+2. **`J/AudioRoute.java`**: replace `ownMode` with `callMode` in `reconcile()`, `dropMode()`, `ownsMode()` and `finish()`; add
+   `before()` at the top of `use()`, outside the post, and `clear()` in `finish()`. `ownsMode()` keeps its meaning for `AutoPause` and `ManualMic`.
 3. **`J/GlassesAudio.java`, `GlassesAudioTest.java`**: `Port.speaking()` and the rule in `waiting()`.
 4. **Permission**: `AudioRoute.nearbyMissing` (pure, plus a `Context` version), the line in `J/SetupActivity.java` (about `:1204`;
-   `onResume` doesn't redraw this page, so `onRequestPermissionsResult` calls `render()`), the sentence in `J/SettingsTool.java` (`:402`), the string in
+   `onResume` already redraws the page when Android's dialog closes, so no result callback), the sentence in `J/SettingsTool.java` (`:402`), the string in
    `res/values/strings.xml` (the audio device strings are English only), `AudioRouteTest`.
 5. **Docs**: README "Audio device Auto" (`README.md:127`) and `docs/GUIDE.md:125`: one sentence each, that Settings says when
    the permission is missing and asks for it.
@@ -123,23 +133,38 @@ Unit tests run in CI only (no Gradle on the phone): `testGithubDebugUnitTest`, t
 |---|---|
 | No mode 3 in a reply | `CallModeTest`, with a fake Android that keeps the request, reads NORMAL while it is idle, and counts it again when a `VOICE_COMMUNICATION` recording starts. **The bug:** `take()`, idle, `drop()`, recording starts → mode stays NORMAL |
 | Requests left by others | Same fake: a request not taken through `CallMode` (the WebView's), then `clear()`, recording starts → NORMAL |
-| Live call untouched | `live()` true: `drop()` and `clear()` set nothing, and `own()` is false after; a later `clear()` with no live call withdraws |
+| Reply in the tail of a live call (review F1) | Same fake: a request not taken through `CallMode`, idle (mode reads NORMAL), session on; `before(true, false)`, then a recording starts with no poll between → stays NORMAL. Without `before()` the fake reads IN_COMMUNICATION |
+| A wanted link is kept | `take()`, then `before(true, true)` sets nothing and `own()` stays true; `before(false, true)` withdraws |
+| Live call untouched | `live()` true: `drop()`, `clear()` and `before()` set nothing, and `own()` is false after; a later `clear()` with no live call withdraws |
 | No needless writes | `drop()` without `take()` sets nothing |
 | No call link mid-reply | `GlassesAudioTest`: `OTHER`, `BUSY` or `PENDING` while speaking, with no try going → false, no start; speaking ends → the next ask starts the switch; a try under way isn't cut short by speaking |
 | Order after the switch | Every existing `GlassesAudioTest` and `AudioRouteTest` case passes; the only edit is the fake port's new method, default false |
 | Permission shown | `nearbyMissing`: true for Auto + not allowed + glasses in use, and for a listed MemoMind; false when allowed, with a pick in effect, or with no sign of glasses |
 | CI green | `gh pr checks`: every check, both flavors |
 
-**Device checks, pending for verify.md** (they need the released app and Nicholas; `VERDICT: PARTIAL` until done). Read the
-results with `dumpsys audio`, sections "Mode owner stack" and "phone state", and `logcat -s BuddyAudio BuddyWake`.
+**Device checks, pending for verify.md** (they need the released app and Nicholas; `VERDICT: PARTIAL` until done).
+
+Evidence for each check, with its start and end time noted:
+- The **unfiltered** log for the whole check (`logcat -v threadtime`, all tags, to a file). The mode and route changes come from
+  Android's own tags (AudioService, MicModeManager, the audio policy), not from `BuddyAudio` or `BuddyWake`.
+- `dumpsys audio` before, during and after: "Mode owner stack", "phone state", and the playback events, which give each
+  player's id, uid/pid and device.
+- Match Buddy's pid/uid to its player, then list that player's device and every mode change from its start to its stop. A pass
+  needs the glasses' media link shown for all of that time. If the log or the player's device is missing, the check is
+  **inconclusive**, not passed.
+- The raw log holds private data: keep it out of git and quote only the matching lines in verify.md.
+
 1. Glasses on, Watch connected, "Hey Buddy" on, screen on: a Hi Memo reply of 10 s or more plays whole on the glasses. No
    `setMode(MODE_IN_COMMUNICATION)`, no player moved to the earpiece, no "paused: call".
 2. **The trigger:** first dictate for more than 10 s, then make a short live call and end it. After each, the mode owner stack
    has no Buddy entry. Then check 1 again.
-3. Live voice with the glasses on: voice and mic are on the glasses (`bt_sco_hs`), not the earpiece.
-4. Watch disconnected: check 1 again.
+3. Live voice with the glasses on, **from the first spoken word**: voice and mic are on the glasses (`bt_sco_hs`). Note the time
+   from `route: … applied` in `~/.buddy/live.log` until Android reports the glasses, and whether the voice was audible before that.
+   If words did play on the earpiece, report it to Nicholas with that time (Risk 6).
+4. Watch disconnected: check 1 again, with its own full log.
 5. Glasses and Arctis both connected, Arctis active: a reply waits for the switch, then plays whole on the glasses (047's check 1).
-6. Nearby devices off: the line shows in Settings, and a tap opens Android's dialog.
+6. Nearby devices off: the line shows in Settings, and a tap opens Android's dialog. Deny: the line stays. Allow: it goes
+   without leaving the page.
 
 If check 1 still shows mode 3, the same log names who asked for it.
 
@@ -148,12 +173,16 @@ If check 1 still shows mode 3, the same log names who asked for it.
 1. **That NORMAL also withdraws an idle request comes from how Android's AudioService works (from memory, source not re-read);
    it isn't tested on this phone.** Supporting evidence: at 22:19:31 and 22:19:39 on 2026-12-16 Buddy's own NORMAL ended its active requests on this phone. Check 2 tests the idle case.
 2. **A live call's teardown:** `clear()` can run just before or after the WebView sets NORMAL itself. Both ask for the same thing.
-3. **Another app's call that starts during a reading** makes `reconcile()` repeat a withdrawal that changes nothing, every
-   300 ms until the reading ends.
-4. **A headset that connects mid-reading** keeps the rest of that reading; the glasses are taken back at the next one. On F-Droid,
+3. **A headset that connects mid-reading** keeps the rest of that reading; the glasses are taken back at the next one. On F-Droid,
    a reply queued behind a playing one can stay on that headset too.
-5. **The old request lives in the running Buddy process.** Installing the new version restarts Buddy and clears it. Until then,
+4. **The old request lives in the running Buddy process.** Installing the new version restarts Buddy and clears it. Until then,
    restarting Buddy should also bring replies back to the glasses, until the next leftover request.
+5. **`setMode` may take effect a moment after it returns** (also from memory). If an old request counts at that instant, `use()` can
+   still read call mode and treat it as another app's call for that session. Read aloud is fine; a headset's dictation link is
+   skipped once.
+6. **Live voice can play on the earpiece for up to 5 s while the glasses' call link connects**, if the voice speaks that early.
+   Accepted for all headsets in 030 and 031, where a mute or hold was dropped because Nicholas wants it simple. The link is
+   requested when the call starts, and the voice normally speaks only after the user has. Nicholas may overrule after check 3.
 
 ## Open questions
 
