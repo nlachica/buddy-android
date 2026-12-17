@@ -43,3 +43,15 @@ sample is written down before the next question, then the setting goes back to `
 F7: accepted, second option - quick applies to the first launch only, and plan and guide say so. A retry by Auto or a run
 for late notes loads all servers. The script adds the "missing servers" line, so it isn't in `autoPrompt` and a retry never
 carries a false one. Passing the flag through Auto's saved state isn't worth it for a run that is already late.
+
+## Round 2 - Plan Reviewer (gpt-6.3-astra)
+
+F1 [blocker] A timed-out rule can still answer Hi Memo - The revised guard uses `Triggers.ruleRun` (plan.md:82-93). After a timeout the job leaves `active`, but its helper can still send replies, even after Buddy restarts (Triggers.java:341-345,449-450,838-847, LeftoverTest.java:183-203,249-266). The bound chat can look idle, the new helper can exit BUSY, and the listener stays attached for the old helper's answer (buddy-run:584-586, ChatHub.java:980-983,2224-2226,2291). That can send notification content to the glasses. -> Use `Triggers.outsideRun(id) || ses.scheduledRun` for last-used busy selection, fallback refusal and listener detachment, even when `running` is false. Test with a limited token and no active job as in LeftoverTest, including recovery after revocation.
+
+F2 [major] A later typed question can be read aloud as part of the glasses answer - The proposed Turn tracks a running chat until it stops or an outside run starts (plan.md:87-93,131). Claude can finish the spoken question and stay alive for a background job. Typing in that same chat then starts a distinct turn without changing the run ID (ChatHub.java:2195-2197,2492-2494,2593-2596). Its potentially private answer goes to the still-open MemoMind request and speech (GlassesLink.java:544-551). -> End the glasses reply when a new non-glasses user turn starts in that chat. For live input, the USER event arrives while `turnOver` is still true. Test a completed glasses answer followed by a typed live turn, preserving ordinary mid-task notes.
+
+F3 [major] The saved Glasses destination bypasses the incognito exclusion - plan.md:75-86 filters only last-used candidates. The saved Glasses chat can itself be made incognito (ChatActivity.java:2779, ChatHub.java:1796-1799). Fixed mode or a busy last-used chat then selects it by ID and can speak its private history, contrary to the decision that incognito chats are never chosen. An archived fallback is also silently unarchived (ChatHub.java:891). -> Check the saved destination too. Treat an ineligible saved chat as missing or refuse without sending. Test both fixed mode and busy fallback with an incognito or archived saved chat.
+
+F4 [minor] The persistence test can read before the write finishes - plan.md:132 calls for reading the saved timestamp back from disk. `Sessions.save` queues the file write and returns before the rename, and `flush` is private (Sessions.java:587-590,627-652). A quick reload can see the original zero or no file, causing intermittent CI failures. -> Wait for the expected JSON value with a bounded test-only wait before reloading, or test the JSON round trip directly.
+
+VERDICT: REVISE
