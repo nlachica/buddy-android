@@ -95,9 +95,14 @@ final class Helper {
         pool.execute(() -> {
             Process p = null;
             try {
+                long t0 = android.os.SystemClock.elapsedRealtime();
                 sync(app);
+                long t1 = android.os.SystemClock.elapsedRealtime();
                 writePermissions(app);
+                long t2 = android.os.SystemClock.elapsedRealtime();
                 p = Linux.builder(app, cmd).start();
+                android.util.Log.i("BuddyRun", "sync " + (t1 - t0) + " ms, permissions " + (t2 - t1)
+                        + " ms, start " + (android.os.SystemClock.elapsedRealtime() - t2) + " ms");
                 p.getOutputStream().close();
                 // the helper reports through the local server; its own output is only kept for debugging
                 File log = new File(app.getCacheDir(), "helper.log");
@@ -175,9 +180,16 @@ final class Helper {
                 + "the main Settings screen doesn't ask by itself, so before a change there call confirm as usual." + end;
     }
 
+    /** Found names only: asking Android for a couple of hundred on every run takes seconds in the background. */
+    private static final java.util.Map<String, String> appNames = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static String appName(Context c, String pkg) {
+        String known = appNames.get(pkg);
+        if (known != null) return known;
         try {
-            return c.getPackageManager().getApplicationLabel(c.getPackageManager().getApplicationInfo(pkg, 0)).toString();
+            String name = c.getPackageManager().getApplicationLabel(c.getPackageManager().getApplicationInfo(pkg, 0)).toString();
+            appNames.put(pkg, name);
+            return name;
         } catch (Exception e) {
             return pkg;
         }
