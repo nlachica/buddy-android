@@ -546,6 +546,8 @@ final class GlassesLink {
             String words = Voice.spoken(app, msg.text.isEmpty() ? msg.label() : msg.text);
             if (words.isEmpty()) return;
             reply.text(words.length() > 3000 ? words.substring(0, 3000) + "…" : words);
+            // MemoMind only shows OpenClaw replies; the glasses are a Bluetooth headset, so Buddy reads it there (046)
+            if (msg.kind == Bubble.Kind.BUDDY) Voice.speak(app, words);
             answered = said = true;
         }
 
