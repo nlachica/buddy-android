@@ -38,3 +38,4 @@ Glasses already work as a Bluetooth headset for audio, so speech in/out stays on
 
 ## Clarifications
 <!-- Nicholas's later answers, dated, appended -->
+- 2026-12-16 (orchestrator, see decisions.md): install goes through MemoMind Desktop Studio on the Mac (MemoMind ownership check); the phone-side MMAPP/1 server is dropped.
