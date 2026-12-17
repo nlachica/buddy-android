@@ -28,3 +28,11 @@ VERDICT: REVISE
   list serves detection and BUSY; the pick check is `!AudioRoute.auto(c)`.
 
 Tests not run here: `javac` doesn't start on this phone (PaX) and there is no Gradle. CI-only.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+F1 [minor] A restored Watch choice can leave headset-button dictation on the phone mic - `HeadsetMic.java:49,66-69`, `AudioRoute.java:173-175,402-411,420-425`. Restore a GitHub backup with Watch selected on F-Droid and press the voice button with only MemoMind connected. The missing watch link makes Auto effective, so HeadsetMic skips its previous microphone request. Even with the glasses already active, the F-Droid harness returned an empty capture key for saved `watch` and `7:MemoMind One-DFB3` for Auto with the same devices. Neither path requests the glasses mic. This requires the stale pick and clears when the user selects Auto. -> Treat a saved Watch with no link as Auto when resolving capture for the glasses. Test that case alongside a real Watch pick, which should still leave the microphone alone.
+
+All four round 1 findings are resolved at `db47ada`. A temporary simulation combining the release check, glasses state machine and reading queue held BUSY until release, then made one start, one stop and one playback on READY in each flavor. All 91 tests in AudioRouteTest, GlassesAudioTest and ReadQueueTest passed per flavor under JDK 17 with Android 35 and test stubs. The temporary build omitted one unrelated API 36 notification call. The strings XML parsed. Full Android CI and playback on the phone with both headset connection orders remain unverified.
+
+VERDICT: APPROVE
