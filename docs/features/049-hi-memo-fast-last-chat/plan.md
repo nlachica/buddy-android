@@ -79,17 +79,28 @@ Alternatives:
   recent chat: the brief names the Glasses chat as the fallback.
 - **Kept for a rule** is the saved-map half of `Triggers.ruleChat`, split out as `Triggers.keptChat`. A user's chat that a
   rule is bound to stays a candidate; while the rule runs there it is busy, so the Glasses chat answers.
-- **Busy** means `Team.working` (the chat or one of its team members is running, also on an earlier Hi Memo question) or
-  `autoWaitAt != 0`. The second is a message Auto has queued; a new message would cancel that wait.
-- **The Glasses chat can refuse.** `GlassesLink.refuses(ses, outside)` is true when it has an Auto wait, or when it is running
-  for someone else (`outside`: `Triggers.ruleRun(id) || ses.scheduledRun`). Then Hi Memo says the new text `memo_busy` and
-  nothing is sent. If it is running on the user's own message, the question joins that run as a note, as today.
+- **Outside run**, `GlassesLink.outside(ses)`, is `Triggers.outsideRun(ses.id) || ses.scheduledRun`: the chat works for a rule, a
+  "Check again" or a schedule. It doesn't look at `running`, because the helper of a rule's run that was given up on can still
+  send replies while the chat looks idle.
+- **Busy** means `Team.working` (the chat or one of its team members is running, also on an earlier Hi Memo question),
+  `autoWaitAt != 0` (a message Auto has queued; a new one would cancel that wait), or `outside`.
+- **An incognito Glasses chat counts as missing.** `GlassesLink.saved(ses)` returns null for it, so a new Glasses chat is made
+  and saved, as when the old one was deleted. An archived one is used and comes back to the list, as today.
+- **The Glasses chat can refuse.** `GlassesLink.refuses(ses)` is true when it has an Auto wait or is `outside`. Then Hi
+  Memo says the new text `memo_busy` and nothing is sent. If it is running on the user's own message, the question joins that run as a note, as today.
 - **One `Turn` per chat.** Two chats can now be answering Hi Memo at once, and after 2 minutes Buddy has promised "I'll notify
   you when it's done". The single state in `GlassesLink.Phone` would forget the first turn, so it moves into a `Turn` object.
   A new question replaces only a turn in the same chat. Replies read aloud queue up as they do now.
-- **A turn never speaks another run's words.** A queued rule can start in the chat in the same moment the glasses turn ends,
-  and the listener then only sees "still running". So a `Turn` checks `outside` first in `onMessage` and `onChatsChanged`, and
-  ends itself as if the chat had stopped running. The rule's own line arrives there before its run starts, so the turn's
+- **A turn never speaks another turn's words.** `GlassesLink.taken(ses, msg)` is true in two cases, and the `Turn` then ends
+  itself as if the chat had stopped running. `onMessage` asks it first, before the `handed` check; `onChatsChanged` and
+  `checkEnd` ask only about the first case.
+  - The chat is `outside`: a queued rule can start in the moment the glasses turn ends, and the listener then only sees
+    "still running".
+  - `msg` is a user message and `ChatHub.liveInput(ses)` holds: the agent has finished its turn, only a background job keeps
+    it alive, and this message starts a new turn. `sendLive` adds the message before it clears `turnOver`, so the check sees
+    it in time. A note typed while the agent is still answering doesn't end the turn, as today.
+
+  The rule's own line arrives there before its run starts, so the turn's
   reply and its notification are still right.
 - **Setting `glasses_chat`** = `last_used` (default) or `glasses`, a `Scalar` next to `glasses`. The preference key is
   `glasses_target`, because `glasses_chat` already holds the Glasses chat's id. It is in `keepsCard`, so a change asks on a
@@ -114,11 +125,12 @@ After the update no chat has `usedAt` yet, so the Glasses chat answers until Nic
    `sendingOwn` around `send`. The flag skips `usedAt` and passes `quick` to `Helper.runFor`).
 5. **The setting.** `J/Prefs.java`, `J/SettingsTool.java` (`added`, `keepsCard`, the key card's text), `SettingsCoverageTest`,
    `SettingsKeysTest`.
-6. **Choose the chat.** `J/Triggers.java`: `keptChat`. `J/GlassesLink.java`: `target`, `refuses`, `outside`, `Turn`, `deliver`
-   through `sendGlasses` (the refusal comes before it), and a `BuddyGlasses` log line saying `last used`, `Glasses chat` or
+6. **Choose the chat.** `J/Triggers.java`: `keptChat`. `J/GlassesLink.java`: `target`, `saved`, `outside`, `refuses`,
+   `taken`, `Turn`, `deliver` through `sendGlasses` (the refusal comes before it), and a `BuddyGlasses` log line saying `last used`, `Glasses chat` or
    `refused`, never a title. `res/values/strings.xml`: the three texts. New `GlassesTargetTest`.
 7. **Guide.** `A/GUIDE.md`, "Hi Memo on MemoMind glasses": which chat answers, the setting, that Composio and Tasker are left
-   out of a question's first launch, and that the chosen chat's Linux tools and approvals apply. The key's warning must say
+   out of a question's first launch, and that the chosen chat's Linux tools and approvals apply. Also that writing in the
+   Glasses chat once clears a "busy" that stays. The key's warning must say
    that whoever has the key can write to the last used chat, also one on Bypass. The PR description and the guide say that a key made
    before this version now reaches that chat too, and how to go back (`glasses_chat glasses`).
 
@@ -126,10 +138,12 @@ After the update no chat has `usedAt` yet, so the Glasses chat answers until Nic
 
 | Done when | Proof |
 |---|---|
-| Choice of chat | `GlassesTargetTest`: newest `usedAt` wins whatever the list order; helper, member, archived, incognito and kept rule chats are skipped; `usedAt` 0 is skipped; running, a working team member, or an Auto wait gives null, not the next chat; an empty list gives null; the fixed setting always gives null. Two questions in a row: A runs the first and nothing was sent since gives null; A runs it and the user wrote in B gives B. A user's chat running its bound rule gives null, not an older chat |
-| Refusal | `GlassesTargetTest`: `refuses` is true with an Auto wait and in an outside run, false when idle or running on the user's message |
-| A rule takes over | `GlassesTargetTest`: the turn's "still mine" check, a pure function of exists, running and outside, is false for an outside run although the chat is running, so `end` gives ANSWERED or NO_REPLY. The code reviewer checks that `onMessage` asks it before forwarding and that a refusal comes before `sendGlasses` (`ChatHub` can't run in these JUnit tests) |
-| Forks | New `SessionsCopyTest`, on `Sessions` with `FakePrefs` given a temporary `getFilesDir`: after `copy` the copy's `usedAt` is 0 and the original keeps its own; a chat with `usedAt` reads back the same from its file |
+| Choice of chat | `GlassesTargetTest`: newest `usedAt` wins whatever the list order; helper, member, archived, incognito and kept rule chats are skipped; `usedAt` 0 is skipped; running, a working team member, an Auto wait, or an outside run gives null, not the next chat; an empty list gives null; the fixed setting always gives null. Two questions in a row: A runs the first and nothing was sent since gives null; A runs it and the user wrote in B gives B. A user's chat running its bound rule gives null, not an older chat |
+| Refusal | `GlassesTargetTest`: `refuses` is true with an Auto wait and in an outside run, false when idle or running on the user's message. With a limited token (`McpServer.grant(id, true)`, as in `LeftoverTest`), no active job and `running` false: `outside` and `refuses` are true and `target` gives null; after `revoke` all three are back to normal. The same for a token read back after a restart, until a new run's agent connects |
+| Saved Glasses chat | `GlassesTargetTest`: `saved` gives null for a missing and an incognito chat, and the chat itself when it is archived. `deliver` uses it wherever `target` gives null, so the fixed setting and the busy fallback share it |
+| A rule takes over | `GlassesTargetTest`: `taken` is true for an outside run, also when `running` is false. The code reviewer checks that `onMessage` asks it before forwarding and that a refusal comes before `sendGlasses` (`ChatHub` can't send in these JUnit tests) |
+| A typed message takes over | `GlassesTargetTest`: after `trackTurn(ses, "result", "success")` in a running chat, `taken` is true for a user message and false for a reply; before the result, a user message gives false |
+| Forks | New `SessionsCopyTest`, on `Sessions` with `FakePrefs` given a temporary `getFilesDir`: after `copy` the copy's `usedAt` is 0 and the original keeps its own; a chat with `usedAt` reads back the same from its file. `save` writes on another thread, so the test first waits, at most 5 s, until the file holds the expected `used` |
 | Setting | `SettingsCoverageTest`: default `last_used`, change, refusal of other values, a denied card changes nothing, `keepsCard` is true. `SettingsKeysTest`: the new-key card names the last used chat and Bypass |
 | Quick runs | `A/test/run.sh` with a `mcp-servers.json` of two servers. With `quick`: only `phone` in `--mcp-config` and `--allowedTools`, and the message names both servers. Without: all three, message unchanged. `quick` with no servers: message unchanged |
 | Skill links | `A/test/run.sh`: a skill gets a link with the right name, a dead link goes, a folder of the same name stays |
@@ -157,6 +171,9 @@ If the `BuddyRun` line shows the time is not in `writePermissions`, it says whic
   tools are off. This follows from the ask; the guide says it.
 - **A follow-up asked while the last used chat is still answering goes to the Glasses chat**, which doesn't know what the
   first question was about. This follows from the brief's busy rule. Waiting for the answer keeps both in one chat.
+- **Glasses can refuse for up to a day in one rare case:** a rule was running in the Glasses chat when Buddy was killed. Buddy
+  can't tell whether that run is over until a new run starts there, so writing in that chat once on the phone clears it. The
+  guide says so. A last used chat in that state only means that Glasses answers.
 - **The `Turn` change touches working code** (reply, wake lock, notification). Keep `phrase`, `end` and `notifyPhone` as they
   are, with their tests.
 

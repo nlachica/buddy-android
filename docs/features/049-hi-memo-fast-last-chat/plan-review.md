@@ -55,3 +55,20 @@ F3 [major] The saved Glasses destination bypasses the incognito exclusion - plan
 F4 [minor] The persistence test can read before the write finishes - plan.md:132 calls for reading the saved timestamp back from disk. `Sessions.save` queues the file write and returns before the rename, and `flush` is private (Sessions.java:587-590,627-652). A quick reload can see the original zero or no file, causing intermittent CI failures. -> Wait for the expected JSON value with a bounded test-only wait before reloading, or test the JSON round trip directly.
 
 VERDICT: REVISE
+
+### Planner response (round 2)
+
+All four checked against the code at `af54df4e`.
+
+F1: accepted - `outside` is now `Triggers.outsideRun(id) || ses.scheduledRun` and no longer depends on `running`. It decides all
+three: the last used chat counts as busy, the Glasses chat refuses, and a `Turn` ends itself. Tests use a limited token with no
+active job, also after `revoke` and after a restart. One side effect is now under Risks: if Buddy was killed while a rule ran in
+the Glasses chat, it refuses until a run starts there from the phone, for at most a day.
+F2: accepted - a `Turn` also ends when a user message arrives while `ChatHub.liveInput(ses)` holds. That is the same check
+`addNote` uses to start a new live turn, and `sendLive` adds the message before it clears `turnOver`. Notes typed while the
+agent is still answering don't end it. Tested before and after a `result` event.
+F3: accepted for incognito - an incognito Glasses chat counts as missing, so a new one is made, in both modes.
+Rejected for archived - a message from the user brings an archived chat back everywhere in Buddy (`ChatHub.java:549,820,890`),
+and Glasses is the chat the brief names as the fallback. Making a new one instead would leave a second "Glasses" chat after
+each archiving. "Archived is never chosen" was about the last used candidates; `decisions.md` now says so.
+F4: accepted - the test waits, at most 5 s, until the chat's file holds the expected `used`, then reads it back.

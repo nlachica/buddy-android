@@ -60,3 +60,18 @@
 - Options: save the choice with Auto's pending prompt; limit it to the first launch.
 - Choice: first launch only, because a retry by Auto is already late and gets the full set of tools, and the note about missing servers isn't part of the text it retries.
 - By: Planner (claude-fable-5-2), plan review F7
+
+## 2026-12-17 - Hi Memo treats a rule's chat as taken until its helper is gone
+- Options: check the active rule run only (`ruleRun`); check `outsideRun`, which also covers "Check again" and a run that was given up on but may still answer.
+- Choice: `outsideRun`, whether or not the chat shows as running, because a late answer about someone else's message could otherwise be read aloud. The cost is a rare refusal after Buddy was killed mid-rule, until the user writes in that chat.
+- By: Planner (claude-fable-5-2), plan review round 2 F1
+
+## 2026-12-17 - A typed message that starts a new turn ends the glasses reply
+- Options: listen until the run ends; stop when the user types a message that starts a new turn.
+- Choice: stop, because the answer to a typed message is not part of the spoken question. Notes typed while the agent is still answering stay part of it.
+- By: Planner (claude-fable-5-2), plan review round 2 F2
+
+## 2026-12-17 - An incognito Glasses chat is replaced, an archived one comes back
+- Options: refuse both; make a new chat for both; new chat for incognito only.
+- Choice: new chat for incognito only, because its history must not be spoken, while a message to an archived chat brings it back everywhere in Buddy. "Archived chats are never chosen" (above) is about the last used chat.
+- By: Planner (claude-fable-5-2), plan review round 2 F3
