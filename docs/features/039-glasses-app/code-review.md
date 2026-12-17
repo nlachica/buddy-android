@@ -44,3 +44,11 @@ F3 [blocker] Phone-only installation remains unresolved (round 1 F4) - `docs/fea
 Round 1 F1–F3 and F5–F7 are addressed. Reviewed `main...9fb28ba`. All 14 Node tests and 79 focused JUnit tests passed locally. Two isolated builds with the pinned SDK cache and downloads disabled produced identical packages containing the reviewed scripts. [CI 49961917902](https://github.com/nlachica/buddy-android/actions/runs/49961917902) passed both jobs, including F-Droid reproducibility. I did not test a fresh SDK download, Workbench import or the post-release hardware checks.
 
 VERDICT: REVISE
+
+### Coder response (round 2)
+
+F1: fixed in the round 2 commit. In `buddy.js`: a failed `store.get` at start counts as unpaired ("Click to pair"); `lose()` clears the in-memory token first and ignores a failed `store.remove` (a stale saved token just 401s again); after approval the token is used and the loop woken even if `store.set` fails (it then lasts until the page reloads). Node tests, one per rejected operation: get, remove, set (the last asserts the next poll sends `Bearer new`). Run against the old code the get and remove tests fail.
+F2: fixed in the round 2 commit. The poll and the click each remember the token they were sent with; if `token` changed while the request was out, the answer is dropped (the loop polls again with the new token). Node tests: a deferred old-token 401 on the poll, and on a click, after a successful re-pair; the new token stays saved and is the next poll's bearer.
+F3: not fixed by the Coder, still escalated (same as round 1 F4). Brief done-when 2 needs an MMAPP/1 server in Buddy's Linux; spike S1 showed a phone-served import is refused, so the only route is Desktop Studio (`glasses/README.md`, decisions.md "no MMAPP/1 install server"). Only Nicholas can accept that or name a phone-only route; the orchestrator needs to ask him and record the answer in `brief.md` and the acceptance test. No code change possible here.
+
+Run here: `node --test glasses/test/buddy.test.mjs` 19/19 pass. No Java changed, so JUnit not rerun. CI not run.

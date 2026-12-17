@@ -178,3 +178,96 @@ test('an identical message is drawn again after the bounded attempts failed', as
   await r.buddy.run();
   assert.ok(r.drawn.some(([, b]) => b.startsWith('The glasses switch is off')));
 });
+
+const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+const press = (b) => b.press({ button: TALK.button, action: TALK.action });
+
+test('a failed storage read starts unpaired', async () => {
+  const drawn = [];
+  const buddy = createBuddy({
+    base: 'http://x', draw: async (a, b) => { drawn.push([a, b]); }, sleep: async () => {},
+    store: { get: async () => { throw new Error('timeout'); }, set: async () => {}, remove: async () => {} },
+    fetch: async () => { throw new Error('no request without a token'); },
+  });
+  void buddy.run();
+  await tick();
+  assert.deepEqual(drawn, [['Buddy', 'Click to pair']]);
+});
+
+test('a failed storage removal on 401 still asks to pair', async () => {
+  const drawn = [];
+  const buddy = createBuddy({
+    base: 'http://x', draw: async (a, b) => { drawn.push([a, b]); }, sleep: async () => {},
+    store: { get: async () => 'old', set: async () => {}, remove: async () => { throw new Error('timeout'); } },
+    fetch: async () => reply(401, { error: 'token' }),
+  });
+  void buddy.run();
+  await tick();
+  assert.deepEqual(drawn.at(-1), ['Buddy', 'Click to pair']);
+});
+
+test('a failed save after approval still polls with the approved token', async () => {
+  const auths = [];
+  let alive = true;
+  const buddy = createBuddy({
+    base: 'http://x', draw: async () => {}, sleep: async () => {}, alive: () => alive,
+    store: { get: async () => null, set: async () => { throw new Error('timeout'); }, remove: async () => {} },
+    fetch: async (url, init = {}) => {
+      if (init.method === 'POST') return reply(200, { token: 'new' });
+      auths.push(init.headers.Authorization); alive = false;
+      return st('a', 'idle');
+    },
+  });
+  const run = buddy.run();
+  await tick();
+  await press(buddy);
+  await run;
+  assert.deepEqual(auths, ['Bearer new']);
+});
+
+test('a late 401 for a superseded token does not erase the new pairing', async () => {
+  const saved = { token: 'old' }, auths = [];
+  let release, polls = 0, alive = true;
+  const late = new Promise((r) => { release = r; });
+  const buddy = createBuddy({
+    base: 'http://x', draw: async () => {}, sleep: async () => {}, alive: () => alive,
+    store: { get: async (k) => saved[k], set: async (k, x) => { saved[k] = x; }, remove: async (k) => { delete saved[k]; } },
+    fetch: async (url, init = {}) => {
+      if (init.method === 'POST') return reply(200, { token: 'new' });
+      auths.push(init.headers.Authorization);
+      if (polls++ === 0) { await late; return reply(401, { error: 'token' }); }
+      alive = false;
+      return st('a', 'idle');
+    },
+  });
+  const run = buddy.run();
+  await tick();
+  await buddy.pair(); // approved while the old poll is still out
+  release(); // the old poll answers 401 last
+  await run;
+  assert.equal(saved.token, 'new');
+  assert.deepEqual(auths, ['Bearer old', 'Bearer new']);
+});
+
+test('a late 401 on a click for a superseded token does not erase the new pairing', async () => {
+  const saved = { token: 'old' };
+  let release, alive = true;
+  const late = new Promise((r) => { release = r; });
+  const buddy = createBuddy({
+    base: 'http://x', draw: async () => {}, sleep: async () => {}, alive: () => alive,
+    store: { get: async (k) => saved[k], set: async (k, x) => { saved[k] = x; }, remove: async (k) => { delete saved[k]; } },
+    fetch: async (url, init = {}) => {
+      if (url.endsWith('/glasses/pair')) return reply(200, { token: 'new' });
+      if (init.method === 'POST') { await late; return reply(401, { error: 'token' }); }
+      alive = false;
+      return st('a', 'idle');
+    },
+  });
+  await buddy.run(); // one poll with the old token, then the loop ends
+  const click = press(buddy);
+  await tick();
+  await buddy.pair();
+  release();
+  await click;
+  assert.equal(saved.token, 'new');
+});
