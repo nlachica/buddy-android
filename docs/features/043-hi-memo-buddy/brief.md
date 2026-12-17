@@ -57,3 +57,4 @@ Sounds good". He accepted that while it's on, every "Hi Memo" goes to Buddy inst
 
 ## Clarifications
 <!-- Nicholas's later answers, dated, appended -->
+- 2026-12-16 (question card): Nicholas approved the plan: "Code it".
