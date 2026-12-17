@@ -51,3 +51,14 @@
 - Choice: keep 031's. 030 dropped the same mechanism because Nicholas wants it simple, muted words are lost, and Hi Memo replies
   don't use that link. Device check 3 measures it on the glasses.
 - By: Planner (claude-fable-5-2); Nicholas may overrule
+
+## 2026-12-17 - Also guard port.start() while speaking (plan review round 2 F1)
+- Options: guard only the start of a new try (plan step 3); also the `start()` call inside a try under way.
+- Choice: both. A wait begun while the phone's voice warmed up could otherwise open the call link once speech started. The
+  wait still ends at 3 s; stop retries and the timeout are unchanged.
+- By: Coder (claude-sonnet-5-5), from the plan reviewer's round 2 note
+
+## 2026-12-17 - CallMode.clear() in a live call also forgets ownership
+- Options: leave `own` as it was; set it false.
+- Choice: false (as the plan's table says): the WebView owns the mode in a live call, so Buddy's request is no longer Buddy's to withdraw.
+- By: Coder (claude-sonnet-5-5)
