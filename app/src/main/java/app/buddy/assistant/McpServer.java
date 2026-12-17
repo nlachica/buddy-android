@@ -502,7 +502,7 @@ final class McpServer {
     static final ThreadLocal<java.util.function.BooleanSupplier> CALLER_GONE = new ThreadLocal<>();
 
     /** Each connection carries one request, already read: the client sends nothing more, so EOF means it hung up. */
-    private static boolean gone(Socket s, InputStream in) {
+    static boolean gone(Socket s, InputStream in) {
         try {
             s.setSoTimeout(50);
             return in.read() == -1;
@@ -572,7 +572,7 @@ final class McpServer {
         }
     }
 
-    private static void send(OutputStream out, int code, String type, String body) throws IOException {
+    static void send(OutputStream out, int code, String type, String body) throws IOException {
         send(out, code, type, body, null);
     }
 
@@ -665,7 +665,7 @@ final class McpServer {
     private static final long DRAIN_MAX = 256L * 1024 * 1024;
 
     /** The request's body is over its limit. It was read to its end and thrown away, so an answer still gets through. */
-    private static final class TooLarge extends IOException {
+    static final class TooLarge extends IOException {
         final long size;
 
         TooLarge(long size) {
@@ -674,7 +674,7 @@ final class McpServer {
         }
     }
 
-    private static byte[] readBody(InputStream in, Map<String, String> headers, int max) throws IOException {
+    static byte[] readBody(InputStream in, Map<String, String> headers, int max) throws IOException {
         String te = headers.get("transfer-encoding");
         if (te != null && te.toLowerCase(Locale.ROOT).contains("chunked")) {
             ByteArrayOutputStream body = new ByteArrayOutputStream();

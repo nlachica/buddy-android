@@ -70,3 +70,8 @@
 - Options: keep the turn open until an agent is free; say it is queued and end.
 - Choice: the last, because the wait can last hours. The later run and its notification are ChatHub's, as for any chat.
 - By: Planner (claude-fable-5-2), after plan review round 2 (F3)
+
+## 2026-12-16 - Reuse McpServer’s HTTP helpers
+- Options: duplicate body parsing and HTTP errors in GlassesLink, or give the existing helpers package access.
+- Choice: reuse readBody, TooLarge, send and gone. This keeps chunked requests and body limits consistent. While waiting for an HTTP answer, check for a hang-up once a second so a silent non-streaming client can also trigger the phone notification.
+- By: Coder (gpt-6.3-astra)
