@@ -50,20 +50,29 @@ answer is complete after about 7-8 s instead of 21 s. A question that needs Comp
 3. **A glasses turn on Claude Code starts without the user's own MCP servers** (Composio, Tasker) **and gets them when it
    needs them.** `buddy-run ask` takes a 13th argument, `quick`. With it, and only for Claude Code, the first launch has `phone`
    only. Phone tools, Linux tools, web and skills stay, so home scenes (`./bin/scene`) still work. The script adds one line to
-   the message: the servers left out, each with its tools (the short signatures Buddy already keeps, about 1,000 characters
-   for these two), and that if the question needs one, the agent replies with only the word `BUDDY_LOAD_SERVERS`.
-   - `stream_claude` holds that reply and its `result` back, so nothing is shown or spoken, and leaves a mark in `$S/more`.
-     Only the reply's text counts. Thinking that mentions the word doesn't. The rest of the loop (the conversation id, closing
-     the input) runs as usual.
-   - When that launch has ended and the mark is there, the script starts Claude Code once more in the same run, the way it
-     already does after "no conversation found": all servers, the same conversation, and the message "(From Buddy) The
-     servers are loaded now. Answer the user's last message." The word isn't looked for in this second launch, so it can't
-     loop.
+   the message: the servers left out, each with the names of its tools, and that if the question needs one, the agent replies
+   with only the word `BUDDY_LOAD_SERVERS`.
+   - The names come from the `tools` list Buddy already writes to `mcp-servers.json`. A name goes in only if it matches
+     `^[A-Za-z0-9_.-]{1,64}$`, and at most 40 per server. A name that doesn't match is left out; its server's name, which
+     `mcp_extra` has already checked, stays. The signatures are not used: their argument names come from the server unchecked,
+     and this line is sent as the user's message. The line calls them a list of tool names from Buddy. On the phone today
+     that is 12 and 8 names, about 420 characters, and all match.
+   - In a quick launch, up to its first `result`, `stream_claude` holds back a reply of the main agent (not a subagent's)
+     whose whole text is the word. Thinking that mentions the word doesn't count. If the `result` that follows is a success,
+     it is held back too and the mark `$S/more` is written. Any other result goes on as usual and no mark is written, so a
+     failure shows as it does today. The rest of the loop (the conversation id, closing the input) runs as usual.
+   - `fifo_reset` also removes `$S/more`. It runs before every launch, so a mark left by a run that was stopped is gone
+     before the next question starts.
+   - When that launch has ended with status 0 and the mark is there, the script starts Claude Code once more in the same
+     run, the way it already does after "no conversation found": all servers, the same conversation, and the message "(From
+     Buddy) The servers are loaded now. Answer the user's last message." The `fifo_reset` before it uses the mark up. The
+     word isn't looked for in this second launch, so it can't loop.
    - For Buddy's app it is one run. The chat stays "working", the glasses turn keeps listening, and the "working" phrase at
      6 s covers the wait. Such a question gets to the agent with its servers after about 11-12 s (an estimate), against 18 s
      today.
-   - Other agents load all servers, as now. Their start with the servers was never measured, and each would need its own
-     version of this.
+   - Other agents load all servers, as now, so nothing is missing for them. Their start with the servers was never
+     measured, and each would need its own version of this (see Questions for Nicholas). A chat on OpenCode's light mode
+     has no MCP servers of the user's for typed messages either. That is that chat's own limit and stays.
 
    The line goes in the message because a resumed Claude conversation can keep the system prompt it began with. When Auto
    retries on another agent, or a late note starts a run of its own, all servers load from the start. The line is added by
@@ -147,8 +156,9 @@ After the update no chat has `usedAt` yet, so the Glasses chat answers until Nic
    `BuddyRun`, with the milliseconds for `sync`, `writePermissions` and starting the process. Numbers only.
 2. **Skill links without `basename`.** `A/buddy-run` `link_skills`.
 3. **Quick runs.** `A/buddy-run`: the 13th argument; for Claude Code the first launch's `EXTRA` is empty and the message
-   gets the line; `stream_claude` holds back the `BUDDY_LOAD_SERVERS` reply and writes `$S/more`; the second launch next to
-   the "no conversation found" retry; the usage comment; `HELPER_VERSION=51`. `A/test/run.sh`: cases for it (see Test plan).
+   gets the line with the checked tool names; `stream_claude` holds back the `BUDDY_LOAD_SERVERS` reply and, after a
+   successful `result`, writes `$S/more`; `fifo_reset` removes `$S/more`; the second launch next to the "no conversation
+   found" retry; the usage comment; `HELPER_VERSION=51`. `A/test/run.sh`: cases for it (see Test plan).
 4. **When a chat was last used.** `J/Sessions.java` (field, save, load, dropped in `copy`), `SessionsCopyTest`, and
    `J/ChatHub.java` (`counts` and its four places, `addNote`'s `user` argument; `sendGlasses(ses, text)`, which sets a
    main-thread flag like `sendingOwn` around `send`. The flag is `counts`' `glasses` and passes `quick` to `Helper.runFor`).
@@ -177,8 +187,8 @@ After the update no chat has `usedAt` yet, so the Glasses chat answers until Nic
 | A typed message takes over | `GlassesTargetTest`: after `trackTurn(ses, "result", "success")` in a running chat, `taken` is true for a user message and false for a reply; before the result, a user message gives false |
 | Forks | New `SessionsCopyTest`, on `Sessions` with `FakePrefs` given a temporary `getFilesDir`: after `copy` the copy's `usedAt` is 0 and the original keeps its own; a chat with `usedAt` reads back the same from its file. `save` writes on another thread, so the test first waits, at most 5 s, until the file holds the expected `used` |
 | Setting | `SettingsCoverageTest`: default `last_used`, change, refusal of other values, a denied card changes nothing, `keepsCard` is true. `SettingsKeysTest`: the new-key card names the last used chat and Bypass |
-| Quick runs | `A/test/run.sh` with a `mcp-servers.json` of two servers. With `quick` on Claude Code: only `phone` in `--mcp-config` and `--allowedTools`, and the message names both servers, their tools and the word. Without: all three, message unchanged. `quick` with no servers: message unchanged. `quick` on Codex: both servers in its config, message unchanged |
-| Servers on demand | `A/test/run.sh` with a stand-in `claude` that answers `BUDDY_LOAD_SERVERS` the first time and "done" the second. With `quick`: two launches; the second has all three servers, `--resume` and a message without the line; the events hold "done" and one `result`, and the word nowhere. A stand-in that only thinks the word and answers "done": one launch. Without `quick`, a reply with the word is passed on and there is one launch |
+| Quick runs | `A/test/run.sh` with a `mcp-servers.json` of two servers. With `quick` on Claude Code: only `phone` in `--mcp-config` and `--allowedTools`, and the message names both servers, their tool names and the word. A tool name with a line break and forged instructions in it, and one of 65 characters, are not in the message while their server's name is; an argument name with a line break is nowhere in it. Without: all three, message unchanged. `quick` with no servers: message unchanged. `quick` on Codex: both servers in its config, message unchanged |
+| Servers on demand | `A/test/run.sh` with a stand-in `claude` that answers `BUDDY_LOAD_SERVERS` the first time and "done" the second. With `quick`: two launches; the second has all three servers, `--resume` and a message without the line; the events hold "done" and one `result`, and the word nowhere. A stand-in that only thinks the word and answers "done": one launch. Without `quick`, a reply with the word is passed on and there is one launch. Two questions in a row on one chat id, the first asks for the servers and the second answers "done": two launches, then one. A `more` file put there before a question that answers "done": one launch. The word followed by an error result, and the word followed by exit status 1: one launch, the error is in the events, no `more` file is left |
 | Skill links | `A/test/run.sh`: a skill gets a link with the right name, a dead link goes, a folder of the same name stays |
 | CI | `bash app/src/main/assets/linux/test/run.sh` locally, then all checks on the PR |
 
@@ -190,8 +200,11 @@ After the update no chat has `usedAt` yet, so the Glasses chat answers until Nic
    (17.9 s to the user message, 21.5 s to the end). Then set `glasses_chat last_used`.
 2. Write in some chat, then ask Hi Memo: the answer is in that chat.
 3. Start a long task there, then ask: the answer is in Glasses. When the task has ended, ask again: back in that chat.
-4. Ask for something only Tasker or Composio can do (a Tasker task, a mail search): it is done, after a longer wait. Write
-   down the time to the answer.
+4. Write in a chat on Claude Code, then ask for something only Tasker or Composio can do (a Tasker task, a mail search).
+   The glasses say one answer, without the word `BUDDY_LOAD_SERVERS`. Then read that chat's Claude Code transcript. It must
+   show, in one conversation and in this order: the question with the line about the servers, the reply
+   `BUDDY_LOAD_SERVERS`, the message "The servers are loaded now", and a call of an `mcp__tasker__` or `mcp__composio__`
+   tool. Without all four the check has not passed, whatever was done. Write down the time to the answer.
 
 If the `BuddyRun` line shows the time is not in `writePermissions`, it says which part to fix next. Nothing breaks meanwhile.
 
@@ -212,5 +225,18 @@ If the `BuddyRun` line shows the time is not in `writePermissions`, it says whic
 - **The agent decides whether it needs the servers.** If it asks for them when it needn't, one answer is a few seconds late.
   If it doesn't ask when it should, it says it can't do that, as it would have before this change. The tools' names in the
   line are what it decides from. Check 4 shows how well that works.
+- **The word only counts as the whole reply.** If the agent writes other words around it, that reply is shown and spoken as
+  it is and no servers load. Check 4 shows whether that happens.
 - **The `Turn` change touches working code** (reply, wake lock, notification). Keep `phrase`, `end` and `notifyPhone` as they
   are, with their tests.
+
+## Questions for Nicholas
+
+1. Should Hi Memo also start without Composio and Tasker in chats that run on another agent than Claude Code (Codex,
+   OpenCode and the others)?
+   - **Claude Code only (recommended).** All six chats that have run in Buddy's Linux on the phone are Claude Code chats. On other agents nothing is missing:
+     they load all servers from the start, as they do today, and only lack this speed-up. How long their start takes with
+     the servers was never measured.
+   - **Every agent.** Each of the other agents reads its answers in its own code, so each needs its own version of "start
+     again with the servers", with its own tests. That is a feature of its own.
+

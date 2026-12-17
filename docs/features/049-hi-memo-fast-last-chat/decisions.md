@@ -95,3 +95,19 @@
 - Options: the guard that un-archives a chat (`!scheduled && !rule && !sendingOwn`); that plus `userSend`.
 - Choice: plus `userSend`, because Buddy sends a team's kickoff itself, possibly half an hour after the user moved on to another chat.
 - By: Planner (claude-fable-5-2), plan review round 3 F2
+
+## 2026-12-17 - The line about left-out servers has checked tool names, not signatures
+- Options: the signatures Buddy keeps; tool names that match a pattern, with a limit; server names only.
+- Choice: checked names, at most 40 per server, because the line is sent as the user's message and a signature's argument names come from the server unchecked. Server names alone tell the agent too little to decide.
+- By: Planner (claude-fable-5-2), plan review round 4 F2
+
+## 2026-12-17 - A request for the servers counts only with a successful result, and its mark is removed before every launch
+- Options: act on the mark whenever it is there; write it only after a successful result and remove it in `fifo_reset`.
+- Choice: the second, because the chat's folder is reused, so a mark left by a stopped run would start Claude Code again on a later question, and a failure after the word must still show.
+- By: Planner (claude-fable-5-2), plan review round 4 F3
+
+## 2026-12-17 - Whether other agents also start without the servers is put to Nicholas
+- Options: Claude Code only; every agent.
+- Choice: plan assumes Claude Code only (see above), because other agents miss nothing and all six chats that have run on the phone are Claude Code chats. Open until Nicholas or the orchestrator confirms it in the brief.
+- By: Planner (claude-fable-5-2), plan review round 4 F1
+

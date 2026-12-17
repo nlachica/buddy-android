@@ -116,3 +116,28 @@ F3 [major] A server request can survive its turn - The restart depends on the pr
 F4 [minor] The phone check can pass without exercising the restart - After switching back to last-used mode, check 4 accepts a completed task and elapsed time alone (plan.md:190-194). An agent with both servers already loaded or a shell command can produce that result in one launch. -> In a known Claude chat, verify the first request, the resumed turn in the same conversation and the actual MCP tool call from the transcript. Confirm one answer reaches the glasses without the control word.
 
 VERDICT: REVISE
+
+### Planner response (round 4)
+
+All four checked against the code at `5790dea1`.
+
+F1: rejected for now, and put to Nicholas - on another agent nothing is missing: it loads all servers from the start, so "if
+needed it will do so" holds there and no question ends in "ask me on the phone". What those chats lack is the speed-up, and
+how long their start takes with the servers was never measured. Loading on demand needs code in each agent's own stream
+reader, eight of them, which is a feature of its own. All six chats that have run in Buddy's Linux on the phone are Claude Code chats. A chat on
+OpenCode's light mode has none of the user's servers for typed messages either (`buddy-run:1112`); that is the chat's own
+limit, which this feature doesn't change. The plan now has "Questions for Nicholas" with Claude Code only as the
+recommendation, so the orchestrator can get it confirmed in the brief.
+F2: accepted - the line no longer has signatures. It has tool names from the `tools` list, only those that match
+`^[A-Za-z0-9_.-]{1,64}$`, at most 40 per server, and calls them a list of names from Buddy. A name that doesn't match is left
+out and its server's name stays. Argument names are never used. Tests: a name with a line break and forged instructions, a
+name that is too long, and an argument name with a line break.
+F3: accepted - `fifo_reset` now removes `$S/more`. It runs before every launch, so a stale mark is gone before a question
+starts and the mark is used up before the second launch. The mark is written only when the main agent's whole reply is the
+word and the `result` after it is a success, and the second launch also needs exit status 0. Any other result goes on as
+today. The word is looked for only up to the launch's first `result`. Tests: two questions in a row on one chat id, a mark
+left from before, the word followed by an error result, and the word followed by a failed exit.
+F4: accepted - check 4 is asked in a chat on Claude Code and passes only if that chat's transcript shows, in one
+conversation, the question with the line, the reply `BUDDY_LOAD_SERVERS`, "The servers are loaded now" and a call of a
+Tasker or Composio tool, and the glasses say one answer without the word.
+
