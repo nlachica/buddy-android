@@ -40,3 +40,18 @@
 - Options: protocol errors (`state: error`, SSE `error`); words.
 - Choice: words, because the app maps errors to its own generic text and Nicholas should hear the reason.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - Sign-off needs a voice turn through OpenClaw Config; its wire record comes from P2 and P3
+- Options: a trace of the real app before coding; accept Custom LLM as a pass; log lines after the release, PARTIAL until an OpenClaw turn works.
+- Choice: the last, because a trace needs Nicholas and the glasses, and the brief asks for the OpenClaw route. Custom LLM is only a stopgap.
+- By: Planner (claude-fable-5-2), after plan review round 1 (F4)
+
+## 2026-12-16 - Glasses log lines hold fixed words, flags and numbers, plus unknown method names
+- Options: names of paths, headers and JSON keys as sent; fixed words only; fixed words plus the name of an unknown method.
+- Choice: the last, because names the client sends could hold a token or speech, but a method Buddy lacks can't be added without its name. Only after the token was accepted, from parsed JSON, at most 32 characters. `serve` throws nothing, since McpServer logs exception messages and Android's JSON errors quote the input.
+- By: Planner (claude-fable-5-2), after plan review round 1 (F3)
+
+## 2026-12-16 - A repeated idempotencyKey gets its turn's answer, never a second run
+- Options: always `in_flight`; run again; move a running turn's replies to the asking connection and replay the final of a finished one.
+- Choice: the last, because after a lost connection `in_flight` for a finished turn would leave the app waiting for nothing.
+- By: Planner (claude-fable-5-2), after plan review round 1 (F6)

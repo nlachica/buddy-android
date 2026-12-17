@@ -10,3 +10,34 @@ F5 [minor] The lights check lacks its tool prerequisite and proof - Plan.md:90-9
 F6 [minor] A retried turn can wait forever for an answer that already finished - Plan.md:86 and T2 return `in_flight` for all 20 recent keys. After a dropped final and reconnect, no event will follow for a completed key. OpenClaw distinguishes completed and pending sends (chat-pg-BxhF6.js:2671-2675,2698-2719). -> Reserve `in_flight` for active work. Give retries on a new connection a terminal result or a clear handoff to the phone without running tools again. Test a retry after completion.
 F7 [minor] A clipboard failure can silently revoke a working setup - Plan.md:112-115 saves the replacement and closes sockets before copying. If copying throws, SettingsTool.java:1989-1996 reports “Not changed” although the old token is gone and the new one is inaccessible. -> Handle copy failure explicitly, report the actual key state and recovery without exposing the key, and exercise a throwing copy hook in T5.
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - the 30 s read timeout stays until `connect` is accepted, with a 30 s deadline from the upgrade that the
+writer thread enforces, then `setSoTimeout(0)` for that connection only. A failed write closes the socket, which ends
+the reader. T2 has the quiet connection as you describe it, plus a silent and a dripping client before `connect`
+(Design 3 and 4).
+
+F2: accepted - P7 is now a restart of Buddy alone after a turn has worked, with MemoMind left connected and neither app
+opened; the reboot is its own check, P8. If either needs a reconnection by hand, the brief's item stays open.
+
+F3: accepted, with one exception - `serve` catches everything and throws nothing, so `McpServer.java:459` never sees a
+parse error. Bad input gets a fixed answer and a fixed log line, and paths, header names and key names are no longer
+logged, only flags. The exception is the name of a method Buddy doesn't know: F4's mismatches can't be fixed without it.
+It is logged only after the token was accepted, from JSON that parsed, and if it has the shape of a name of at most 32
+characters. T4 has the malformed inputs with markers (Design 1, 4 and 7).
+
+F4: accepted - the plan no longer says that the WebSocket carries the glasses' turns, and lists what is unknown. There is
+no real trace to use before the release: that needs Nicholas and the glasses, so P2 and P3 are the first opportunity and
+now fill a wire record in `verify.md`. P2 passes with the version negotiated, not only 4. Sign-off needs a voice turn
+through OpenClaw Config; Custom LLM is a stopgap that leaves the verdict PARTIAL.
+
+F5: accepted - the GUIDE says which requests need the Linux tools chip on in the Glasses chat and that tapping in apps needs
+the phone unlocked. Buddy doesn't turn the switch on itself. P4 checks the switch first, and the step in that chat
+along with the lights.
+
+F6: accepted - a repeated key while its turn runs gets `in_flight` and the replies move to the connection that asked; after
+the end it gets `ok` and a `final` with the text that turn ended with. Nothing runs twice. T2 covers both.
+
+F7: accepted - the order is now copy, save, close. A failed copy leaves the old key and its connections working, so "Not
+changed" is true; a failed save says that the copied key doesn't work. T5 has both throwing hooks.
