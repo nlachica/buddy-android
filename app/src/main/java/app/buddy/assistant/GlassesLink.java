@@ -1,0 +1,599 @@
+package app.buddy.assistant;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.util.Log;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.Socket;
+import java.security.MessageDigest;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/** MemoMind's OpenClaw Config. Only McpServer's local listener calls this, before its own token check. */
+final class GlassesLink {
+    static final String KEY = "glasses_key";
+    private static final int MAX = 1024 * 1024, TICK = 30000;
+    private static final String CHAT = "/v1/chat/completions";
+    private static final long START = System.nanoTime();
+    private static final Set<Connection> open = ConcurrentHashMap.newKeySet();
+    private static final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread thread = new Thread(r, "Glasses timeout");
+        thread.setDaemon(true);
+        return thread;
+    });
+
+    interface Reply {
+        void text(String words);
+        void end();
+        boolean gone();
+    }
+
+    interface Asker {
+        void ask(String text, Reply reply);
+    }
+
+    private final Supplier<String> key;
+    private final Asker asker;
+    private final Consumer<String> log;
+    private final int deadline;
+    private final Map<String, Answer> runs = new LinkedHashMap<>();
+
+    GlassesLink(Supplier<String> key, Asker asker, Consumer<String> log, int deadline) {
+        this.key = key;
+        this.asker = asker;
+        this.log = log;
+        this.deadline = deadline;
+    }
+
+    static boolean takes(String method, String path, Map<String, String> headers) {
+        return !path.startsWith(Relay.PATH) && !path.startsWith(McpServers.PATH)
+                && ("websocket".equalsIgnoreCase(headers.get("upgrade"))
+                || ("POST".equals(method) && path.endsWith("/chat/completions")));
+    }
+
+    static void closeAll() {
+        for (Connection c : open) c.abort();
+    }
+
+    private static boolean matches(String key, String shown) {
+        return key != null && !key.isEmpty() && shown != null
+                && MessageDigest.isEqual(key.getBytes(UTF_8), shown.getBytes(UTF_8));
+    }
+
+    void serve(Socket socket, InputStream in, OutputStream out, String path, String query,
+               Map<String, String> headers, Runnable known) {
+        Connection c = new Connection(socket);
+        open.add(c);
+        try {
+            String secret = key.get();
+            if ("websocket".equalsIgnoreCase(headers.get("upgrade"))) {
+                if (secret == null || secret.isEmpty()) unauthorized(out);
+                else gateway(c, in, out, headers, known, secret);
+            } else post(c, in, out, path, query, headers, known, secret);
+        } catch (Exception ignored) {
+            // Never forward a parser exception to McpServer's log. Android includes the input in its message.
+        } finally {
+            c.close();
+            open.remove(c);
+            if (c.request != 0) log.accept("hang-up " + elapsed(c.request) + " ms");
+        }
+    }
+
+    private static void unauthorized(OutputStream out) throws IOException {
+        McpServer.send(out, 401, "application/json", "{\"error\":\"unauthorized\"}");
+    }
+
+    private static final byte[] END = new byte[0];
+
+    /** Producers never write or wait for room, even when a peer stops reading during the handshake. */
+    private static final class Connection {
+        final Socket socket;
+        final ArrayBlockingQueue<byte[]> queue = new ArrayBlockingQueue<>(256);
+        volatile boolean gone;
+        volatile long request;
+        private int pending;
+
+        Connection(Socket socket) {
+            this.socket = socket;
+        }
+
+        synchronized void send(byte[] data) {
+            if (gone) return;
+            if (data.length > MAX - pending || !queue.offer(data)) abort();
+            else pending += data.length;
+        }
+
+        synchronized void abort() {
+            if (gone) return;
+            gone = true;
+            timer.execute(this::close);
+        }
+
+        void close() {
+            gone = true;
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+            }
+        }
+
+        void write(OutputStream out, InputStream http, boolean stream) {
+            try {
+                long ping = System.nanoTime();
+                while (!gone) {
+                    byte[] data = queue.poll(http == null ? TICK : 1000, MILLISECONDS);
+                    if (data == END) return;
+                    if (data != null) {
+                        synchronized (this) {
+                            pending -= data.length;
+                        }
+                    } else if (http == null) {
+                        data = event("tick", obj("ts", System.currentTimeMillis()));
+                    } else {
+                        if (McpServer.gone(socket, http)) return;
+                        if (!stream || elapsed(ping) < 10000) continue;
+                        data = ": ping\n\n".getBytes(UTF_8);
+                    }
+                    out.write(data);
+                    out.flush();
+                    ping = System.nanoTime();
+                }
+            } catch (IOException | InterruptedException ignored) {
+            } finally {
+                close();
+            }
+        }
+    }
+
+    private static long elapsed(long start) {
+        return (System.nanoTime() - start) / 1000000;
+    }
+
+    private static JSONObject obj(Object... fields) {
+        JSONObject o = new JSONObject();
+        try {
+            for (int i = 0; i < fields.length; i += 2) o.put((String) fields[i], fields[i + 1]);
+        } catch (JSONException impossible) {
+            throw new IllegalArgumentException(impossible);
+        }
+        return o;
+    }
+
+    private JSONObject parse(String text) {
+        try {
+            org.json.JSONTokener tokens = new org.json.JSONTokener(text);
+            JSONObject data = new JSONObject(tokens);
+            if (tokens.nextClean() == 0) return data;
+        } catch (JSONException | StackOverflowError ignored) {
+        }
+        log.accept("bad JSON, " + text.getBytes(UTF_8).length + " bytes");
+        return null;
+    }
+
+    private static byte[] event(String name, JSONObject payload) {
+        return WebSocket.text(obj("type", "event", "event", name, "payload", payload).toString());
+    }
+
+    private static byte[] response(Object id, boolean ok, JSONObject payload) {
+        return WebSocket.text(obj("type", "res", "id", id, "ok", ok, ok ? "payload" : "error", payload).toString());
+    }
+
+    private static void refuse(Connection c, Object id, String reason) {
+        JSONObject error = obj("code", "INVALID_REQUEST", "message", reason, "details",
+                "protocol mismatch".equals(reason) ? obj("code", "PROTOCOL_MISMATCH") : null);
+        c.send(response(id, false, error));
+    }
+
+    private void gateway(Connection c, InputStream in, OutputStream out, Map<String, String> headers,
+                         Runnable known, String secret) throws Exception {
+        String wsKey = headers.get("sec-websocket-key");
+        if (wsKey == null || !wsKey.matches("[a-zA-Z0-9+/]{22}==")
+                || !"13".equals(headers.get("sec-websocket-version"))) {
+            McpServer.send(out, 400, null, null);
+            return;
+        }
+        ScheduledFuture<?> cutoff = timer.schedule(c::close, deadline, MILLISECONDS);
+        Thread writer = new Thread(() -> c.write(out, null, false), "Glasses writer");
+        try {
+            out.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                    + "Sec-WebSocket-Accept: " + WebSocket.accept(wsKey) + "\r\n\r\n").getBytes(UTF_8));
+            out.flush();
+            writer.start();
+            c.send(event("connect.challenge", obj("nonce", UUID.randomUUID().toString().replace("-", ""),
+                    "ts", System.currentTimeMillis())));
+            WebSocket ws = new WebSocket(in, c::send);
+            boolean connected = false;
+            while (!c.gone) {
+                String text = ws.read(connected ? MAX : 65536);
+                if (text == null || c.gone) break;
+                JSONObject req = parse(text);
+                Object id = req == null ? null : req.opt("id");
+                String method = req == null ? "" : req.optString("method");
+                JSONObject p = req == null ? null : req.optJSONObject("params");
+                if (p == null) p = new JSONObject();
+                if (id == null || !"req".equals(req.optString("type")) || (!connected && !"connect".equals(method))) {
+                    refuse(c, id == null ? "" : id, "invalid request");
+                    c.send(WebSocket.close(1008));
+                    break;
+                }
+                if (!connected) {
+                    if (!connect(c, id, p, secret)) break;
+                    if (!cutoff.cancel(false) || c.gone) return;
+                    c.socket.setSoTimeout(0);
+                    known.run();
+                    connected = true;
+                } else if ("health".equals(method)) {
+                    c.send(response(id, true, obj("ok", true)));
+                } else if ("chat.send".equals(method)) {
+                    chat(c, id, p);
+                } else {
+                    log.accept("unknown method " + (method.matches("[A-Za-z][A-Za-z0-9._]{0,31}") ? method : "?"));
+                    refuse(c, id, "unknown method");
+                }
+            }
+            // Give the writer a bounded chance to send the close frame before the socket goes away.
+            c.send(END);
+            writer.join(1000);
+        } finally {
+            cutoff.cancel(false);
+            c.close();
+            writer.interrupt();
+            writer.join();
+        }
+    }
+
+    private boolean connect(Connection c, Object id, JSONObject p, String secret) {
+        JSONObject auth = p.optJSONObject("auth");
+        if (auth == null) auth = new JSONObject();
+        int min = p.optInt("minProtocol", 4), max = p.optInt("maxProtocol", 4);
+        String role = p.optString("role", "operator");
+        boolean valid = matches(secret, auth.optString("token"));
+        boolean protocol = min <= 4 && max >= 4;
+        log.accept("connect token=" + auth.has("token") + " deviceToken=" + auth.has("deviceToken")
+                + " password=" + auth.has("password") + " device=" + p.has("device")
+                + " role=" + ("operator".equals(role) || "node".equals(role) ? role : "other")
+                + " range=" + min + "-" + max + (!valid ? " refused token" : !protocol ? " refused protocol" : " accepted"));
+        if (!valid || !protocol) {
+            refuse(c, id, !valid ? "unauthorized" : "protocol mismatch");
+            c.send(WebSocket.close(valid ? 1002 : 1008));
+            return false;
+        }
+        JSONArray scopes = p.optJSONArray("scopes");
+        JSONObject defaults = obj("defaultAgentId", "main", "mainKey", "main", "mainSessionKey", "agent:main:main");
+        JSONObject snapshot = obj("presence", new JSONArray(), "health", obj(), "uptimeMs", elapsed(START),
+                "stateVersion", obj("presence", 0, "health", 0), "sessionDefaults", defaults);
+        c.send(response(id, true, obj("type", "hello-ok", "protocol", 4,
+                "server", obj("version", BuildInfo.VERSION, "connId", UUID.randomUUID().toString()),
+                "features", obj("methods", new JSONArray().put("health").put("chat.send"),
+                        "events", new JSONArray().put("connect.challenge").put("chat").put("tick")),
+                "snapshot", snapshot, "auth", obj("role", role, "scopes", scopes == null ? new JSONArray() : scopes),
+                "policy", obj("maxPayload", MAX, "maxBufferedBytes", MAX, "tickIntervalMs", TICK))));
+        return true;
+    }
+
+    private void chat(Connection c, Object id, JSONObject p) {
+        String run = p.optString("idempotencyKey", "");
+        if (run.isEmpty()) run = UUID.randomUUID().toString();
+        String session = p.optString("sessionKey", "agent:main:main");
+        Answer answer;
+        synchronized (runs) {
+            answer = runs.get(run);
+            log.accept("chat.send sessionKey=" + p.has("sessionKey") + " message=" + p.has("message")
+                    + " idempotencyKey=" + p.has("idempotencyKey") + (answer == null ? " new" : " repeated"));
+            if (answer != null) {
+                answer.resume(c, id, session);
+                return;
+            }
+            answer = new Answer(c, run, session, false);
+            runs.put(run, answer);
+            if (runs.size() > 20) runs.remove(runs.keySet().iterator().next());
+            c.send(response(id, true, obj("runId", run, "status", "started")));
+        }
+        asker.ask(p.optString("message", "").trim(), answer);
+    }
+
+    private void post(Connection c, InputStream in, OutputStream out, String path, String query,
+                      Map<String, String> headers, Runnable known, String secret) throws Exception {
+        String auth = headers.get("authorization");
+        boolean bearer = auth != null && auth.regionMatches(true, 0, "Bearer ", 0, 7);
+        String flags = "POST " + (CHAT.equals(path) ? CHAT : "other path")
+                + " auth=" + (auth == null ? "none" : bearer ? "bearer" : "other")
+                + " queryToken=" + (query != null && query.matches("(?i)(.*&)?(access_)?token=.*"));
+        if (!bearer || !matches(secret, auth.substring(7))) {
+            log.accept(flags);
+            unauthorized(out);
+            return;
+        }
+        known.run();
+        byte[] body;
+        try {
+            body = McpServer.readBody(in, headers, MAX);
+        } catch (McpServer.TooLarge e) {
+            McpServer.send(out, 413, null, null);
+            return;
+        } catch (NumberFormatException | IOException e) {
+            log.accept("bad request body");
+            McpServer.send(out, 400, null, null);
+            return;
+        }
+        JSONObject request = parse(new String(body, UTF_8));
+        if (request == null) {
+            McpServer.send(out, 400, null, null);
+            return;
+        }
+        boolean stream = request.optBoolean("stream");
+        JSONArray messages = request.optJSONArray("messages");
+        int count = messages == null ? 0 : messages.length();
+        boolean system = false, user = false;
+        Object content = null;
+        for (int i = 0; i < count; i++) {
+            JSONObject msg = messages.optJSONObject(i);
+            if (msg == null) continue;
+            String role = msg.optString("role");
+            if ("system".equals(role)) system = true;
+            if ("user".equals(role)) {
+                user = true;
+                content = msg.opt("content");
+            }
+        }
+        log.accept(flags + " stream=" + stream + " messages=" + count + " system=" + system + " user=" + user
+                + " content=" + (content instanceof String ? "string" : content instanceof JSONArray ? "parts" : "other")
+                + " userField=" + request.has("user") + " sessionHeader=" + headers.containsKey("x-openclaw-session-key"));
+        if (!user) {
+            McpServer.send(out, 400, null, null);
+            return;
+        }
+        StringBuilder words = new StringBuilder();
+        if (content instanceof String) words.append(content);
+        if (content instanceof JSONArray) {
+            JSONArray parts = (JSONArray) content;
+            for (int i = 0; i < parts.length(); i++) {
+                JSONObject part = parts.optJSONObject(i);
+                if (part != null && "text".equals(part.optString("type"))) words.append(part.optString("text")).append(' ');
+            }
+        }
+        if (stream) {
+            out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n"
+                    + "Connection: close\r\n\r\n").getBytes(UTF_8));
+            out.flush();
+        }
+        if (c.gone) return;
+        Answer answer = new Answer(c, "chatcmpl-" + UUID.randomUUID(), null, stream);
+        asker.ask(words.toString().trim(), answer);
+        c.write(out, in, stream);
+    }
+
+    /** A retry moves the output of this turn atomically with its acknowledgement. */
+    private final class Answer implements Reply {
+        private final long start = System.nanoTime(), created = System.currentTimeMillis() / 1000;
+        private final String run;
+        private final boolean stream;
+        private final StringBuilder all = new StringBuilder();
+        private Connection client;
+        private String session;
+        private int seq;
+        private boolean ended;
+
+        Answer(Connection client, String run, String session, boolean stream) {
+            this.client = client;
+            client.request = start;
+            this.run = run;
+            this.session = session;
+            this.stream = stream;
+        }
+
+        synchronized void resume(Connection c, Object id, String key) {
+            session = key;
+            c.send(response(id, true, obj("runId", run, "status", ended ? "ok" : "in_flight")));
+            if (ended) c.send(chatEvent(null));
+            else {
+                client.request = 0;
+                client = c;
+                c.request = start;
+            }
+        }
+
+        @Override public synchronized boolean gone() {
+            return client == null || client.gone;
+        }
+
+        @Override public synchronized void text(String words) {
+            if (ended || words.isEmpty()) return;
+            if (all.length() == 0) log.accept("first text " + elapsed(start) + " ms");
+            else words = "\n" + words;
+            all.append(words);
+            if (session != null) client.send(chatEvent(words));
+            else if (stream) client.send(chunk(words));
+        }
+
+        @Override public synchronized void end() {
+            if (ended) return;
+            ended = true;
+            log.accept("end " + elapsed(start) + " ms");
+            if (session != null) client.send(chatEvent(null));
+            else {
+                if (stream) {
+                    client.send(chunk(null));
+                    client.send("data: [DONE]\n\n".getBytes(UTF_8));
+                } else {
+                    byte[] body = completion(obj("role", "assistant", "content", all.toString()), "stop").getBytes(UTF_8);
+                    client.send(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                            + body.length + "\r\nConnection: close\r\n\r\n").getBytes(UTF_8));
+                    client.send(body);
+                }
+                client.send(END);
+            }
+            if (client.request == start) client.request = 0;
+            client = null;
+        }
+
+        private byte[] chatEvent(String delta) {
+            JSONObject message = obj("role", "assistant", "timestamp", System.currentTimeMillis(),
+                    "content", new JSONArray().put(obj("type", "text", "text", all.toString())));
+            return event("chat", obj("runId", run, "sessionKey", session, "seq", ++seq,
+                    "state", delta == null ? "final" : "delta", "deltaText", delta, "message", message));
+        }
+
+        private String completion(JSONObject message, Object finish) {
+            JSONObject choice = obj("index", 0, stream ? "delta" : "message", message, "finish_reason", finish);
+            return obj("id", run, "object", stream ? "chat.completion.chunk" : "chat.completion",
+                    "created", created, "model", "openclaw/default", "choices", new JSONArray().put(choice)).toString();
+        }
+
+        private byte[] chunk(String words) {
+            return ("data: " + completion(words == null ? obj() : obj("role", "assistant", "content", words),
+                    words == null ? "stop" : JSONObject.NULL) + "\n\n").getBytes(UTF_8);
+        }
+    }
+
+    enum Phrase { NONE, WORKING, CARD, HANDOVER }
+    enum End { RUNNING, QUEUED, ANSWERED, NO_REPLY }
+
+    static Phrase phrase(long ms, boolean said, boolean card, boolean previousCard) {
+        if (ms >= 120000) return Phrase.HANDOVER;
+        if (card && !previousCard) return Phrase.CARD;
+        if (!said && ms >= 6000) return Phrase.WORKING;
+        return Phrase.NONE;
+    }
+
+    static End end(boolean running, long autoWaitAt, boolean answered) {
+        if (running) return End.RUNNING;
+        if (autoWaitAt != 0) return End.QUEUED;
+        return answered ? End.ANSWERED : End.NO_REPLY;
+    }
+
+    static boolean notifyPhone(End end, long ms, boolean handed, boolean gone) {
+        return (end == End.ANSWERED || end == End.NO_REPLY) && (ms > 20000 || handed || gone);
+    }
+
+    static GlassesLink phone() {
+        return Phone.link;
+    }
+
+    /** One chat and at most one turn listening to it. Only ask enters from a socket thread. */
+    private static final class Phone implements Asker, ChatHub.Listener, Runnable {
+        static final GlassesLink link = new GlassesLink(() -> Secrets.get(BuddyApp.context(), KEY),
+                new Phone(), line -> Log.i("BuddyGlasses", line), 30000);
+        private final Handler main = new Handler(Looper.getMainLooper());
+        private final Context app = BuddyApp.context();
+        private Sessions.Session chat;
+        private Reply reply;
+        private long start;
+        private boolean said, answered, card, handed;
+        private PowerManager.WakeLock wake;
+
+        @Override public void ask(String text, Reply r) {
+            main.post(() -> deliver(text, r));
+        }
+
+        private void deliver(String text, Reply r) {
+            if (text.isEmpty() || BuddyService.get() == null) {
+                r.text(app.getString(text.isEmpty() ? R.string.memo_empty : R.string.watch_buddy_off));
+                r.end();
+                return;
+            }
+            ChatHub hub = ChatHub.get(app);
+            Sessions.Session ses = hub.sessions.find(Prefs.glassesChat(app));
+            if (ses == null) {
+                ses = hub.sessions.create(Prefs.backend(app), false, Prefs.devMode(app));
+                Prefs.setGlassesChat(app, ses.id);
+                hub.rename(ses, app.getString(R.string.memo_chat));
+            }
+            String refusal = hub.send(ses, text);
+            if (refusal != null) {
+                r.text(refusal);
+                r.end();
+                return;
+            }
+            if (chat != null) release(); // a note to the running chat takes over its replies
+            chat = ses;
+            reply = r;
+            start = SystemClock.elapsedRealtime();
+            said = answered = card = handed = false;
+            if (!ses.running) {
+                checkEnd();
+                return;
+            }
+            ses.watch = true;
+            hub.addListener(this);
+            wake = app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "buddy:glasses");
+            wake.acquire(15 * 60000L);
+            main.postDelayed(this, 1000);
+        }
+
+        @Override public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
+            if (chat != ses || handed || (msg.kind != Bubble.Kind.BUDDY && msg.kind != Bubble.Kind.ERROR)) return;
+            String words = Voice.spoken(app, msg.text.isEmpty() ? msg.label() : msg.text);
+            if (words.isEmpty()) return;
+            reply.text(words.length() > 3000 ? words.substring(0, 3000) + "…" : words);
+            answered = said = true;
+        }
+
+        @Override public void run() {
+            boolean waiting = BuddyService.cardWaiting(chat.id);
+            Phrase due = phrase(SystemClock.elapsedRealtime() - start, said, waiting, card);
+            card = waiting;
+            if (due == Phrase.HANDOVER) {
+                reply.text(app.getString(R.string.memo_handover));
+                reply.end();
+                handed = true;
+                return;
+            }
+            if (due != Phrase.NONE) {
+                reply.text(app.getString(due == Phrase.CARD ? R.string.memo_card : R.string.memo_working));
+                said = true;
+            }
+            main.postDelayed(this, 1000);
+        }
+
+        @Override public void onChatsChanged() {
+            // ChatHub may already have posted a follow-up for notes the agent missed.
+            if (chat != null && (!chat.running || ChatHub.get(app).sessions.find(chat.id) == null)) main.post(this::checkEnd);
+        }
+
+        private void checkEnd() {
+            if (chat == null) return;
+            boolean exists = ChatHub.get(app).sessions.find(chat.id) == chat;
+            End state = end(exists && chat.running, exists ? chat.autoWaitAt : 0, answered);
+            if (state == End.RUNNING) return;
+            if (!handed && state != End.ANSWERED) {
+                reply.text(app.getString(state == End.QUEUED ? R.string.memo_queued : R.string.memo_no_reply));
+            }
+            if (exists && notifyPhone(state, SystemClock.elapsedRealtime() - start, handed, reply.gone())) {
+                KeepAwake.notifyEnded(app, chat);
+            }
+            release();
+        }
+
+        private void release() {
+            if (!handed) reply.end();
+            main.removeCallbacks(this);
+            ChatHub.get(app).removeListener(this);
+            chat.watch = false;
+            chat = null;
+            reply = null;
+            if (wake != null && wake.isHeld()) wake.release();
+            wake = null;
+        }
+    }
+}

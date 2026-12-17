@@ -25,7 +25,7 @@ import java.util.concurrent.Executors;
 /**
  * Minimal MCP server (Streamable HTTP, JSON responses only) bound to 127.0.0.1.
  * Also accepts POST /event from the helper in Buddy's Linux to stream Claude Code output to the bubble.
- * Every request must carry "Authorization: Bearer <token>".
+ * MCP requests carry "Authorization: Bearer <token>". Hi Memo checks its own key in GlassesLink.
  */
 final class McpServer {
     static final int PORT = 8765;
@@ -191,6 +191,7 @@ final class McpServer {
     void stop() {
         running = false;
         Glasses.forget();
+        GlassesLink.closeAll();
         try {
             if (socket != null) socket.close();
             if (tailnetSocket != null) tailnetSocket.close();
@@ -390,6 +391,10 @@ final class McpServer {
                 send(out, r.code, "application/json", r.body, r.headers);
                 return;
             }
+            if (GlassesLink.takes(method, path, headers)) {
+                GlassesLink.phone().serve(s, in, out, path, q >= 0 ? rawPath.substring(q + 1) : null, headers, () -> known(s));
+                return;
+            }
             // the browser coming back from Sign in with OpenRouter: no token (it's the browser), so OpenRouterAuth takes
             // only the state of the sign-in it is waiting for, once, and the page it gets says nothing of what came in
             if (OpenRouterAuth.PATH.equals(path) && "GET".equals(method)) {
@@ -502,7 +507,7 @@ final class McpServer {
     static final ThreadLocal<java.util.function.BooleanSupplier> CALLER_GONE = new ThreadLocal<>();
 
     /** Each connection carries one request, already read: the client sends nothing more, so EOF means it hung up. */
-    private static boolean gone(Socket s, InputStream in) {
+    static boolean gone(Socket s, InputStream in) {
         try {
             s.setSoTimeout(50);
             return in.read() == -1;
@@ -572,7 +577,7 @@ final class McpServer {
         }
     }
 
-    private static void send(OutputStream out, int code, String type, String body) throws IOException {
+    static void send(OutputStream out, int code, String type, String body) throws IOException {
         send(out, code, type, body, null);
     }
 
@@ -665,7 +670,7 @@ final class McpServer {
     private static final long DRAIN_MAX = 256L * 1024 * 1024;
 
     /** The request's body is over its limit. It was read to its end and thrown away, so an answer still gets through. */
-    private static final class TooLarge extends IOException {
+    static final class TooLarge extends IOException {
         final long size;
 
         TooLarge(long size) {
@@ -674,7 +679,7 @@ final class McpServer {
         }
     }
 
-    private static byte[] readBody(InputStream in, Map<String, String> headers, int max) throws IOException {
+    static byte[] readBody(InputStream in, Map<String, String> headers, int max) throws IOException {
         String te = headers.get("transfer-encoding");
         if (te != null && te.toLowerCase(Locale.ROOT).contains("chunked")) {
             ByteArrayOutputStream body = new ByteArrayOutputStream();

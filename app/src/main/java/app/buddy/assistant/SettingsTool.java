@@ -651,7 +651,7 @@ final class SettingsTool {
         };
     }
 
-    /** A key kept somewhere else than a server record: ElevenLabs'. */
+    /** A key kept outside a server record. */
     interface KeyStore {
         void write(String key) throws Exception;
     }
@@ -673,6 +673,60 @@ final class SettingsTool {
             String store(String key) throws Exception {
                 store.write(key);
                 return "";
+            }
+        };
+    }
+
+    /** Hi Memo makes its own key after approval. Copy first so a clipboard failure leaves the old setup working. */
+    static Setting glassesKey(Supplier<String> saved, Consumer<String> copy, KeyStore store, Runnable close) {
+        return new Setting("glasses/key", "new to copy a new Hi Memo key to the phone clipboard, or \"\" to turn it off") {
+            @Override
+            String get() {
+                String hash = digest(saved.get());
+                return hash.isEmpty() ? null : hash;
+            }
+
+            @Override
+            String view(String snapshot) {
+                return snapshot == null ? "none" : "set";
+            }
+
+            @Override
+            String check(String value) {
+                if (!value.isEmpty() && !value.equals("new")) throw new IllegalArgumentException(name + " takes " + allowed);
+                return value;
+            }
+
+            @Override
+            String[] card(String snapshot, String value) {
+                return new String[]{view(snapshot), value.isEmpty() ? "remove the key and turn off Hi Memo in Buddy"
+                        : "make a new key for the Glasses chat and copy it to the phone clipboard"};
+            }
+
+            @Override
+            String set(String value) {
+                String key = "";
+                if (!value.isEmpty()) {
+                    byte[] bytes = new byte[24];
+                    new java.security.SecureRandom().nextBytes(bytes);
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : bytes) hex.append(String.format("%02x", b));
+                    key = hex.toString();
+                    try {
+                        copy.accept(key);
+                    } catch (Exception e) {
+                        throw new IllegalStateException("Couldn't copy the key. Any old key and open connections still work.");
+                    }
+                }
+                try {
+                    store.write(key);
+                } catch (Exception e) {
+                    throw new IllegalStateException(key.isEmpty() ? "Couldn't remove the key. The old key still works."
+                            : "Couldn't save the key. Any old key still works. The copied key won't work.");
+                }
+                close.run();
+                return key.isEmpty() ? "" : ". In MemoMind's OpenClaw Config, paste it into Access Token and Access Token (SSE)."
+                        + " Set Gateway WS URL to ws://127.0.0.1:8765 and SSE Chat URL to http://127.0.0.1:8765/v1/chat/completions.";
             }
         };
     }
@@ -2034,8 +2088,9 @@ final class SettingsTool {
                         + "mcp/<id> with its address), put just the key in a file in Buddy's Linux, without printing it (from "
                         + "Bitwarden: the secret's value), and pass its path as key_file. An MCP server that wants its key in "
                         + "another header than Authorization: Bearer takes the line \"Header-Name: key\". On a /key name, value "
-                        + "\"\" removes the key. Needs Linux tools in this chat. Apart from computers, tokens and server "
-                        + "addresses are never shown or changed here.",
+                        + "\"\" removes the key. A key_file needs Linux tools in this chat. For Hi Memo, glasses/key with value "
+                        + "new makes a key and copies it to the phone clipboard. Other tokens and existing server addresses "
+                        + "are never shown or changed here, except for computers.",
                 Tools.props().put("name", Tools.strProp("Optional: the setting, as listed (e.g. read_aloud)"))
                         .put("value", Tools.strProp("Optional: the new value; needs name"))
                         .put("key_file", Tools.strProp("Optional: a file in Buddy's Linux that holds just the key (e.g. "
@@ -2046,7 +2101,7 @@ final class SettingsTool {
     /** buddy_settings: what the agent is told. */
     String call(JSONObject a) throws Exception {
         String name = a.optString("name").trim();
-        java.util.concurrent.Executor main = svc::runOnMain;
+        Executor main = r -> svc.runOnMain(r);
         String here = McpServer.CALLER_CHAT.get(); // a request-thread ThreadLocal: read it before going to the main thread
         String file = a.has("key_file") ? a.optString("key_file") : null;
         if (name.isEmpty()) return file != null ? "key_file needs a name" : onMain(main, () -> listing(here));
@@ -2123,6 +2178,18 @@ final class SettingsTool {
                 if (key.isEmpty()) ElevenLabs.signOut(svc);
                 else ElevenLabs.saveKey(svc, key);
             }, Linux.root(svc), file);
+        }
+        if (name.equals("glasses/key")) {
+            return glassesKey(() -> Secrets.get(svc, GlassesLink.KEY), key -> {
+                android.content.ClipData clip = android.content.ClipData.newPlainText("Hi Memo", key);
+                android.os.PersistableBundle extras = new android.os.PersistableBundle();
+                extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                clip.getDescription().setExtras(extras);
+                svc.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(clip);
+            }, key -> {
+                if (key.isEmpty()) Secrets.remove(svc, GlassesLink.KEY);
+                else Secrets.put(svc, GlassesLink.KEY, key);
+            }, GlassesLink::closeAll);
         }
         if (name.startsWith("computer/")) return computer(svc, name.substring(9));
         if (name.startsWith("device/")) {
@@ -2440,6 +2507,7 @@ final class SettingsTool {
         for (McpServers.S m : McpServers.all()) b.append(mcpLine(m, McpServers.header(svc, m.id) != null)).append('\n');
         b.append("\nElevenLabs: elevenlabs/key (").append(ElevenLabs.signedIn(svc) ? "set" : "none")
                 .append("; with key_file), elevenlabs/voice\n");
+        b.append('\n').append(find(svc, "glasses/key").line()).append('\n');
         b.append("\nComputers (computer/<name>; user@address[:port] adds one or changes its address, \"\" removes it):\n");
         for (Computers.Computer m : Computers.all(svc)) {
             b.append("computer/").append(m.name).append(" = ").append(m.where()).append('\n');

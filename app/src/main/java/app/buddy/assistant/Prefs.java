@@ -28,6 +28,14 @@ final class Prefs {
         return System.currentTimeMillis() - at < 6 * 3600_000L ? sp(c).getString("left_chat", null) : null;
     }
 
+    static String glassesChat(Context c) {
+        return sp(c).getString("glasses_chat", null);
+    }
+
+    static void setGlassesChat(Context c, String id) {
+        sp(c).edit().putString("glasses_chat", id).apply();
+    }
+
     /** Shared secret for the local MCP server; generated once per install. */
     static synchronized String token(Context c) {
         String t = sp(c).getString("token", null);

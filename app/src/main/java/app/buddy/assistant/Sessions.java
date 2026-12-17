@@ -254,7 +254,7 @@ final class Sessions {
         final List<Msg> messages = new ArrayList<>();
         // runtime only
         boolean running, gotText, unread;
-        /** The run answers to the user's watch (WatchLink): no read-aloud and no "run ended" notification on the phone. */
+        /** The run answers to the watch (WatchLink) or glasses (GlassesLink): no read-aloud and no "run ended" notification on the phone. */
         boolean watch;
         /** When its agent last started a Linux or file step (elapsedRealtime; not saved). */
         volatile long otherToolAt;
