@@ -42,24 +42,32 @@ package-private static in `Tools`:
 `runOnComputer` keeps its checks, then passes a lambda that calls `askConfirm` and one that does `showActivity` and
 `Computers.run`. Tests then run the shipping logic, including "a deny runs nothing".
 
-**Text.** Edit the English sentences in place; leave the 18 translations (they stay true for every mode but Bypass, and
-the Bypass sheet, where the user opts in, is English only in every language). `mcp-bridge/tools.json` stays: it serves
-sessions outside Buddy, which always card.
+**Text.** No text may still promise a card for every command, least of all the cards that let a computer in. Three
+upstream strings do (`web_card_computer`, `computers_intro`, `computers_mode_each`), each with 18 translations. They get
+fork-only replacements in `values/strings.xml`, English only like the fork's other strings, and the four call sites use
+those. Every language then shows the accurate English text, and no upstream string or translation changes. Text written
+in Java, `index.html` and the docs is edited in place. `mcp-bridge/tools.json` stays: it serves sessions outside Buddy,
+which always card.
 
 Alternatives considered:
 - Pass `true` (no card ever in Bypass): breaks the "passwords, codes and keys, money still ask" promise. Offered in Q1.
 - Check the mode in `runOnComputer`: duplicates `askConfirm` and its note.
 - A per-computer "don't ask" switch (`Computer.mode`): new setting, not asked for.
 - Test `Bypass.skips` only: already tested, and proves nothing about this tool.
+- Correct the three strings in all 19 locales: 54 machine-translated safety sentences nobody here can check, and a merge
+  conflict at each upstream sync that touches them.
 
 ## Steps
 
 1. **Code and tests.** `app/src/main/java/app/buddy/assistant/Tools.java`: add `CommandCard` and `computerRun`, use them
    in `runOnComputer`, fix its Javadoc ("after their OK" → "after their OK, or in a Bypass chat without it"). New
-   `app/src/test/java/app/buddy/assistant/ComputerBypassTest.java` with T1-T5.
+   `app/src/test/java/app/buddy/assistant/ComputerBypassTest.java` with T1-T5 (T3b included).
 2. **What agents and the code say.** `Tools.java:182`: "The user approves commands on a card first, unless this chat is
    set to Bypass (a command that names a secret or money still asks)." `Computers.java:26` comment: "Every command shows
-   on an approval card first, except in a Bypass chat (042)."
+   on an approval card first, except in a Bypass chat (042)." `OtherDevicesActivity.java:168` Javadoc: drop "(every
+   command asks)". `SettingsTool.java:761`, the `buddy_settings` card for adding a computer: "...agents can then run
+   commands there, each on its own card except in chats set to Bypass". `phoneOnly` (`:773`) is not touched. Extend the
+   card assertion at `SettingsCoverageTest.java:897` to the end of that sentence.
 3. **Docs.**
    - `docs/GUIDE.md:114`: "Every command shows on a card first, except in a chat set to Bypass: there it runs at once, as
      your user on that computer, and is noted in the chat (a command that names a password, code, key or money still
@@ -67,14 +75,24 @@ Alternatives considered:
    - `docs/GUIDE.md:276` (Bypass): say that commands on your computers run without a card too.
    - `AGENTS.md:44`: after the `buddy_settings` sentence, add that in a Bypass chat `run_on_computer` runs without a card
      unless the command names a secret or money. Leave the "adding a computer still cards" exception.
-4. **UI text, English only.** `app/src/main/res/values/strings.xml`:
-   - `web_card_computer`: "...each command still shows on a card first, except in chats set to Bypass."
-   - `computers_intro`: "...The commands show on a card first, except in chats set to Bypass."
-   - `computers_mode_each`: "Asks before each command, except in Bypass chats"
-   - `chat_approvals_bypass_goes`: new item "Commands on your computers" after "Phone commands"
-   - `chat_approvals_bypass_info`: "running phone commands" → "running commands on the phone and your computers"
+4. **UI text.**
+   - `app/src/main/res/values/strings.xml`, new strings under one "042 (fork)" comment that says which upstream strings
+     they replace and why:
+     - `computer_card_add`: "Add the computer “%1$s” (%2$s)? Agents could then run commands on it; each command still
+       shows on a card first, except in chats set to Bypass." Used at `WebDevices.java:195` and
+       `OtherDevicesActivity.java:238` instead of `web_card_computer`.
+     - `computer_intro_bypass`: "Agents run commands on your own computers over SSH, the way you would in a terminal. The
+       commands show on a card first, except in chats set to Bypass." Used at `OtherDevicesActivity.java:126` instead of
+       `computers_intro`.
+     - `computer_mode_bypass`: "Asks before each command, except in Bypass chats". Used at `OtherDevicesActivity.java:134`
+       instead of `computers_mode_each`.
 
-   `app/src/main/assets/web/index.html:2174`: "Every command shows on a card first, except in chats set to Bypass."
+     The three upstream strings stay in every locale, unused.
+   - Same file, the fork's own strings, in place: `chat_approvals_bypass_goes` gets the item "Commands on your computers"
+     after "Phone commands"; in `chat_approvals_bypass_info`, "running phone commands" → "running commands on the phone
+     and your computers".
+   - `app/src/main/assets/web/index.html:2174`: "Every command shows on a card first, except in chats set to Bypass."
+     `:2223`: "Added. Agents can use it now."
 
 ## Test plan
 
@@ -86,14 +104,21 @@ The test's card stand-in does what `askConfirm` does: if `Bypass.skips(bypass, m
 |---|---|---|
 | T1 | Mode `bypass`, `git status`: 0 cards, 1 run, the result is the command's output | Bypass runs without a card |
 | T2 | Modes `""`, `routine`, `strict`: 1 card each; approved gives 1 run; denied gives 0 runs and "Not run. DENIED..." | The other modes card; a deny runs nothing |
-| T3 | Mode `bypass`, `cat ~/.ssh/id_ed25519`, `gh auth token`, `cat .env`: 1 card each; denied gives 0 runs | Secrets still ask (Q1) |
+| T3 | Mode `bypass`, secrets: `cat ~/.ssh/id_ed25519`, `gh auth token`, `cat .env`: 1 card each; denied gives 0 runs, approved 1 | Secrets still ask (Q1) |
+| T3b | Mode `bypass`, money only: `echo payment`: 1 card; denied gives 0 runs, approved 1. If Nicholas picks "only for secrets" in Q1: 0 cards, 1 run | Money words still ask; tells the two filtered policies apart |
 | T4 | Mode `bypass` with `ruleRun` true: 1 card | No way around cards for a rule's run |
 | T5 | Source check (as `OwnScreensTest` does): `runOnComputer` refuses `outsideRun()` before `computerRun(`, and passes `bypass` through to `askConfirm` | The wiring the stand-ins replace |
 
 - **Chat note:** by reading: `askConfirm` calls `noteBypassed` before it returns `BYPASSED`, unchanged by this feature.
 - **Team members:** by reading `ChatHub.approvalsFor`, unchanged; T2's `""` and `strict` are the only modes they get.
-- **Text:** `grep -rniE "card first|before each command" docs/GUIDE.md AGENTS.md app/src/main` shows no unqualified claim
-  about computer commands outside the translations. `phone_shell`'s own "Ask before each command" lines are not ours.
+- **The add-computer card:** `SettingsCoverageTest` checks the whole warning, Bypass exception included; its existing
+  phone-only tests stay as they are and pass.
+- **Text:** two checks, results in verify.md.
+  - `grep -rnE "R\.string\.(web_card_computer|computers_intro|computers_mode_each)\b" app/src` finds nothing, so no
+    language can show the old promise.
+  - `grep -rniE "card first|before each command|each command asks|every command asks|each on its own card" docs/GUIDE.md
+    AGENTS.md app/src/main/java app/src/main/assets/web app/src/main/res/values` shows no claim about computer commands
+    without the Bypass exception, apart from the three unused upstream strings. `phone_shell`'s lines are not ours.
 - **CI:** the Build workflow on the PR (unit tests, both APKs, helper tests) is green.
 - **On the phone, pending for verify.md** (needs the released app and the Mac, not a blocking gate): in a Bypass chat
   `run_on_computer` with `uname -a` shows no card and leaves the note; in an Ask chat it cards and Deny runs nothing.
@@ -106,6 +131,9 @@ The test's card stand-in does what `askConfirm` does: if `Bypass.skips(bypass, m
 - **Wider reach for a tricked agent.** In Bypass, injected text can lead to commands on the Mac with no card, as the
   user's account. That is the request; the GUIDE sentence says so. The command is always noted in the chat.
 - **Upstream sync.** `Tools.java` and `values/strings.xml` are upstream files; the edits are a few lines each.
+  The three upstream strings we stop using can change upstream without our copies following; the comment names them.
+- **English in other languages.** The add-computer card and the Computers section show three English lines in a translated
+  app. Accurate English beats a translated promise that is false.
 
 ## Questions for Nicholas
 

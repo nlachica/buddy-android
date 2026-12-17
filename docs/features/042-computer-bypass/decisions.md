@@ -31,3 +31,11 @@
   sheet (English in every language) will list computer commands. `mcp-bridge/tools.json` serves sessions outside Buddy,
   which always card, so its sentence is still right.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-16 - Computer texts use fork-only strings, so translations can't promise a card (replaces "translations left")
+- Options: leave the 18 translations; correct the three strings in all 19 locales; three fork-only English strings at the
+  four call sites.
+- Choice: fork-only strings, because the translated add-computer card would ask for access on a promise that is false in
+  Bypass, and the person approving need never see the Bypass sheet (plan review F2). Upstream's strings and translations
+  stay unchanged and unused. Cost: three English lines in a translated app. `mcp-bridge/tools.json` still stays as is.
+- By: Planner (claude-fable-5-2), after plan review round 1

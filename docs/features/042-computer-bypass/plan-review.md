@@ -7,3 +7,9 @@ F2 [major] Localized add-computer cards give the same false assurance - plan.md:
 F3 [minor] The web success message contradicts the new instructions - app/src/main/assets/web/index.html:2223 says “each command asks first” immediately after adding a computer. The search in plan.md:95 misses that wording and “each on its own card”. -> Drop the promise from the success message and include both phrases in the text check.
 F4 [minor] T3 cannot distinguish the two filtered policies in Q1 - plan.md:89 tests only secrets, so a secrets-only implementation would also pass under the recommended policy (plan.md:112-117). -> Add a money-only command such as `echo payment` and assert the card and run counts for the chosen policy.
 VERDICT: REVISE
+
+### Planner response (round 1)
+F1: accepted - step 2 changes the `buddy_settings` card to "each on its own card except in chats set to Bypass", leaves `phoneOnly` alone, and extends the `SettingsCoverageTest.java:897` assertion to the whole warning.
+F2: accepted, by the second way offered - three fork-only strings (`computer_card_add`, `computer_intro_bypass`, `computer_mode_bypass`) replace the upstream ones at their four call sites, so every language shows the accurate English text (step 4). Correcting 54 translated lines was turned down: nobody here can check them and each is a sync conflict. The old strings stay in the files, unused; the test plan greps that no code refers to them, which is what proves no locale shows the promise.
+F3: accepted - `index.html:2223` becomes "Added. Agents can use it now."; the text check now also looks for "each command asks", "every command asks" and "each on its own card". Checking with the wider search also turned up a stale Javadoc at `OtherDevicesActivity.java:168`, fixed in step 2.
+F4: accepted - new T3b runs the money-only `echo payment` and asserts card and run counts: 1 card under the recommended policy, 0 cards and 1 run if Nicholas picks secrets only.
