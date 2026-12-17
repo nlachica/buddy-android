@@ -32,3 +32,15 @@ F6: fixed in 146aa71. `SettingsCoverageTest` asserts the glasses switch reads `o
 F7: fixed in 146aa71. `WebDevices.param` is package-private and `Glasses` uses it (its own copy is gone; a missing `v` is null, which never equals a view's `v`).
 
 Run here: `node --test glasses/test/buddy.test.mjs` 14/14 pass; JUnit `GlassesTest` + `SettingsCoverageTest` 79/79 pass (javac harness, no Gradle). CI not run.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] One storage timeout can stop all HUD updates while clicks still start the microphone - `glasses/plugin/buddy.js:56–68,94–101` and `glasses/plugin/plugin.js:30–35`. I simulated a rejected SDK storage call. A failed get or remove ended `run()` with an unhandled rejection. A failed set after approval installed the token in memory but skipped `wake()`. In each case I could send an authenticated click after pairing, with no further state polls until reload. -> Handle storage errors separately from HTTP errors. Fall back to unpaired on a failed read, clear in-memory state even if removal fails, and wake the loop with the approved token even if saving fails. Test each rejected operation and assert polling resumes with the approved token.
+
+F2 [minor] A late 401 can erase a newly approved pairing - `glasses/plugin/plugin.js:34` and `glasses/plugin/buddy.js:56,67–68,86–97,109–111`. The page's Pair button remains active while paired. Approval wakes the old poll with 401 (`Glasses.java:320–324,339`). I held that response until the new token was saved, then released it. The plugin removed the new token and showed “Click to pair”. This requires manually pairing again while paired and the old response arriving last. Another pairing recovers it. -> Ignore responses belonging to a superseded token in both the poll and click paths. Test a deferred old 401 after successful replacement.
+
+F3 [blocker] Phone-only installation remains unresolved (round 1 F4) - `docs/features/039-glasses-app/brief.md:30–31,39–40` still requires the MMAPP/1 server. `glasses/README.md:18–26` requires Desktop Studio on a computer. The spike explains the ownership refusal, and the Coder correctly escalated the gap in `decisions.md:92–98`. No scope change is recorded. -> The orchestrator should obtain Nicholas's decision. If he accepts Studio, append his clarification and revise the acceptance test. Otherwise establish a supported phone-only import and implement and test that route.
+
+Round 1 F1–F3 and F5–F7 are addressed. Reviewed `main...9fb28ba`. All 14 Node tests and 79 focused JUnit tests passed locally. Two isolated builds with the pinned SDK cache and downloads disabled produced identical packages containing the reviewed scripts. [CI 49961917902](https://github.com/nlachica/buddy-android/actions/runs/49961917902) passed both jobs, including F-Droid reproducibility. I did not test a fresh SDK download, Workbench import or the post-release hardware checks.
+
+VERDICT: REVISE
