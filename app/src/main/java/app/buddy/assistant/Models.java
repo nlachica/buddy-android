@@ -292,6 +292,16 @@ final class Models {
         return can.isEmpty() ? "" : Providers.ref(can.get(0), can.get(0).defaultModel());
     }
 
+    /** Read-only view for pickers and labels. The current run keeps its own agent and model. */
+    static Sessions.Session forDisplay(Sessions.Session s) {
+        if (s.nextAgent.isEmpty()) return s;
+        Sessions.Session next = new Sessions.Session(s.id, s.nextAgent);
+        next.title = s.title;
+        next.lite = s.lite;
+        next.model = s.nextModel == null ? "" : s.nextModel;
+        return next;
+    }
+
     /** The chat's model as it will run: the one picked, or the agent's default. */
     static String effective(Sessions.Session s) {
         return s.model.isEmpty() ? agentDefault(s.backend) : s.model;
@@ -363,6 +373,7 @@ final class Models {
      * A service model that lists its levels (DeepSeek: low, high, max) keeps only those, besides Auto.
      */
     static String[][] efforts(Sessions.Session s) {
+        s = forDisplay(s);
         String ref = effective(s);
         Providers.P p = Providers.of(ref);
         java.util.List<String> levels;
@@ -432,6 +443,7 @@ final class Models {
 
     /** "model · effort" for the chip in a chat's message box: the agent's name is in the title and the box's hint. */
     static String chip(Sessions.Session s) {
+        s = forDisplay(s);
         // a chat on Auto (issue #32): "Auto · OpenCode · Big Pickle", or that it waits for a free agent
         if (Auto.applies(BuddyApp.context(), s)) return Auto.chip(BuddyApp.context(), s);
         int ctx = contextPercent(s);
@@ -447,6 +459,7 @@ final class Models {
 
     /** The chat's model for display: the one picked, or what "Default" really is when the agent told us. */
     static String shownModel(Sessions.Session s) {
+        s = forDisplay(s);
         String eff = effective(s);
         Providers.P p = Providers.of(eff);
         if (p != null) return BuddyApp.str(R.string.models_via, serviceModelName(p, Providers.model(eff)), p.name);

@@ -190,13 +190,14 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         top.addView(back);
         LinearLayout titles = column(this);
         titles.setPaddingRelative(dp(this, 4), 0, dp(this, 4), 0);
-        title = single(title(this, ses.label(), 16));
+        Sessions.Session display = Models.forDisplay(ses);
+        title = single(title(this, display.label(), 16));
         titles.addView(title);
         // the model chip, then Linux tools: in a row only as wide as its chips, the weight just lets the model chip
         // shrink (its text cut short) when a narrow screen has no room for both
         LinearLayout chips = row(this);
         // this chat's agent, by name: a tap hands the chat to another signed-in one (only the user does; issue #32)
-        agentChip = protect(chip(this, ses.brainName()));
+        agentChip = protect(chip(this, display.brainName()));
         agentChip.setPaddingRelative(dp(this, 7), dp(this, 3), dp(this, 3), dp(this, 3));
         // a name, not a model id: in the title's own font, which is also narrower ("Claude Code" then fits whole)
         ((TextView) agentChip.getChildAt(0)).setTypeface(sans(this, 500));
@@ -232,7 +233,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         usage = new UsageGauge(this);
         usage.setLayoutParams(new LinearLayout.LayoutParams(dp(this, 40), dp(this, 44)));
         usage.setBackgroundResource(ripple(this, true));
-        usage.setOnClickListener(v -> ChatUsage.sheet(this, ses));
+        usage.setOnClickListener(v -> ChatUsage.sheet(this, Models.forDisplay(ses)));
         top.addView(usage);
         // agents never change these, even when they may tap Buddy's screens
         options = protect(iconButton(this, R.drawable.ms_tune, getString(R.string.chat_options), MUTED));
@@ -526,7 +527,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         LinearLayout chip = chip(this, "");
         chipText = (TextView) chip.getChildAt(0);
         chip.setOnClickListener(v -> { // (a chat on Auto: its agents and where each stands)
-            if (Auto.applies(this, ses)) autoSheet();
+            if (ses.nextAgent.isEmpty() && Auto.applies(this, ses)) autoSheet();
             else chooseModel();
         });
         FrameLayout chipBox = new FrameLayout(this);
@@ -547,7 +548,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         Ui.caret(field);
         field.onImages(this::addFiles); // pasted, or from the keyboard's clipboard (issue #6)
         input = field;
-        input.setHint(getString(R.string.chat_input_hint, hintName()));
+        input.setHint(getString(R.string.chat_input_hint, hintName(display)));
         input.setHintTextColor(MUTED);
         input.setTextColor(TEXT);
         input.setTextSize(15);
@@ -627,7 +628,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             @Override
             public void afterTextChanged(Editable e) {
                 paintSend();
-                renderSlash();
+                renderSlash(Models.forDisplay(ses).backend);
             }
         });
         paintSend();
@@ -770,7 +771,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         round = null;
         hint = null;
         if (ses.messages.isEmpty()) {
-            hint = text(this, hintText(), 14, MUTED);
+            hint = text(this, hintText(Models.forDisplay(ses)), 14, MUTED);
             hint.setGravity(Gravity.CENTER);
             hint.setPaddingRelative(dp(this, 24), dp(this, 40), dp(this, 24), 0);
             messages.addView(hint, full());
@@ -860,8 +861,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private int shownBack = Sessions.PAGE;
 
     /** The empty-chat hint mentions Linux tools when the chat has them. */
-    private String hintText() {
-        return getString(ses.dev ? R.string.chat_empty_hint_dev : R.string.chat_empty_hint, ses.brainName());
+    private String hintText(Sessions.Session display) {
+        return getString(ses.dev ? R.string.chat_empty_hint_dev : R.string.chat_empty_hint, display.brainName());
     }
 
     /** The last message shown here: if the chat moved on while this screen was hidden, it's redrawn on return. */
@@ -1091,7 +1092,8 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     /** While the message is "/" and a name's start: the skills that match, and /compact for Claude Code. */
-    private void renderSlash() {
+    private void renderSlash(String agent) {
+        slashList.setTag(agent);
         slashList.removeAllViews();
         String t = input.getText().toString();
         if (!t.matches("/[a-z0-9-]*") || !Linux.installed(this)) {
@@ -1100,7 +1102,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         }
         String q = t.substring(1);
         java.util.List<String[]> items = new java.util.ArrayList<>();
-        if ("claude".equals(ses.backend)) items.add(new String[]{"compact", getString(R.string.chat_context_compact)});
+        if ("claude".equals(agent)) items.add(new String[]{"compact", getString(R.string.chat_context_compact)});
         for (Skills.Skill s : Skills.all(this)) items.add(new String[]{s.name, s.description});
         int n = 0;
         for (String[] it : items) {
@@ -1223,7 +1225,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     private java.util.List<String[]> agents() {
         java.util.List<String[]> agents = new java.util.ArrayList<>();
         for (Account a : Account.ALL) {
-            if (a.agent.equals(ses.backend) || SetupState.signedIn(this, a.agent)) agents.add(new String[]{a.agent, a.name()});
+            if (a.agent.equals(ses.backend) || a.agent.equals(ses.nextAgent) || SetupState.signedIn(this, a.agent)) agents.add(new String[]{a.agent, a.name()});
         }
         return agents;
     }
@@ -1236,7 +1238,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         // (not a member's or sub-agent's chat: a member's agent is the team's to say, see Team)
         if (!ses.parent.isEmpty()) return;
         final boolean busy = Team.working(hub, ses);
-        final String picked = busy && !ses.nextAgent.isEmpty() ? ses.nextAgent : ses.backend;
+        final String picked = Models.forDisplay(ses).backend;
         final Dialog[] d = new Dialog[1];
         LinearLayout c = column(this);
         c.addView(title(this, getString(R.string.rules_agent), 18));
@@ -1268,6 +1270,29 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         d[0].show();
     }
 
+    /** A picker can outlive a change made on another screen. */
+    static boolean pickerCurrent(Sessions.Session ses, String agent) {
+        if (agent.equals(Models.forDisplay(ses).backend)) return true;
+        android.util.Log.w("Buddy", "Discarded stale picker tap for " + agent);
+        return false;
+    }
+
+    static void pickModel(ChatHub hub, Sessions.Session ses, String agent, String model) {
+        if (!pickerCurrent(ses, agent)) return;
+        if (!ses.nextAgent.isEmpty()) {
+            // An explicit Default ("") also overrides a model restored on a switch straight back.
+            if (!model.equals(ses.nextModel)) hub.switchLater(ses, ses.nextAgent, model);
+        } else if (ses.auto || !model.equals(ses.model)) hub.setModel(ses, model);
+    }
+
+    /** The switch queue has no effort slot. Show the new levels until the pick takes effect. */
+    static java.util.Set<String> disabledEfforts(Sessions.Session ses, String[][] efforts) {
+        if (ses.nextAgent.isEmpty()) return null;
+        java.util.Set<String> disabled = new java.util.HashSet<>();
+        for (String[] level : efforts) disabled.add(level[0]);
+        return disabled;
+    }
+
     /** Pick this chat's model; the conversation continues with the new one. */
     private void chooseModel() {
         final Dialog[] d = new Dialog[1];
@@ -1276,32 +1301,35 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             d[0].dismiss();
             chooseModel();
         });
+        Sessions.Session display = Models.forDisplay(ses);
+        final String agent = display.backend;
         LinearLayout c = column(this);
-        TextView h = title(this, getString(R.string.chat_model_title, ses.brainName()), 18);
+        TextView h = title(this, getString(R.string.chat_model_title, display.brainName()), 18);
         c.addView(h);
         TextView sub = text(this, getString(R.string.chat_model_subtitle), 13, MUTED);
         sub.setPaddingRelative(0, dp(this, 2), 0, dp(this, 10));
         c.addView(sub);
-        final boolean auto = Auto.applies(this, ses);
-        if (Auto.eligible(this, ses)) { // Auto (issue #32): free agents, one after the other
-            c.addView(autoRow(d), full());
+        final boolean auto = Auto.applies(this, display);
+        if (ses.nextAgent.isEmpty() && Auto.eligible(this, ses)) { // Auto (issue #32): free agents, one after the other
+            c.addView(autoRow(d, agent), full());
             if (auto) c.addView(autoRoutes(), full());
             c.addView(new View(this), new LinearLayout.LayoutParams(1, dp(this, 12)));
         }
-        int ctx = Models.contextPercent(ses);
+        int ctx = Models.contextPercent(display);
         if (ctx >= 0) { // how full the conversation is; Claude Code can also compact it on request
             c.addView(sectionLabel(this, getString(R.string.chat_context)));
-            TextView cu = text(this, getString(R.string.chat_context_used, Models.tokens(ses.ctxUsed),
-                    Models.tokens(ses.ctxWindow), ctx), 14, TEXT);
+            TextView cu = text(this, getString(R.string.chat_context_used, Models.tokens(display.ctxUsed),
+                    Models.tokens(display.ctxWindow), ctx), 14, TEXT);
             cu.setPaddingRelative(0, dp(this, 2), 0, 0);
             c.addView(cu);
-            TextView ch = text(this, getString(R.string.chat_context_help, ses.brainName()), 13, MUTED);
+            TextView ch = text(this, getString(R.string.chat_context_help, display.brainName()), 13, MUTED);
             ch.setPaddingRelative(0, dp(this, 2), 0, dp(this, 8));
             c.addView(ch);
-            if ("claude".equals(ses.backend) && !ses.running) {
+            if ("claude".equals(agent) && !ses.running) {
                 Button compact = button(this, getString(R.string.chat_context_compact), false);
                 compact.setOnClickListener(v -> {
                     d[0].dismiss();
+                    if (!pickerCurrent(ses, agent) || !ses.nextAgent.isEmpty()) return;
                     String err = hub.send(ses, "/compact");
                     if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show();
                 });
@@ -1309,22 +1337,22 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             }
             c.addView(new View(this), new LinearLayout.LayoutParams(1, dp(this, 12)));
         }
-        String[][] efforts = Models.efforts(ses);
+        String[][] efforts = Models.efforts(display);
         if (efforts != null) {
             c.addView(sectionLabel(this, getString(R.string.chat_effort)));
             TextView es = text(this, getString(R.string.chat_effort_help), 13, MUTED);
             es.setPaddingRelative(0, dp(this, 2), 0, dp(this, 8));
             c.addView(es);
-            c.addView(segmented(this, efforts, ses.effort, false, v -> {
+            c.addView(segmented(this, efforts, display.effort, false, v -> {
                 d[0].dismiss();
-                hub.setEffort(ses, v);
-            }), full());
+                if (pickerCurrent(ses, agent) && ses.nextAgent.isEmpty()) hub.setEffort(ses, v);
+            }, disabledEfforts(ses, efforts), null), full());
             TextView ml = sectionLabel(this, getString(R.string.chat_model));
             ml.setPaddingRelative(0, dp(this, 16), 0, dp(this, 4));
             c.addView(ml);
         }
         boolean known = false;
-        java.util.List<String[]> options = Models.options(ses.backend, true);
+        java.util.List<String[]> options = Models.options(agent, true);
         Rows rows = new Rows(this, c, options.size(), 0);
         for (final String[] o : options) {
             if (o[0] == null) { // a service's models
@@ -1333,7 +1361,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 rows.head(sl);
                 continue;
             }
-            boolean on = !auto && o[0].equals(ses.model);
+            boolean on = !auto && o[0].equals(display.model);
             known |= on;
             rows.add(modelKey(o), on, () -> {
             LinearLayout r = row(this);
@@ -1343,11 +1371,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             LinearLayout t = column(this);
             t.setPaddingRelative(dp(this, 14), 0, 0, 0);
             t.addView(title(this, o[1], 15));
-            t.addView(single(monoText(this, Models.detail(ses.backend, o[0], Models.defaultHint(ses)), 12, MUTED)));
+            t.addView(single(monoText(this, Models.detail(agent, o[0], Models.defaultHint(display)), 12, MUTED)));
             r.addView(t, weight1());
             r.setOnClickListener(v -> {
                 d[0].dismiss();
-                if (auto || !o[0].equals(ses.model)) hub.setModel(ses, o[0]); // (picked by hand: Auto is off)
+                pickModel(hub, ses, agent, o[0]);
             });
             return r;
             });
@@ -1357,13 +1385,13 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         other.setPaddingRelative(0, dp(this, 10), 0, 0);
         final EditText et = new EditText(this);
         Ui.caret(et);
-        et.setHint(getString(R.string.chat_model_other_hint, Models.example(ses.backend)));
+        et.setHint(getString(R.string.chat_model_other_hint, Models.example(agent)));
         et.setHintTextColor(MUTED);
         et.setTextColor(TEXT);
         et.setTextSize(14);
         et.setTypeface(mono(this, 400));
         et.setSingleLine(true);
-        if (!known && !auto) et.setText(ses.model);
+        if (!known && !auto) et.setText(display.model);
         et.setPaddingRelative(dp(this, 12), dp(this, 10), dp(this, 12), dp(this, 10));
         et.setBackground(outlined(this, BG, 12, OUTLINE, 1));
         other.addView(et, weight1());
@@ -1373,7 +1401,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         other.addView(use, up);
         use.setOnClickListener(v -> {
             d[0].dismiss();
-            hub.setModel(ses, et.getText().toString().trim());
+            pickModel(hub, ses, agent, et.getText().toString().trim());
         });
         c.addView(other, full());
         d[0] = bottomSheet(this, c);
@@ -1381,7 +1409,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
     }
 
     /** The Auto row at the top of the model sheet: picked, it shows its agents to tick. */
-    private View autoRow(final Dialog[] d) {
+    private View autoRow(final Dialog[] d, String agent) {
         boolean on = Auto.applies(this, ses);
         LinearLayout r = row(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -1400,6 +1428,10 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         t.addView(text(this, getString(R.string.auto_row_help), 13, MUTED));
         r.addView(t, weight1());
         r.setOnClickListener(v -> {
+            if (!pickerCurrent(ses, agent) || !ses.nextAgent.isEmpty()) {
+                d[0].dismiss();
+                return;
+            }
             if (Auto.applies(this, ses)) return;
             if (!Auto.anyReady(this)) {
                 Toast.makeText(this, R.string.auto_none_set_up, Toast.LENGTH_LONG).show();
@@ -2706,10 +2738,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             });
             addToGroup(this, gMay, tr, 62);
         }
-        if ("opencode".equals(ses.backend)) { // lite mode, for small models (on by itself for a model on this phone)
+        Sessions.Session display = Models.forDisplay(ses);
+        if ("opencode".equals(display.backend)) { // lite mode, for small models (on by itself for a model on this phone)
+            boolean lite = Lite.on(display);
             LinearLayout lt = iconSwitchRow(this, R.drawable.ms_speed, model, getString(R.string.chat_lite),
-                    getString(Lite.fixed(ses) ? R.string.chat_lite_short_fixed : R.string.chat_lite_short) + (ses.lite == null && onPhoneChat() ? " " + getString(R.string.chat_lite_auto) : ""),
-                    Lite.on(ses), on -> hub.setLite(ses, on));
+                    getString(Lite.fixed(display) ? R.string.chat_lite_short_fixed : R.string.chat_lite_short) + (display.lite == null && lite ? " " + getString(R.string.chat_lite_auto) : ""),
+                    lite, on -> { if (pickerCurrent(ses, "opencode")) hub.setLite(ses, on); });
             addToGroup(this, gModel, lt, 62);
         }
         if (ses.parent.isEmpty()) { // a team: this chat's agent leads other agents (see Team); turning it on asks how
@@ -3740,7 +3774,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         mic.setPaddingRelative(dp(this, 11), 0, dp(this, 11), 0); // (the icon centred in 46 dp)
         mic.setBackground(ManualMic.idleCircle()); // A circle as big as Send's, the theme's colour
         mic.setForeground(getDrawable(ripple(this, true)));
-        input.setHint(getString(R.string.chat_input_hint, hintName()));
+        input.setHint(getString(R.string.chat_input_hint, hintName(Models.forDisplay(ses))));
     }
 
     /**
@@ -3834,12 +3868,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         strip.postDelayed(stripTick, onPhoneChat() && OnPhone.busy() ? LIVE_TICK_MS : STRIP_TICK_MS);
     }
 
-    private String hintName() {
-        if (!ses.running && Auto.applies(this, ses)) {
+    private String hintName(Sessions.Session display) {
+        if (!ses.running && Auto.applies(this, display)) {
             AutoPlan.Route r = AutoPlan.next(Auto.routes(this, ses), Auto.marks(this), new java.util.HashSet<>(), System.currentTimeMillis());
             if (r != null) return r.name;
         }
-        return ses.brainName();
+        return display.brainName();
     }
 
     @Override
@@ -3912,10 +3946,12 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
         boolean speak = Prefs.speakReplies(this);
         speaker.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
         speaker.setImageTintList(ColorStateList.valueOf(speak ? ACCENT : MUTED));
-        title.setText(ses.label());
-        chipText.setText(Models.chip(ses));
+        Sessions.Session display = Models.forDisplay(ses);
+        if (slashList.getVisibility() == View.VISIBLE && !display.backend.equals(slashList.getTag())) renderSlash(display.backend);
+        title.setText(display.label());
+        chipText.setText(Models.chip(display));
         if (agentChip != null) { // only where there is a choice: another signed-in agent, and not a sub-agent's chat
-            ((TextView) agentChip.getChildAt(0)).setText(ses.brainName());
+            ((TextView) agentChip.getChildAt(0)).setText(display.brainName());
             agentChip.setVisibility(ses.parent.isEmpty() && agents().size() > 1 ? View.VISIBLE : View.GONE);
             agentChip.setAlpha(1f); // (a tap while it works: the pick waits for the run's end, see chooseAgent)
             // beside the agent's name there is no room for "Linux tools" in words (less still with the usage gauge):
@@ -3928,7 +3964,7 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
                 linux.setContentDescription(getString(R.string.chat_linux_tools));
             }
         }
-        String usageKey = ChatUsage.key(ses);
+        String usageKey = ChatUsage.key(display);
         int used = ChatUsage.peak(this, usageKey);
         usage.set(used);
         usage.setContentDescription(used < 0 ? null : ChatUsage.summary(this, usageKey));
@@ -3956,11 +3992,11 @@ public class ChatActivity extends Screen implements ChatHub.Listener, Browser.Li
             if (ses.team == null) teamSetup(draft);
         }
         options.setImageTintList(ColorStateList.valueOf(ses.awake || ses.schedule != null || !ses.allowed.isEmpty() ? ACCENT : MUTED));
-        if (hint != null) hint.setText(hintText());
+        if (hint != null) hint.setText(hintText(display));
         // (a team's members can work while the chat's own agent doesn't: the line and its Stop are theirs then)
         Sessions.Session busy = ses.running || ses.team == null || !ses.parent.isEmpty() ? null : workingMember();
         strip.setVisibility(ses.running || busy != null ? View.VISIBLE : View.GONE);
-        input.setHint(ses.running ? getString(R.string.chat_input_hint_running) : getString(R.string.chat_input_hint, hintName()));
+        input.setHint(ses.running ? getString(R.string.chat_input_hint_running) : getString(R.string.chat_input_hint, hintName(display)));
         stripText.setText(stripLine(busy));
         paintSkip(busy);
         paintEngineCard(busy);

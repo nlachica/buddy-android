@@ -536,7 +536,7 @@ final class WebDevices {
             case "/web/team-preset": { // a structure's members to start from, on the agents signed in (as the phone's setup)
                 Sessions.Session s = shownChat(c, param(query, "chat"));
                 if (s == null) return json(new JSONObject().put("error", "no such chat"));
-                return json(new JSONObject().put("team", Team.preset(c, String.valueOf(param(query, "structure")), s.backend).json())
+                return json(new JSONObject().put("team", Team.preset(c, String.valueOf(param(query, "structure")), Models.forDisplay(s).backend).json())
                         .put("screens", Background.setUp(c)));
             }
             case "/web/edit": { // a message of the user's own, edited: asked again from there (the chat as it was is kept, archived)
@@ -604,18 +604,19 @@ final class WebDevices {
         JSONObject out = onMain(() -> {
             Sessions.Session s = id == null ? null : ChatHub.get(c).sessions.find(id);
             if (s == null || s.incognito || !s.parent.isEmpty()) return null;
+            Sessions.Session display = Models.forDisplay(s);
             JSONArray agents = new JSONArray(), models = new JSONArray(), efforts = new JSONArray();
             for (Account a : Account.ALL) {
-                if (a.agent.equals(s.backend) || SetupState.signedIn(c, a.agent)) agents.put(new JSONObject().put("id", a.agent).put("name", a.name()));
+                if (a.agent.equals(s.backend) || a.agent.equals(display.backend) || SetupState.signedIn(c, a.agent)) agents.put(new JSONObject().put("id", a.agent).put("name", a.name()));
             }
-            for (String[] m : Models.options(s.backend, true)) {
+            for (String[] m : Models.options(display.backend, true)) {
                 models.put(m[0] == null ? new JSONObject().put("heading", m[1]) : new JSONObject().put("id", m[0]).put("name", m[1]));
             }
-            String[][] e = Models.efforts(s);
+            String[][] e = Models.efforts(display);
             if (e != null) for (String[] l : e) efforts.put(new JSONObject().put("id", l[0]).put("name", l[1]));
-            return new JSONObject().put("agent", s.backend).put("agents", agents).put("model", s.model).put("models", models)
-                    .put("effort", s.effort).put("efforts", efforts).put("title", s.label()).put("pinned", s.pinned).put("archived", s.archived)
-                    .put("running", s.running).put("dev", s.dev).put("folder", s.folder)
+            return new JSONObject().put("agent", display.backend).put("agents", agents).put("model", display.model).put("models", models)
+                    .put("effort", display.effort).put("efforts", efforts).put("title", display.label()).put("pinned", s.pinned).put("archived", s.archived)
+                    .put("pending", !s.nextAgent.isEmpty()).put("running", s.running).put("dev", s.dev).put("folder", s.folder)
                     .put("background", s.background).put("canBackground", Prefs.backgroundPaired(c)).put("linux", Linux.installed(c));
         });
         return out == null ? new JSONObject().put("error", "no such chat") : out;
@@ -657,12 +658,21 @@ final class WebDevices {
                 boolean known = false;
                 for (Account acc : Account.ALL) known |= acc.agent.equals(a) && SetupState.signedIn(c, a);
                 if (!known) return "that agent isn't signed in on the phone";
+                if (!s.nextAgent.isEmpty()) hub.switchLater(s, s.backend, null);
                 hub.switchAgent(s, a);
             } else if (in.has("model")) {
                 String m = in.optString("model");
+                String agent = Models.forDisplay(s).backend;
                 boolean offered = m.isEmpty();
-                for (String[] o : Models.options(s.backend, true)) offered |= m.equals(o[0]);
-                if (!offered) return "that model isn't one this chat's agent has";
+                for (String[] o : Models.options(agent, true)) offered |= m.equals(o[0]);
+                if (!offered) {
+                    android.util.Log.w("Buddy", "Discarded unavailable web model pick for " + agent);
+                    return "that model isn't one this chat's agent has";
+                }
+                if (!s.nextAgent.isEmpty()) {
+                    if (!m.equals(s.nextModel)) hub.switchLater(s, s.nextAgent, m);
+                    return "";
+                }
                 hub.setModel(s, m);
                 if (!s.effort.isEmpty()) { // (the new model may not have the level the chat had)
                     boolean has = false;
@@ -671,6 +681,7 @@ final class WebDevices {
                     if (!has) hub.setEffort(s, "");
                 }
             } else if (in.has("effort")) {
+                if (!s.nextAgent.isEmpty()) return "change effort once the agent switch takes effect";
                 String e = in.optString("effort");
                 boolean has = e.isEmpty();
                 String[][] levels = Models.efforts(s);
@@ -760,7 +771,8 @@ final class WebDevices {
             for (Sessions.Session s : new ArrayList<>(hub.sessions.all)) {
                 if (!s.parent.isEmpty() || s.incognito || (s.messages.isEmpty() && !s.running)) continue;
                 Sessions.Msg last = s.messages.isEmpty() ? null : s.messages.get(s.messages.size() - 1);
-                chats.put(new JSONObject().put("id", s.id).put("title", s.label()).put("agent", Account.cliOf(s.backend))
+                Sessions.Session display = Models.forDisplay(s);
+                chats.put(new JSONObject().put("id", s.id).put("title", display.label()).put("agent", Account.cliOf(display.backend))
                         .put("running", s.running).put("waiting", bubble != null && bubble.waitingIn(s))
                         .put("pinned", s.pinned).put("archived", s.archived).put("unread", s.unread).put("updated", s.updated)
                         .put("preview", last == null ? "" : ChatHub.clip(last.preview().replace('\n', ' '), 120)));
@@ -820,6 +832,8 @@ final class WebDevices {
             String busy = "";
             // (a member's own chat shows its team's strip too: the team's chat's, with the leader's state)
             final Sessions.Session owner = lead != null ? lead : s;
+            Sessions.Session display = Models.forDisplay(s);
+            Sessions.Session leader = owner == s ? display : Models.forDisplay(owner);
             if (owner.team != null) { // its members as the app's strip shows them
                 ChatHub hub = ChatHub.get(c);
                 JSONArray members = new JSONArray();
@@ -835,7 +849,7 @@ final class WebDevices {
                             // (an app on its hidden screen: the panel shows it through /web/shot, with its rules)
                             .put("screen", h != null && h.background && !h.incognito && Background.hasApp(h.id)));
                 }
-                team = new JSONObject().put("leader", new JSONObject().put("agent", Account.cliOf(owner.backend)).put("model", Models.chip(owner))
+                team = new JSONObject().put("leader", new JSONObject().put("agent", Account.cliOf(leader.backend)).put("model", Models.chip(leader))
                                 .put("running", owner.running).put("waiting", Team.waits(hub, owner)).put("chat", owner.id))
                         .put("structure", owner.team.structure).put("name", c.getString(Team.structureName(owner.team.structure)))
                         .put("members", members)
@@ -856,13 +870,13 @@ final class WebDevices {
             final JSONObject team0 = team;
             final String busy0 = busy;
             // first: where these begin in the chat, so the page knows a message again when earlier ones drop off
-            return new JSONObject().put("id", s.id).put("title", s.label()).put("agent", Account.cliOf(s.backend))
+            return new JSONObject().put("id", s.id).put("title", display.label()).put("agent", Account.cliOf(display.backend))
                     .put("running", s.running).put("status", s.running && s.status != null ? s.status : "")
-                    .put("model", Models.chip(s)).put("dev", s.dev).put("background", s.background).put("archived", s.archived)
+                    .put("model", Models.chip(display)).put("dev", s.dev).put("background", s.background).put("archived", s.archived)
                     .put("canBackground", Prefs.backgroundPaired(c)).put("linux", Linux.installed(c))
                     .put("screen", Prefs.webScreens(c) && Background.displayOf(s.id) != android.view.Display.DEFAULT_DISPLAY)
                     .put("first", first).put("messages", msgs).put("team", team0 == null ? JSONObject.NULL : team0).put("busy", busy0)
-                    .put("memberOf", lead == null ? JSONObject.NULL : new JSONObject().put("id", lead.id).put("title", lead.label()));
+                    .put("memberOf", lead == null ? JSONObject.NULL : new JSONObject().put("id", lead.id).put("title", leader.label()));
         });
         return out == null ? new JSONObject().put("error", "no such chat") : out;
     }

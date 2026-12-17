@@ -145,7 +145,8 @@ dialog::backdrop{background:rgba(0,0,0,.5)}
 .sheet p{margin:-4px 6px 10px;font-size:13px;color:var(--muted)}
 .sheet .filter{margin:0 6px 8px;min-height:40px}
 .opt{display:flex;align-items:center;gap:10px;min-height:42px;padding:6px 10px;border-radius:12px;text-align:start;width:100%}
-.opt:hover{background:var(--card2)}
+.opt:enabled:hover{background:var(--card2)}
+.opt:disabled{opacity:.38;cursor:default}
 .opt .n{flex:1;min-width:0;overflow-wrap:anywhere}
 .opt .c{flex:none;color:var(--accent-text);visibility:hidden}
 .opt.on .c{visibility:visible}
@@ -1486,7 +1487,11 @@ async function pickModel() {
     filterable(box);
     if (o.efforts.length) {
       box.append(el('h3', {}, 'Effort'));
-      for (const e of o.efforts) box.append(option(e.name, e.id === o.effort, () => { close(); change({effort: e.id}); }));
+      for (const e of o.efforts) {
+        const b = option(e.name, e.id === o.effort, () => { close(); change({effort: e.id}); });
+        b.disabled = o.pending;
+        box.append(b);
+      }
     }
   });
 }
