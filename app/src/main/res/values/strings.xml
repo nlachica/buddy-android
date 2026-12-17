@@ -1581,6 +1581,7 @@
     <string name="setup_audio_device_info">Where Buddy listens and speaks: voice input, read aloud and live voice. Auto uses connected MemoMind glasses, else a connected headset (the latest one), else the phone. Connected MemoMind glasses come first, from when Buddy starts to speak or listen; this needs Android\'s Nearby devices permission (Android Settings → Apps → Buddy → Permissions).</string>
     <string name="setup_audio_device_info_watch">Where Buddy listens and speaks: voice input, read aloud and live voice. Auto uses connected MemoMind glasses, else a connected headset (the latest one), else your watch for read aloud and live voice (Android 12+) while you wear it, else the phone. Connected MemoMind glasses come first, from when Buddy starts to speak or listen; this needs Android\'s Nearby devices permission (Android Settings → Apps → Buddy → Permissions).</string>
     <!-- %1$s = what Auto uses right now: a headset name, Watch or Speaker. -->
+    <string name="setup_audio_device_nearby">Buddy doesn\'t have Android\'s Nearby devices permission, so it can\'t put your glasses ahead of another headset. Tap to allow it.</string>
     <string name="setup_audio_device_now">Auto is using %1$s now.</string>
     <!-- %1$s = the device's name. -->
     <string name="setup_audio_device_missing">%1$s isn\'t connected: Auto until it is.</string>

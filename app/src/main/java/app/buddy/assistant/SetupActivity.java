@@ -213,7 +213,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
     }
 
     /** Appearance changed on this screen: restyle everything in place, keeping the scroll position. */
-    private static final int REQ_FACE = 1, REQ_MIC = 2;
+    private static final int REQ_FACE = 1, REQ_MIC = 2, REQ_NEARBY = 3;
 
     private void pickFace() {
         try {
@@ -1197,6 +1197,11 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
                         ? R.string.setup_audio_device_info_watch : R.string.setup_audio_device_info);
         TextView note = text(this, autoBase, 13, MUTED);
         vc.addView(note, topGap(8));
+        if (AudioRoute.nearbyMissing(this)) { // 048: onResume redraws the page when Android's dialog closes
+            TextView ask = text(this, getString(R.string.setup_audio_device_nearby), 13, ACCENT_TEXT);
+            ask.setOnClickListener(v -> requestPermissions(SetupState.asked(SetupState.BLUETOOTH), REQ_NEARBY));
+            vc.addView(ask, topGap(8));
+        }
         boolean autoUsed = saved.isEmpty() || away; // a connected pick is used as picked; only Auto and a missing pick show "now"
         autoNote = watch || !autoUsed ? null : note;
         if (watch) { // the unreachable state: no watch with the Buddy watch app answers

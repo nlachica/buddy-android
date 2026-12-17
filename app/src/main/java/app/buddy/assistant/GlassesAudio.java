@@ -41,6 +41,9 @@ final class GlassesAudio {
 
         long now();
 
+        /** Buddy's voice is playing on the phone now (Voice.phoneSpeaking()). */
+        boolean speaking();
+
         void log(String line);
     }
 
@@ -90,14 +93,16 @@ final class GlassesAudio {
             return false;
         }
         if (failed) return false;
-        if (since == 0) since = now;
-        else if (now - since >= SWITCH_MS) {
+        if (since == 0) {
+            if (port.speaking()) return false; // 048: a call link opened mid-reply would cut the media link
+            since = now;
+        } else if (now - since >= SWITCH_MS) {
             port.log("glasses switch failed");
             since = 0;
             failed = true;
             return false;
         }
-        if (s == OTHER && !accepted) { // stop always follows: a start that returns false may have switched anyway
+        if (s == OTHER && !accepted && !port.speaking()) { // stop always follows: a start that returns false may have switched anyway
             boolean a = port.start(), b = port.stop();
             accepted = a || b;
             dangling = a && !b;
@@ -197,6 +202,11 @@ final class GlassesAudio {
         @Override
         public long now() {
             return SystemClock.elapsedRealtime();
+        }
+
+        @Override
+        public boolean speaking() {
+            return Voice.phoneSpeaking();
         }
 
         @Override

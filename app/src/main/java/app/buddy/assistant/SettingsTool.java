@@ -402,7 +402,8 @@ final class SettingsTool {
             @Override
             String read() { // 016: what is used now (the watch step can't be asked synchronously, so it is stated)
                 String saved = Prefs.audioDevice(svc);
-                return super.read() + "\nnow: " + audioNow(saved, AudioRoute.target(svc), AudioRoute.choices(svc), AudioRoute.androidNow(svc));
+                return super.read() + "\nnow: " + audioNow(saved, AudioRoute.target(svc), AudioRoute.choices(svc), AudioRoute.androidNow(svc))
+                        + (AudioRoute.nearbyMissing(svc) ? "\n" + svc.getString(R.string.setup_audio_device_nearby) : "");
             }
         });
         l.add(voiceLanguages(() -> {

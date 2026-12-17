@@ -691,4 +691,14 @@ public class AudioRouteTest {
         assertFalse(AudioRoute.releasing("Arctis", false, true, "")); // a live call
         assertFalse(AudioRoute.releasing("Arctis", false, false, "Arctis")); // still wanted
     }
+
+    @Test
+    public void nearbyMissingOnlyForAutoWithASignOfGlasses() {
+        String[] none = {"Phone", "Arctis"}, glasses = {"Phone", "MemoMind One-DFB3"};
+        assertTrue(AudioRoute.nearbyMissing(true, false, true, none)); // Buddy's glasses switch or a Hi Memo key
+        assertTrue(AudioRoute.nearbyMissing(true, false, false, glasses)); // a listed MemoMind device
+        assertFalse(AudioRoute.nearbyMissing(true, true, true, glasses)); // allowed
+        assertFalse(AudioRoute.nearbyMissing(false, false, true, glasses)); // a pick is in effect
+        assertFalse(AudioRoute.nearbyMissing(true, false, false, none)); // no sign of glasses
+    }
 }

@@ -39,7 +39,7 @@ final class AudioRoute {
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     private static Context app;
-    private static boolean on, other, ownMode, dirty, sawLive, heard, stuck, seen, speakerSlipped;
+    private static boolean on, other, dirty, sawLive, heard, stuck, seen, speakerSlipped;
     private static String applied, refused;
     private static long began, quietSince, appliedAt;
     /** 017: devices a phone live call couldn't use; kept until use() or until the device leaves the list (030). */
@@ -47,6 +47,18 @@ final class AudioRoute {
     /** 035: see mediaStep; the volume record Prefs keeps (without seen) until it is given back. */
     private static int[] media = noMedia();
     private static boolean mutedSaid, unsaved;
+    /** 048: Buddy's call-mode request; getMode() hides it while idle, so it is withdrawn without asking getMode(). */
+    private static final CallMode callMode = new CallMode(new CallMode.Port() {
+        @Override
+        public void set(int mode) {
+            app.getSystemService(AudioManager.class).setMode(mode);
+        }
+
+        @Override
+        public boolean live() {
+            return CodexLive.on();
+        }
+    });
     /** 047: connected MemoMind glasses first under Auto; null until the first ask. */
     private static GlassesAudio glasses;
 
@@ -173,6 +185,24 @@ final class AudioRoute {
     static boolean auto(Context c) {
         String saved = Prefs.audioDevice(c);
         return saved.isEmpty() || indexOf(choices(c), saved) < 0;
+    }
+
+    /**
+     * 048: Auto is in effect, Android's Nearby devices permission is off, and there is a sign of MemoMind glasses (Buddy's
+     * glasses switch or a Hi Memo key, or a listed device), so the glasses can't be put first. deviceNames: Android's call devices.
+     */
+    static boolean nearbyMissing(boolean auto, boolean allowed, boolean glassesUsed, String[] deviceNames) {
+        if (!auto || allowed) return false;
+        if (glassesUsed) return true;
+        for (String n : deviceNames) if (GlassesAudio.glasses(n)) return true;
+        return false;
+    }
+
+    /** nearbyMissing for this phone now (Android 12+). */
+    static boolean nearbyMissing(Context c) {
+        if (Build.VERSION.SDK_INT < 31 || Events.bluetoothAllowed(c)) return false;
+        return nearbyMissing(auto(c), false, Glasses.on(c) || Secrets.has(c, GlassesLink.KEY),
+                names(c.getSystemService(AudioManager.class).getAvailableCommunicationDevices()));
     }
 
     /**
@@ -366,6 +396,9 @@ final class AudioRoute {
     static void use(Context c) {
         if (Build.VERSION.SDK_INT < 31) return;
         final Context a = c.getApplicationContext();
+        app = a;
+        // 048: before the reading and the wake microphone start; the leftover request would count again and move the reply to the earpiece
+        callMode.before(on, indexOf(choices(a), want(a)) > 0);
         final int mode = a.getSystemService(AudioManager.class).getMode();
         main.post(() -> {
             app = a;
@@ -434,7 +467,7 @@ final class AudioRoute {
 
     /** Buddy itself holds communication mode (AutoPause doesn't count that as a call). */
     static boolean ownsMode() {
-        return ownMode;
+        return callMode.own();
     }
 
     /**
@@ -488,15 +521,14 @@ final class AudioRoute {
         if (want.equals(applied) || want.equals(refused)) return;
         // in live voice the WebView sets and resets the mode itself
         if (mode == AudioManager.MODE_NORMAL && !live) {
-            am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-            ownMode = true;
+            callMode.take();
         }
         if (am.setCommunicationDevice(d)) {
             applied = want;
             dirty = true;
         } else { // don't retry every tick: on reconnect or a new choice
             refused = want;
-            dropMode(am);
+            callMode.drop();
         }
     }
 
@@ -661,15 +693,7 @@ final class AudioRoute {
         applied = refused = null;
         liveRefused.clear();
         stuck = speakerSlipped = false;
-        dropMode(am);
-    }
-
-    private static void dropMode(AudioManager am) {
-        // not while ringing or in a call, and the WebView owns the mode in live voice
-        if (ownMode && !CodexLive.on() && am.getMode() == AudioManager.MODE_IN_COMMUNICATION) {
-            am.setMode(AudioManager.MODE_NORMAL);
-        }
-        ownMode = false;
+        callMode.drop();
     }
 
     private static final Runnable poll = new Runnable() {
@@ -703,14 +727,14 @@ final class AudioRoute {
         try {
             AudioManager am = app.getSystemService(AudioManager.class);
             if (dirty) am.clearCommunicationDevice();
-            dropMode(am);
+            callMode.clear();
             follow(am, false);
         } catch (Exception ignored) {
         }
         media[SEEN] = -1;
         mutedSaid = false;
         if (glasses != null) glasses.reset();
-        on = other = ownMode = dirty = sawLive = stuck = speakerSlipped = false;
+        on = other = dirty = sawLive = stuck = speakerSlipped = false;
         applied = refused = null;
         liveRefused.clear();
     }

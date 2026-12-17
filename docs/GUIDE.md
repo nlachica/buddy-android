@@ -122,7 +122,7 @@ A small plugin in the MemoMind app puts Buddy on MemoMind One glasses: a status 
 3. Import it as in `glasses/README.md`: MemoMind's Developer Workbench takes a developer's own plugins from Desktop Studio on a computer, signed in with your developer account. The phone alone can't serve it.
 4. Click the glasses (or tap **Pair** on the plugin's page). The glasses and the page show a 6-digit code; the phone shows a card with the same code. Allow it only if they match. The token lives in Buddy's memory only, so after Buddy restarts (an update, a reboot) click once and allow once again.
 
-With **Audio device** (Settings → Voice) on Auto, the spoken reply goes to the glasses when they are connected, once Buddy has Android's Nearby devices permission (Android Settings → Apps → Buddy → Permissions): Buddy makes them the active headset when it starts to speak, so other sound moves to them too. Pick another device to keep the voice off them. The plugin only works with Buddy's switch on; with it off the glasses say where the switch is. Limits are in `docs/features/039-glasses-app/`.
+With **Audio device** (Settings → Voice) on Auto, the spoken reply goes to the glasses when they are connected, once Buddy has Android's Nearby devices permission (Android Settings → Apps → Buddy → Permissions): Buddy makes them the active headset when it starts to speak, so other sound moves to them too. Pick another device to keep the voice off them. If the permission is missing, Settings → Voice → Audio device says so and a tap asks for it. The plugin only works with Buddy's switch on; with it off the glasses say where the switch is. Limits are in `docs/features/039-glasses-app/`.
 
 ### Hi Memo on MemoMind glasses
 
