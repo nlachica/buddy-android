@@ -56,8 +56,9 @@ final class TeamUi {
     /** edit: the chat's own team, changed while it is on (its members keep their chats): the button saves. */
     static void setup(final Activity a, final Sessions.Session ses, Team from, boolean[] known, final boolean keepMembers,
                       boolean atEnd, final boolean edit, final Done done) {
-        final Team[] team = {from != null ? from.copy() : Team.preset(a, Team.PIPE, ses.backend)};
-        final String[] leader = {ses.backend, ses.model == null ? "" : ses.model};
+        Sessions.Session display = Models.forDisplay(ses);
+        final Team[] team = {from != null ? from.copy() : Team.preset(a, Team.PIPE, display.backend)};
+        final String[] leader = {display.backend, display.model == null ? "" : display.model};
         final LinearLayout box = protect(column(a)); // only the user sets a team up
         final Dialog d = bottomSheet(a, box); // (which scrolls what is longer than the screen)
         final Runnable[] render = new Runnable[1];
@@ -389,7 +390,8 @@ final class TeamUi {
                     if (h != here) ChatActivity.openInTeam(a, ses, here, h);
                 }, () -> shown.refresh.run());
             } else {
-            String on = Account.nameOf(ses.backend) + (ses.model == null || ses.model.isEmpty() ? "" : " · " + Models.label(ses.backend, ses.model));
+            Sessions.Session display = Models.forDisplay(ses);
+            String on = Account.nameOf(display.backend) + (display.model == null || display.model.isEmpty() ? "" : " · " + Models.label(display.backend, display.model));
             String leadState = ses.running ? a.getString(Team.waits(hub, ses) ? R.string.team_waiting : R.string.helper_working)
                     : a.getString(R.string.team_ready);
             View lead = info(a, Team.LEADER, a.getString(R.string.team_leader), Team.leaderColor(a), on, a.getString(R.string.team_this_chat),

@@ -406,14 +406,15 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
     }
 
     private View chatRow(final Sessions.Session ses) {
+        Sessions.Session display = Models.forDisplay(ses);
         LinearLayout r = listRow(this);
         r.setPaddingRelative(dp(this, 14), dp(this, 14), dp(this, 14), dp(this, 14));
-        r.addView(agentTile(this, ses.backend));
+        r.addView(agentTile(this, display.backend));
         LinearLayout col = column(this);
         col.setPaddingRelative(dp(this, 14), 0, 0, 0);
 
         LinearLayout first = row(this);
-        first.addView(single(title(this, ses.label(), 15)), weight1());
+        first.addView(single(title(this, display.label(), 15)), weight1());
         if (ses.pinned && !ses.archived) {
             android.widget.ImageView pin = icon(this, R.drawable.ms_push_pin, MUTED, 14);
             pin.setContentDescription(getString(R.string.chat_pinned_marker));
@@ -439,9 +440,9 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
         col.addView(first, full());
 
         TextView meta = single(text(this, "", 12, MUTED));
-        android.text.SpannableStringBuilder mb = new android.text.SpannableStringBuilder(Account.nameOf(ses.backend) + " · ");
+        android.text.SpannableStringBuilder mb = new android.text.SpannableStringBuilder(Account.nameOf(display.backend) + " · ");
         int ms = mb.length();
-        mb.append(Models.shownModel(ses).toLowerCase(Ui.locale(this)));
+        mb.append(Models.shownModel(display).toLowerCase(Ui.locale(this)));
         mb.setSpan(new android.text.style.TypefaceSpan(mono(this, 400)), ms, mb.length(), 0);
         meta.setText(mb);
         meta.setPaddingRelative(0, dp(this, 2), 0, 0);

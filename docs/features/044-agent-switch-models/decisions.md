@@ -47,3 +47,9 @@
 - Options were storing queued effort, silently dropping taps or showing the target levels read-only until the switch applies.
 - Choice is read-only effort while pending and existing `switchLater` for model picks. The brief requires immediate visibility and a valid next model. A disabled control makes the temporary limit visible and avoids writing to the running agent. This supersedes the earlier `nextEffort` decision.
 - By Planner (gpt-6.3-astra)
+
+## 2026-12-16 - Share the Android picker callbacks
+
+- Options were duplicating the guards in the chat and bubble or sharing them in ChatActivity.
+- Both pickers use the same stale-agent check, model write and disabled effort set. A pending Default tap compares against the nullable queue value so it can replace an implicit choice with an explicit reset. The activity and bubble keep their own dismissal behavior.
+- By Coder (gpt-6.3-astra)

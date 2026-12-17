@@ -2200,7 +2200,7 @@ final class Bubble implements ChatHub.Listener {
         mic.setBackground(ManualMic.idleCircle()); // A circle as big as Send's, the theme's colour
         mic.setImageTintList(android.content.res.ColorStateList.valueOf(ManualMic.symbol()));
         input.setHint(changing ? svc.getString(R.string.card_change_hint)
-                : svc.getString(R.string.bubble_input_hint, sessions.current.brainName()));
+                : svc.getString(R.string.bubble_input_hint, Models.forDisplay(sessions.current).brainName()));
     }
 
     private void stop() {
@@ -2275,10 +2275,12 @@ final class Bubble implements ChatHub.Listener {
 
     private void renderModelPicker() {
         final Sessions.Session ses = sessions.current;
+        Sessions.Session display = Models.forDisplay(ses);
+        final String agent = display.backend;
         TextView note = Ui.text(svc, svc.getString(R.string.bubble_model_note), 13, Ui.MUTED);
         note.setPaddingRelative(dp(8), dp(4), dp(8), dp(10));
         sessionList.addView(note);
-        String[][] efforts = Models.efforts(ses);
+        String[][] efforts = Models.efforts(display);
         if (efforts != null) {
             TextView el = Ui.sectionLabel(svc, svc.getString(R.string.bubble_effort));
             el.setPaddingRelative(dp(8), dp(4), 0, dp(2));
@@ -2286,10 +2288,10 @@ final class Bubble implements ChatHub.Listener {
             TextView es = Ui.text(svc, svc.getString(R.string.bubble_effort_note), 13, Ui.MUTED);
             es.setPaddingRelative(dp(8), 0, dp(8), dp(8));
             sessionList.addView(es);
-            LinearLayout seg = Ui.segmented(svc, efforts, ses.effort, false, v -> {
-                hub.setEffort(ses, v);
+            LinearLayout seg = Ui.segmented(svc, efforts, display.effort, false, v -> {
+                if (ChatActivity.pickerCurrent(ses, agent) && ses.nextAgent.isEmpty()) hub.setEffort(ses, v);
                 closePicker();
-            });
+            }, ChatActivity.disabledEfforts(ses, efforts), null);
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             sp.leftMargin = sp.rightMargin = dp(4);
             sessionList.addView(seg, sp);
@@ -2297,8 +2299,8 @@ final class Bubble implements ChatHub.Listener {
         TextView ml = Ui.sectionLabel(svc, svc.getString(R.string.bubble_model));
         ml.setPaddingRelative(dp(8), dp(16), 0, dp(4));
         sessionList.addView(ml);
-        final boolean auto = Auto.applies(svc, ses);
-        if (Auto.eligible(svc, ses)) { // Auto (issue #32): its agents are ticked on the chat's own screen
+        final boolean auto = Auto.applies(svc, display);
+        if (ses.nextAgent.isEmpty() && Auto.eligible(svc, ses)) { // Auto (issue #32): its agents are ticked on the chat's own screen
             LinearLayout r = Ui.listRow(svc);
             r.setGravity(Gravity.CENTER_VERTICAL);
             r.setPaddingRelative(dp(8), dp(10), dp(8), dp(10));
@@ -2316,6 +2318,10 @@ final class Bubble implements ChatHub.Listener {
             t.addView(Ui.text(svc, svc.getString(R.string.auto_row_help), 13, Ui.MUTED));
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             r.setOnClickListener(v -> {
+                if (!ChatActivity.pickerCurrent(ses, agent) || !ses.nextAgent.isEmpty()) {
+                    closePicker();
+                    return;
+                }
                 if (!auto) {
                     if (!Auto.anyReady(svc)) {
                         android.widget.Toast.makeText(svc, R.string.auto_none_set_up, android.widget.Toast.LENGTH_LONG).show();
@@ -2330,7 +2336,7 @@ final class Bubble implements ChatHub.Listener {
         Models.refresh(svc, () -> { // a service's list changed meanwhile: the picker again, with it
             if (pickingModel) renderSessionList();
         });
-        java.util.List<String[]> options = Models.options(ses.backend, true);
+        java.util.List<String[]> options = Models.options(agent, true);
         Ui.Rows rows = new Ui.Rows(svc, sessionList, options.size(), 0);
         for (final String[] o : options) {
             if (o[0] == null) { // a service's models
@@ -2339,7 +2345,7 @@ final class Bubble implements ChatHub.Listener {
                 rows.head(sl);
                 continue;
             }
-            boolean on = !auto && o[0].equals(ses.model);
+            boolean on = !auto && o[0].equals(display.model);
             rows.add(Ui.modelKey(o), on, () -> {
             LinearLayout r = Ui.listRow(svc);
             r.setGravity(Gravity.CENTER_VERTICAL);
@@ -2349,10 +2355,10 @@ final class Bubble implements ChatHub.Listener {
             t.setOrientation(LinearLayout.VERTICAL);
             t.setPaddingRelative(dp(14), 0, 0, 0);
             t.addView(Ui.title(svc, o[1], 15));
-            t.addView(Ui.single(Ui.monoText(svc, Models.detail(ses.backend, o[0], Models.defaultHint(ses)), 12, Ui.MUTED)));
+            t.addView(Ui.single(Ui.monoText(svc, Models.detail(agent, o[0], Models.defaultHint(display)), 12, Ui.MUTED)));
             r.addView(t, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
             r.setOnClickListener(v -> {
-                if (auto || !o[0].equals(ses.model)) hub.setModel(ses, o[0]); // (picked by hand: Auto is off)
+                ChatActivity.pickModel(hub, ses, agent, o[0]);
                 closePicker();
             });
             return r;
@@ -2447,15 +2453,16 @@ final class Bubble implements ChatHub.Listener {
 
     /** A chat, laid out like the app's Chats tab: agent tile, title and time, agent · model, last message. */
     private View chatRow(final Sessions.Session ses) {
+        Sessions.Session display = Models.forDisplay(ses);
         LinearLayout r = Ui.listRow(svc);
         r.setPaddingRelative(dp(8), dp(12), dp(8), dp(12));
-        r.addView(Ui.agentTile(svc, ses.backend));
+        r.addView(Ui.agentTile(svc, display.backend));
         LinearLayout col = new LinearLayout(svc);
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPaddingRelative(dp(14), 0, 0, 0);
         LinearLayout first = new LinearLayout(svc);
         first.setGravity(Gravity.CENTER_VERTICAL);
-        first.addView(Ui.single(Ui.title(svc, ses.label(), 15)), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
+        first.addView(Ui.single(Ui.title(svc, display.label(), 15)), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
         if (ses.schedule != null) { // a scheduled task
             ImageView clock = Ui.icon(svc, R.drawable.ms_schedule, Ui.MUTED, 14);
             clock.setContentDescription(svc.getString(R.string.schedule_marker));
@@ -2472,8 +2479,8 @@ final class Bubble implements ChatHub.Listener {
             first.addView(d);
         }
         col.addView(first);
-        col.addView(Ui.single(Ui.monoText(svc, Account.cliOf(ses.backend) + " · "
-                + Models.shownModel(ses).toLowerCase(Ui.locale(svc)), 12, Ui.MUTED)));
+        col.addView(Ui.single(Ui.monoText(svc, Account.cliOf(display.backend) + " · "
+                + Models.shownModel(display).toLowerCase(Ui.locale(svc)), 12, Ui.MUTED)));
         if (ses.running) {
             TextView st = Ui.single(Ui.monoText(svc, ses.status.isEmpty() ? svc.getString(R.string.bubble_chat_row_working) : ses.status, 12, Ui.ACCENT_TEXT));
             st.setPaddingRelative(0, dp(4), 0, dp(6));
@@ -2615,7 +2622,7 @@ final class Bubble implements ChatHub.Listener {
         renderedFor = sessions.current;
         Sessions.Session ses = sessions.current;
         if (ses.messages.isEmpty()) {
-            TextView hint = Ui.text(svc, svc.getString(R.string.bubble_empty_chat, ses.brainName()), 14, Ui.MUTED);
+            TextView hint = Ui.text(svc, svc.getString(R.string.bubble_empty_chat, Models.forDisplay(ses).brainName()), 14, Ui.MUTED);
             hint.setGravity(Gravity.CENTER);
             hint.setPaddingRelative(dp(24), dp(32), dp(24), 0);
             hint.setTag("hint"); // removed by the first message
@@ -2626,7 +2633,6 @@ final class Bubble implements ChatHub.Listener {
         int from = Math.max(0, ses.messages.size() - Sessions.PAGE);
         for (Sessions.Msg m : new java.util.ArrayList<>(ses.messages.subList(from, ses.messages.size()))) showMessage(m);
         if (log != null && !ses.running) log.finish();
-        input.setHint(svc.getString(R.string.bubble_input_hint, ses.brainName()));
         updateViewing();
         refreshStatus();
         scrollToEnd();
@@ -2645,6 +2651,8 @@ final class Bubble implements ChatHub.Listener {
 
     private void updateHeader() {
         Sessions.Session ses = sessions.current;
+        Sessions.Session display = Models.forDisplay(ses);
+        if (!changing) input.setHint(svc.getString(R.string.bubble_input_hint, display.brainName()));
         if (speakerIcon != null) { // (it can change on the chat screen too)
             boolean speak = Prefs.speakReplies(svc);
             speakerIcon.setImageResource(speak ? R.drawable.ms_volume_up : R.drawable.ms_volume_off);
@@ -2652,8 +2660,8 @@ final class Bubble implements ChatHub.Listener {
         }
         header.setText(pickingModel ? svc.getString(R.string.bubble_model_effort_title)
                 : picking ? svc.getString(R.string.bubble_new_chat)
-                : showingList ? svc.getString(R.string.bubble_chats_title) : ses.label());
-        subtitle.setText(Models.chip(ses));
+                : showingList ? svc.getString(R.string.bubble_chats_title) : display.label());
+        subtitle.setText(Models.chip(display));
         modelChip.setVisibility(showingList ? View.GONE : View.VISIBLE);
         renderHelpers(showingList ? null : ses);
         linuxTag.setVisibility(!showingList && ses.dev ? View.VISIBLE : View.GONE);
@@ -2779,7 +2787,7 @@ final class Bubble implements ChatHub.Listener {
     private void endChange() {
         changing = false;
         if (cardOnly && composer != null) composer.setVisibility(View.GONE);
-        input.setHint(svc.getString(R.string.bubble_input_hint, sessions.current.brainName()));
+        input.setHint(svc.getString(R.string.bubble_input_hint, Models.forDisplay(sessions.current).brainName()));
         hideKeyboard();
         if (asking) {
             confirmOptions.setVisibility(View.VISIBLE);
