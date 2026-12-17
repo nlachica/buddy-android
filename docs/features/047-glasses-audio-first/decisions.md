@@ -88,3 +88,14 @@
 - Options: name the glasses whenever they are connected; leave "now" alone and put the preference in the help text.
 - Choice: the second, so a failed switch isn't shown as working. (Round 2, F5.)
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-17 orchestrator: plan loop ended without APPROVE (round 3, 3 majors)
+
+Accepted the plan with round 3's three findings as binding changes for the coder:
+- F1: never treat READY/AWAY as final for the session; recheck the glasses route at the start of every queued
+  reading (a headset connected later must not take over while the glasses are connected).
+- F2: never play a live call on the phone speaker as an intermediate step when switching to the glasses; keep the
+  current device until the glasses route is ready, or mute local playback during the switch.
+- F3: quiet=true whenever the watch link is absent (stale "watch" key); test that exact case.
+Nicholas's question (stay on glasses vs go back after each reply): no answer in 5 min; went with the plan's
+recommendation, **stay on the glasses**. He can change it later.
