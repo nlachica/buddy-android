@@ -13,3 +13,9 @@ F1: accepted - step 2 changes the `buddy_settings` card to "each on its own card
 F2: accepted, by the second way offered - three fork-only strings (`computer_card_add`, `computer_intro_bypass`, `computer_mode_bypass`) replace the upstream ones at their four call sites, so every language shows the accurate English text (step 4). Correcting 54 translated lines was turned down: nobody here can check them and each is a sync conflict. The old strings stay in the files, unused; the test plan greps that no code refers to them, which is what proves no locale shows the promise.
 F3: accepted - `index.html:2223` becomes "Added. Agents can use it now."; the text check now also looks for "each command asks", "every command asks" and "each on its own card". Checking with the wider search also turned up a stale Javadoc at `OtherDevicesActivity.java:168`, fixed in step 2.
 F4: accepted - new T3b runs the money-only `echo payment` and asserts card and run counts: 1 card under the recommended policy, 0 cards and 1 run if Nicholas picks secrets only.
+
+## Round 2 - Plan Reviewer (gpt-6.3-astra)
+No open findings. Steps 2 and 4 cover both add-computer consent paths, all four resource references and the web success message. T3b distinguishes the two filtered policies. The proposed call preserves the chat note and denial path (BuddyService.java:1246-1253, Tools.java:1970-1974), the notification-rule refusal (Tools.java:1960) and team members' existing modes (ChatHub.java:2067-2073).
+
+Q1 remains for Nicholas before coding. This review assumes the recommended phone-command policy. If he chooses another option, align the filter, tests and user-facing exceptions with his answer.
+VERDICT: APPROVE
