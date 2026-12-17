@@ -188,6 +188,24 @@ final class AudioRoute {
     }
 
     /**
+     * 048: Auto is in effect, Android's Nearby devices permission is off, and there is a sign of MemoMind glasses (Buddy's
+     * glasses switch or a Hi Memo key, or a listed device), so the glasses can't be put first. deviceNames: Android's call devices.
+     */
+    static boolean nearbyMissing(boolean auto, boolean allowed, boolean glassesUsed, String[] deviceNames) {
+        if (!auto || allowed) return false;
+        if (glassesUsed) return true;
+        for (String n : deviceNames) if (GlassesAudio.glasses(n)) return true;
+        return false;
+    }
+
+    /** nearbyMissing for this phone now (Android 12+). */
+    static boolean nearbyMissing(Context c) {
+        if (Build.VERSION.SDK_INT < 31 || Events.bluetoothAllowed(c)) return false;
+        return nearbyMissing(auto(c), false, Glasses.on(c) || Secrets.has(c, GlassesLink.KEY),
+                names(c.getSystemService(AudioManager.class).getAvailableCommunicationDevices()));
+    }
+
+    /**
      * 047: Buddy's voice should wait for the glasses to become Android's active headset (GlassesAudio). Also starts the
      * switch. False below Android 12 and with no MemoMind glasses. Main thread.
      */
