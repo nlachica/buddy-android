@@ -192,7 +192,7 @@ final class WebDevices {
         if (!adding.compareAndSet(false, true)) return new JSONObject().put("error", "Another computer is being added: answer that card first.");
         try {
             Computers.Computer m = new Computers.Computer(Computers.newId(), n, h, u, pt, "each");
-            String answer = askOnPhone(svc, c.getString(R.string.web_card_computer, n, m.where()));
+            String answer = askOnPhone(svc, c.getString(R.string.computer_card_add, n, m.where()));
             if (!answer.startsWith("APPROVED")) return new JSONObject().put("error", "Not added: it wasn't allowed on the phone.");
             String why = Computers.check(c, m);
             if (why != null) return new JSONObject().put("error", "Buddy couldn't get in: " + why);

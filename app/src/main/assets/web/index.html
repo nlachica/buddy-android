@@ -2171,7 +2171,7 @@ function drawDevices(col) {
   col.append(list, el('p', {class: 'muted', style: 'margin:0;font-size:13px'}, 'To add a device, open this page’s address on it and click Pair. You approve it on the phone, with the same code.'));
 
   col.append(el('h2', {class: 'sec', style: 'margin-top:18px'}, 'Computers'),
-    el('p', {class: 'muted', style: 'margin:0'}, 'Agents run commands on your own computers over SSH, the way you would in a terminal. Every command shows on a card first.'));
+    el('p', {class: 'muted', style: 'margin:0'}, 'Agents run commands on your own computers over SSH, the way you would in a terminal. Every command shows on a card first, except in chats set to Bypass.'));
   if (d.computers.length) {
     const cl = el('div', {class: 'files'});
     for (const m of d.computers) cl.append(el('div', {class: 'frow'}, el('span', {class: 'nm'}, el('span', {class: 'tile'}, icon(I.devices, 18)),
@@ -2220,7 +2220,7 @@ function addComputer(d) {
     try {
       const r = await api('/web/computer-add', {name: name.value, host: host.value, user: user.value, port: Number(port.value) || 22});
       if (r.error) { status.textContent = r.error; status.style.color = 'var(--err)'; }
-      else { status.textContent = 'Added. Agents can use it now: each command asks first.'; loadView(); }
+      else { status.textContent = 'Added. Agents can use it now.'; loadView(); }
     } catch (e) { status.textContent = e.message; status.style.color = 'var(--err)'; }
     go.disabled = false;
   };
