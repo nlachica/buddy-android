@@ -394,7 +394,7 @@ final class SettingsTool {
                 return super.allowed() + "; watch (github build) reads aloud on the Galaxy Watch, and on the phone when no watch can"
                         + "; on Android 12+ it also plays a phone live voice call's voice on the watch (a headset or the phone speaker"
                         + " when it can't, never the earpiece)"
-                        + "; auto uses a connected headset (the latest; while dictating, a Bluetooth headset's microphone), else the watch for read aloud and live voice while it is worn, else the phone speaker"
+                        + "; auto uses connected MemoMind glasses first (from when Buddy starts to speak or listen; needs the Nearby devices permission), else a connected headset (the latest; while dictating, a Bluetooth headset's microphone), else the watch for read aloud and live voice while it is worn, else the phone speaker"
                         + "; on Android 12+ a phone live voice call doesn't use the earpiece: when the phone plays the voice, the picked device"
                         + " while it is connected (not the earpiece), else a headset, else the phone speaker";
             }

@@ -1578,8 +1578,8 @@
     <!-- Spoken aloud to preview the chosen ChatGPT voice. Mixing two languages is on purpose (it shows the voice switches languages): keep a greeting in another language. -->
     <string name="setup_voice_sample">Bonjour ! Hi, I\'m Buddy. This is how I sound.</string>
     <string name="setup_audio_device">Audio device</string>
-    <string name="setup_audio_device_info">Where Buddy listens and speaks: voice input, read aloud and live voice. Auto uses a connected headset (the latest one), else the phone.</string>
-    <string name="setup_audio_device_info_watch">Where Buddy listens and speaks: voice input, read aloud and live voice. Auto uses a connected headset (the latest one), else your watch for read aloud and live voice (Android 12+) while you wear it, else the phone.</string>
+    <string name="setup_audio_device_info">Where Buddy listens and speaks: voice input, read aloud and live voice. Auto uses connected MemoMind glasses, else a connected headset (the latest one), else the phone. Connected MemoMind glasses come first, from when Buddy starts to speak or listen; this needs Android\'s Nearby devices permission (Android Settings → Apps → Buddy → Permissions).</string>
+    <string name="setup_audio_device_info_watch">Where Buddy listens and speaks: voice input, read aloud and live voice. Auto uses connected MemoMind glasses, else a connected headset (the latest one), else your watch for read aloud and live voice (Android 12+) while you wear it, else the phone. Connected MemoMind glasses come first, from when Buddy starts to speak or listen; this needs Android\'s Nearby devices permission (Android Settings → Apps → Buddy → Permissions).</string>
     <!-- %1$s = what Auto uses right now: a headset name, Watch or Speaker. -->
     <string name="setup_audio_device_now">Auto is using %1$s now.</string>
     <!-- %1$s = the device's name. -->
