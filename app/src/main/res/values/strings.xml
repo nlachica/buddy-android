@@ -544,7 +544,7 @@
     <string name="chat_approvals_strict">Always ask</string>
     <!-- 020 (fork): the fourth mode. English only, like the fork's other strings. -->
     <string name="chat_approvals_bypass">Bypass</string>
-    <string name="chat_approvals_bypass_info">No approval cards: the agent does what you ask, including changing Buddy\'s settings, running phone commands and installing. Each step is noted in the chat. Still asks: paying, buying, money transfers, banking and payment apps, passwords, codes and keys, reading the clipboard, buttons you set to always ask, and changes to Safety settings and allowed apps. Apps you set to Trust and buttons you set to never ask stay as you set them.</string>
+    <string name="chat_approvals_bypass_info">No approval cards: the agent does what you ask, including changing Buddy\'s settings, running commands on the phone and your computers and installing. Each step is noted in the chat. Still asks: paying, buying, money transfers, banking and payment apps, passwords, codes and keys, reading the clipboard, buttons you set to always ask, and changes to Safety settings and allowed apps. Apps you set to Trust and buttons you set to never ask stay as you set them.</string>
     <string name="chat_approvals_apps">Apps in this chat</string>
     <!-- Under the Approvals sheet's title, one short line. -->
     <string name="chat_approvals_short">How this chat asks before its agent acts · new chats start on Ask</string>
@@ -584,6 +584,7 @@
     <string-array name="chat_approvals_bypass_goes">
         <item>Changing Buddy\'s settings</item>
         <item>Phone commands</item>
+        <item>Commands on your computers</item>
         <item>Installing</item>
         <item>Other steps, as each app is set</item>
     </string-array>
@@ -3828,4 +3829,10 @@
     <string name="voice_bar_hold_hint">Hold to record, release to send</string>
     <string name="voice_bar_language">Language the mic listens for: %1$s</string>
     <string name="voice_bar_too_long">Paused after %1$d minutes. Tap Resume to go on.</string>
+
+    <!-- 042 (fork): these replace web_card_computer, computers_intro and computers_mode_each, whose translations promise
+         a card for every command. English only, like the fork's other strings. -->
+    <string name="computer_card_add">Add the computer “%1$s” (%2$s)? Agents could then run commands on it; each command still shows on a card first, except in chats set to Bypass.</string>
+    <string name="computer_intro_bypass">Agents run commands on your own computers over SSH, the way you would in a terminal. The commands show on a card first, except in chats set to Bypass.</string>
+    <string name="computer_mode_bypass">Asks before each command, except in Bypass chats</string>
 </resources>

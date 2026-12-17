@@ -123,7 +123,7 @@ public class OtherDevicesActivity extends Screen {
     /** Computers agents can work on, over SSH (see Computers). */
     private void computers() {
         body.addView(title(this, getString(R.string.computers_title), 15), gap(28));
-        body.addView(text(this, getString(R.string.computers_intro), 13, MUTED), gap(4));
+        body.addView(text(this, getString(R.string.computer_intro_bypass), 13, MUTED), gap(4));
         for (Computers.Computer m : Computers.all(this)) {
             LinearLayout r = row(this);
             r.setGravity(Gravity.CENTER_VERTICAL);
@@ -131,7 +131,7 @@ public class OtherDevicesActivity extends Screen {
             r.setPaddingRelative(dp(this, 16), dp(this, 10), dp(this, 8), dp(this, 10));
             LinearLayout tx = column(this);
             tx.addView(single(title(this, m.name, 15)));
-            TextView w = text(this, m.where() + " · " + getString(R.string.computers_mode_each), 13, MUTED);
+            TextView w = text(this, m.where() + " · " + getString(R.string.computer_mode_bypass), 13, MUTED);
             tx.addView(w);
             r.addView(tx, weight1());
             Button rm = button(this, getString(R.string.web_remove), false);
@@ -165,7 +165,7 @@ public class OtherDevicesActivity extends Screen {
         return et;
     }
 
-    /** Name, address and user; Buddy's key to add on that computer (every command asks). */
+    /** Name, address and user; Buddy's key to add on that computer. */
     private void addSheet() {
         if (!Linux.installed(this)) {
             Toast.makeText(this, R.string.computers_need_linux, Toast.LENGTH_LONG).show();
@@ -235,7 +235,7 @@ public class OtherDevicesActivity extends Screen {
         cardNote(save, () -> {
             Computers.Computer m = typed.get();
             if (m == null) return null;
-            String note = getString(R.string.web_card_computer, m.name, m.user + "@" + m.host + ":" + m.port);
+            String note = getString(R.string.computer_card_add, m.name, m.user + "@" + m.host + ":" + m.port);
             Computers.Computer old = Computers.find(this, m.name);
             return old == null ? note : note + "\n"
                     + getString(R.string.tools_card_replaces, old.name, old.user + "@" + old.host + ":" + old.port);

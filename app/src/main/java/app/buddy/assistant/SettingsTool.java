@@ -758,7 +758,8 @@ final class SettingsTool {
             @Override
             String[] card(String snapshot, String value) {
                 return new String[]{view(snapshot), value.isEmpty() ? "(deleted)" : snapshot != null ? value
-                        : "add " + value + "; agents can then run commands there, each on its own card"};
+                        : "add " + value
+                        + "; agents can then run commands there, each on its own card except in chats set to Bypass"};
             }
 
             @Override

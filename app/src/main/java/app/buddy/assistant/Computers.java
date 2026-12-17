@@ -23,7 +23,8 @@ import org.json.JSONObject;
  * The private key is kept out of Buddy's Linux, where an agent with Linux tools could copy it: it stays in Buddy's own
  * storage and, for each command, goes through a pipe into an ssh-agent of that command's own, which confirms one use
  * only (ssh-add -c with a confirm program that says yes once, then ends the agent). Another process in Buddy's Linux
- * could still race for that one use; it's kept short, not impossible. Every command shows on an approval card first.
+ * could still race for that one use; it's kept short, not impossible. Every command shows on an approval card first,
+ * except in a Bypass chat (042).
  */
 final class Computers {
     private Computers() {
