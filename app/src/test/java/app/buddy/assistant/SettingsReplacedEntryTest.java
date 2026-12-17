@@ -15,8 +15,12 @@ public class SettingsReplacedEntryTest {
 
     /** The card is approved after the user, or another agent, did meanwhile. */
     private static String remove(SettingsTool.Setting s, Meanwhile meanwhile) throws Exception {
+        return remove(s, "saved", meanwhile);
+    }
+
+    private static String remove(SettingsTool.Setting s, String shown, Meanwhile meanwhile) throws Exception {
         return SettingsTool.change(s, "", "%s: %s -> %s", card -> {
-            assertTrue(card, card.endsWith("saved -> (deleted)")); // neither an id nor a routine's steps
+            assertTrue(card, card.endsWith(shown + " -> (deleted)")); // neither an id nor a routine's steps
             try {
                 meanwhile.run();
             } catch (Exception e) {
@@ -55,11 +59,11 @@ public class SettingsReplacedEntryTest {
     public void aComputerConnectedAnewStays() throws Exception {
         Context c = FakePrefs.context();
         Computers.add(c, new Computers.Computer("a1", "desk", "one.local", "n", 22, "each"));
-        String said = remove(SettingsTool.computer(c, "desk"),
+        String said = remove(SettingsTool.computer(c, "desk"), "n@one.local",
                 () -> Computers.add(c, new Computers.Computer("b2", "desk", "two.local", "n", 22, "each")));
         assertTrue(said, said.startsWith("Not changed: computer/desk changed while the card was open"));
         assertEquals("b2", Computers.all(c).get(0).id);
-        remove(SettingsTool.computer(c, "desk"), () -> { });
+        remove(SettingsTool.computer(c, "desk"), "n@two.local", () -> { });
         assertTrue(Computers.all(c).isEmpty());
     }
 }

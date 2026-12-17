@@ -14,13 +14,24 @@ public class ApprovalGateTest {
         return Tools.SHELL_NO.matcher(cmd).find();
     }
 
+    private static boolean own(String cmd) {
+        return Tools.SHELL_OWN.matcher(cmd).find();
+    }
+
     @Test
-    public void shellTripwireBlocksScreenAndBuddyCommands() {
+    public void shellTripwireBlocksScreenCommands() {
         for (String cmd : new String[]{"input tap 1 2", "/system/bin/input swipe 1 2 3 4", "cmd input tap 1 2",
-                "sendevent /dev/input/event0 1 2 3", "monkey -p x 1", "uiautomator dump",
-                "am start -n app.buddy.assistant/.MainActivity",
-                "settings put secure enabled_accessibility_services x"}) {
+                "sendevent /dev/input/event0 1 2 3", "monkey -p x 1", "uiautomator dump"}) {
             assertTrue(cmd, blocked(cmd));
+        }
+    }
+
+    @Test
+    public void commandsAboutBuddyAreNotRefusedButAlwaysAsk() {
+        for (String cmd : new String[]{"am start -n app.buddy.assistant/.MainActivity",
+                "settings put secure enabled_accessibility_services x", "settings put secure accessibility_enabled 0"}) {
+            assertFalse(cmd, blocked(cmd));
+            assertTrue(cmd, own(cmd));
         }
     }
 
@@ -28,6 +39,8 @@ public class ApprovalGateTest {
     public void shellTripwireLetsPlainCommandsThrough() {
         assertFalse(blocked("pm list packages"));
         assertFalse(blocked("dumpsys battery"));
+        assertFalse(own("pm list packages"));
+        assertFalse(own("dumpsys battery"));
     }
 
     // ---------------------------------------------------------------- the gate
@@ -108,15 +121,13 @@ public class ApprovalGateTest {
     }
 
     @Test
-    public void unknownSecretAndReadOnlySettingsAreRefusedBeforeAnyCard() throws Exception {
+    public void unknownSecretAndBadValuesAreRefusedBeforeAnyCard() throws Exception {
         SettingsTool.Asker never = card -> {
             throw new AssertionError("no card");
         };
         for (String secret : new String[]{"token", "bg_token", "api_key", "claude_key", "mcp_key"}) {
             assertNull(secret, SettingsTool.find(null, secret));
         }
-        assertTrue(SettingsTool.change(SettingsTool.find(null, "phone_commands_ask"), "off", CARD, never, Runnable::run)
-                .contains("read-only"));
         assertTrue(SettingsTool.change(SettingsTool.find(null, "read_aloud"), "maybe", CARD, never, Runnable::run)
                 .startsWith("Not changed: "));
     }

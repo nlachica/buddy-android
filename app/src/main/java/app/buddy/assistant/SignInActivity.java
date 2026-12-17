@@ -51,7 +51,7 @@ public class SignInActivity extends Screen implements Account.Listener {
         bottom = column(this);
         bottom.setPaddingRelative(dp(this, 20), dp(this, 8), dp(this, 20), dp(this, 16));
         root.addView(bottom, full());
-        setContentView(root);
+        setContentView(protect(root));
     }
 
     @Override

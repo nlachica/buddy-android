@@ -160,7 +160,8 @@ public class MainActivity extends Screen implements ChatHub.Listener, Account.Li
 
     @Override
     public void onChatsChanged() {
-        render();
+        // 041: a card for a tap here is out, or its tap not yet made: the rows stay where the card saw them
+        if (!OwnScreens.asking()) render();
     }
 
     @Override

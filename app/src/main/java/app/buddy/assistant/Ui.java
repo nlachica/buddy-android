@@ -556,25 +556,61 @@ final class Ui {
         void onToggle(boolean on);
     }
 
-    /** Title + subtitle with a switch on the right. */
-    /** Accessibility extra that marks a view (and everything inside it) as off-limits to agents. */
-    static final String PROTECTED = "app.buddy.protected";
+    /** Accessibility extras on a view's node that say what agents may do with it (see OwnScreens). */
+    static final String PROTECTED = "app.buddy.protected", FORBIDDEN = "app.buddy.forbidden",
+            UNSEARCHED = "app.buddy.unsearched", CARD_NOTE = "app.buddy.card_note";
+
+    /** A mark on a view: an extra on its accessibility node, invisible to the user and to screen readers. */
+    private static final class Mark extends View.AccessibilityDelegate {
+        final String key;
+
+        Mark(String key) {
+            this.key = key;
+        }
+
+        @Override
+        public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(host, info);
+            info.getExtras().putBoolean(key, true);
+        }
+    }
+
+    private static <T extends View> T mark(T v, String key) {
+        v.setAccessibilityDelegate(new Mark(key));
+        return v;
+    }
 
     /**
-     * Agents may never tap or type in this view, even when "Let agents tap Buddy's screens" is on (see Guard).
-     * Invisible to the user and to screen readers: it's only an extra on the accessibility node.
+     * 041: each tap, typing or swipe by an agent in this view (and everything inside it) asks the user with a card of
+     * its own (see OwnScreens). Where a call site says "only the user", that now means: with the user's card.
      */
     static <T extends View> T protect(T v) {
+        return mark(v, PROTECTED);
+    }
+
+    /** Agents never touch this view, card or not: it answers approvals. */
+    static <T extends View> T forbid(T v) {
+        return mark(v, FORBIDDEN);
+    }
+
+    /** Left out when agents look for something by its text or id: it repeats the agent's own words. */
+    static <T extends View> T unsearched(T v) {
+        return mark(v, UNSEARCHED);
+    }
+
+    /** One more line for the card of a tap on this button, worked out each time the node is read; null: none. */
+    static void cardNote(View v, java.util.function.Supplier<String> note) {
         v.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override
             public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
-                info.getExtras().putBoolean(PROTECTED, true);
+                String n = note.get();
+                if (n != null) info.getExtras().putCharSequence(CARD_NOTE, n);
             }
         });
-        return v;
     }
 
+    /** Title + subtitle with a switch on the right. */
     static LinearLayout switchRow(Context c, String title, String sub, boolean on, Toggle l) {
         LinearLayout r = row(c);
         r.setPaddingRelative(dp(c, 16), dp(c, 14), dp(c, 16), dp(c, 14));
@@ -1834,6 +1870,11 @@ final class Ui {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         box.addView(scroll, full());
+        // 041: a sheet or confirm dialog of a marked screen carries the screen's mark
+        ViewGroup content0 = a.findViewById(android.R.id.content);
+        View screen = content0 == null ? null : content0.getChildAt(0);
+        if (screen != null && screen.getAccessibilityDelegate() instanceof Mark)
+            mark(scroll, ((Mark) screen.getAccessibilityDelegate()).key);
         d.setContentView(box);
         Window w = d.getWindow();
         if (w != null) {
@@ -1910,7 +1951,7 @@ final class Ui {
         confirmSheet(a, title, message, action, destructive, false, onYes);
     }
 
-    /** As above; protected: agents can't press it, only the user answers it (see protect). */
+    /** As above; protected: an agent's press asks the user first (see protect). */
     static void confirmSheet(Activity a, String title, String message, String action, boolean destructive, boolean protect,
                              Runnable onYes) {
         LinearLayout c = column(a);
