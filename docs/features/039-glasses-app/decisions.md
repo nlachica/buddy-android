@@ -84,3 +84,5 @@
 - S2 PASS: plugin runs in a Gecko 146 WebView (Android 16), origin http://127.0.0.1:<random port>; CORS preflight + GET/POST to 127.0.0.1:18790 work with Bearer auth.
 - S3 PASS (partial): Nicholas sees the marker text on the glasses. Character/line limits not measured yet.
 - S4 PASS: button single, double and release events arrive; nod = imuGesture headLower; shake = left/right. Single click is usable for talk.
+- S5 PASS: Keep in front, screen on, 18:15-18:39: 25 acks, one per marker (markers every 60 s), no gap over 61 s.
+- S6 PASS: phone locked, screen off, 18:40-18:56: 15 acks, one per minute throughout; a glasses click at 18:45:57 arrived (single). Background and locked delivery work without Unrestricted battery.
