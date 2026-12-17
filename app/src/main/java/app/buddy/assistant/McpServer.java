@@ -190,6 +190,7 @@ final class McpServer {
 
     void stop() {
         running = false;
+        Glasses.forget();
         try {
             if (socket != null) socket.close();
             if (tailnetSocket != null) tailnetSocket.close();
@@ -205,6 +206,7 @@ final class McpServer {
                 ss.setReuseAddress(true);
                 ss.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT));
                 socket = ss;
+                Glasses.forget(); // 039: a token is good only while Buddy holds the port
                 while (running) {
                     final Socket s = ss.accept();
                     pool.execute(() -> handle(s));
@@ -368,6 +370,24 @@ final class McpServer {
                 }
                 CALLER_GONE.set(() -> gone(s, in));
                 serveMcp(method, body, out, headers.get("accept"));
+                return;
+            }
+            if (path.startsWith("/glasses/")) { // 039: the MemoMind glasses' plugin (Glasses): after the remote branches, so never over Tailscale
+                byte[] body;
+                try {
+                    body = "POST".equals(method) ? readBody(in, headers, STRANGER_BODY) : new byte[0];
+                } catch (TooLarge e) {
+                    send(out, 413, null, null);
+                    return;
+                }
+                if (Glasses.tokenOk(headers.get("authorization"))) known(s); // (a long poll isn't a stranger)
+                CALLER_CHAT.set(null); // as /web/: a pairing card belongs to no chat, and Live voice answers only its own chat's
+                CALLER_KEY.set(null);
+                CALLER_REMOTE.set(null);
+                CALLER_GONE.set(() -> gone(s, in)); // the pairing card closes if the plugin stops waiting
+                Glasses.Reply r = Glasses.handle(method, path, q >= 0 ? rawPath.substring(q + 1) : null, headers.get("authorization"),
+                        headers.get("origin"), body, new Glasses.Real(BuddyApp.context()));
+                send(out, r.code, "application/json", r.body, r.headers);
                 return;
             }
             // the browser coming back from Sign in with OpenRouter: no token (it's the browser), so OpenRouterAuth takes
@@ -553,10 +573,15 @@ final class McpServer {
     }
 
     private static void send(OutputStream out, int code, String type, String body) throws IOException {
+        send(out, code, type, body, null);
+    }
+
+    private static void send(OutputStream out, int code, String type, String body, Map<String, String> extra) throws IOException {
         byte[] b = body == null ? new byte[0] : body.getBytes(StandardCharsets.UTF_8);
         StringBuilder h = new StringBuilder();
         h.append("HTTP/1.1 ").append(code).append(' ').append(reason(code)).append("\r\n");
-        if (type != null) h.append("Content-Type: ").append(type).append("; charset=utf-8\r\n");
+        if (type != null && code != 204) h.append("Content-Type: ").append(type).append("; charset=utf-8\r\n");
+        if (extra != null) for (Map.Entry<String, String> e : extra.entrySet()) h.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
         h.append("Content-Length: ").append(b.length).append("\r\n");
         h.append("Connection: close\r\n\r\n");
         out.write(h.toString().getBytes(StandardCharsets.US_ASCII));
