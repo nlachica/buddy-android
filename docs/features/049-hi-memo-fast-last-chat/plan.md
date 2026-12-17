@@ -6,7 +6,8 @@
 
 A short Hi Memo question is answered in a few seconds instead of 21, and Hi Memo answers in the chat Nicholas used last
 instead of always the "Glasses" chat. If that chat is busy, the Glasses chat answers. A `buddy_settings` choice (default
-"last used") can put it back to the Glasses chat. It never picks a helper's chat or a notification rule's chat. Done when:
+"last used") can put it back to the Glasses chat. It never picks a helper's chat or a notification rule's chat. A question
+starts without Composio and Tasker and gets them when it needs them (Nicholas, 2026-12-17). Done when:
 both parts work on the phone, the choice of chat has unit tests, CI is green, and verify.md gives the startup time of a
 "what time is it" turn before and after.
 
@@ -25,7 +26,7 @@ Times are from the 14:59 turn. The causes come from the code and from tests on t
 | Buddy's app, before the helper script starts | about 9.3 s | **Most likely** `Helper.writePermissions` (J:Helper.java:126). On every run it asks Android for the name of each trusted app, and Nicholas has 243 | Remember the names |
 | Helper script, up to `run_claude` | about 0.3 s | Four test runs with a stand-in agent took 0.27-0.30 s | None |
 | `run_claude`, up to starting `claude` | 1.9 s | `link_skills` starts a `basename` process for each of 57 skills. That loop alone took 1.64 s; without the process, 0.01 s | Plain bash |
-| `claude` starting, up to the user message | 6.4 s | It waits for every MCP server. Ready after 1.0-1.7 s with `phone` only, 1.6-2.4 s with Composio added, 4.2-4.8 s with Tasker added | Glasses turns start with `phone` only |
+| `claude` starting, up to the user message | 6.4 s | It waits for every MCP server. Ready after 1.0-1.7 s with `phone` only, 1.6-2.4 s with Composio added, 4.2-4.8 s with Tasker added | Glasses turns start with `phone` only and load the others when a question needs them |
 | The agent's turn | 2.8 s | Model and one tool call | None |
 
 **The first row is an inference, not a measurement.** What supports it:
@@ -37,7 +38,7 @@ Times are from the 14:59 turn. The causes come from the code and from tests on t
 Step 1 therefore also logs the time of each part, so the first turn after the release confirms it or names the real cause.
 
 Expected after the change (an estimate): the agent gets the question about 4-5 s after the request instead of 18 s, and the
-answer is complete after about 7-8 s instead of 21 s.
+answer is complete after about 7-8 s instead of 21 s. A question that needs Composio or Tasker takes longer (Part 1, point 3).
 
 ### Part 1: faster turns
 
@@ -46,13 +47,27 @@ answer is complete after about 7-8 s instead of 21 s.
    package id is written next to it. The `ping` Buddy already sends 8 s after its service starts (J:BuddyService.java:161)
    goes through the same code and fills the map, so no extra warm-up is needed. Every chat gets this gain.
 2. **`link_skills` uses `${d%/}` and `${n##*/}`** instead of `basename`. Every Claude Code chat gets this gain.
-3. **A glasses turn starts without the user's own MCP servers** (Composio, Tasker). `buddy-run ask` takes a 13th argument,
-   `quick`; `mcp_extra` then returns `[]`, as it does for a rule's run, for every agent. Phone tools, Linux tools, web and
-   skills stay, so home scenes (`./bin/scene`) still work. When servers were left out, the script adds one line to the
-   message: which ones are missing in this turn, and that the user can ask again in the chat on the phone. It goes in the
-   message because a resumed Claude conversation can keep the system prompt it began with.
-   This holds for the turn's first launch only. When Auto retries on another agent, or a late note starts a run of its own,
-   all servers load as usual. The line is added by the script, so the text Auto keeps for a retry doesn't have it.
+3. **A glasses turn on Claude Code starts without the user's own MCP servers** (Composio, Tasker) **and gets them when it
+   needs them.** `buddy-run ask` takes a 13th argument, `quick`. With it, and only for Claude Code, the first launch has `phone`
+   only. Phone tools, Linux tools, web and skills stay, so home scenes (`./bin/scene`) still work. The script adds one line to
+   the message: the servers left out, each with its tools (the short signatures Buddy already keeps, about 1,000 characters
+   for these two), and that if the question needs one, the agent replies with only the word `BUDDY_LOAD_SERVERS`.
+   - `stream_claude` holds that reply and its `result` back, so nothing is shown or spoken, and leaves a mark in `$S/more`.
+     Only the reply's text counts. Thinking that mentions the word doesn't. The rest of the loop (the conversation id, closing
+     the input) runs as usual.
+   - When that launch has ended and the mark is there, the script starts Claude Code once more in the same run, the way it
+     already does after "no conversation found": all servers, the same conversation, and the message "(From Buddy) The
+     servers are loaded now. Answer the user's last message." The word isn't looked for in this second launch, so it can't
+     loop.
+   - For Buddy's app it is one run. The chat stays "working", the glasses turn keeps listening, and the "working" phrase at
+     6 s covers the wait. Such a question gets to the agent with its servers after about 11-12 s (an estimate), against 18 s
+     today.
+   - Other agents load all servers, as now. Their start with the servers was never measured, and each would need its own
+     version of this.
+
+   The line goes in the message because a resumed Claude conversation can keep the system prompt it began with. When Auto
+   retries on another agent, or a late note starts a run of its own, all servers load from the start. The line is added by
+   the script, so the text Auto keeps for a retry doesn't have it.
 
 Alternatives:
 - Keep `claude` running between turns: the saving only comes when a second question follows soon, the first one stays slow,
@@ -61,15 +76,23 @@ Alternatives:
 - `--bare`: drops CLAUDE.md, memory and skills.
 - Cache Tasker's answers in Buddy's relay: Buddy stores only tool names and short signatures, not what an agent needs.
 - A faster model: the model is about 2 s of the 21, and the chat is now one Nicholas chose a model for.
+- A phone tool the agent calls to get the servers: a surer signal than a word, but a new tool touches the tool lists, their
+  switches and their tests. The word is a few lines in one function.
+- Hand the question to a team member that has the servers (Nicholas's second option): the first `team` call turns the last
+  used chat into a team chat, a visible change in a chat he only spoke to.
+- Call the servers from the shell through Buddy's relay: only works with Linux tools on, and needs a new command.
 
 ### Part 2: the chat used last
 
-- **`Session.usedAt`** (saved as `used`) is when the user last sent something in that chat. `ChatHub` sets it through one
-  small helper, just before the message is added (that add saves it):
-  - in `send`, under the guard that un-archives a chat (`!scheduled && !rule && !sendingOwn`);
+- **`Session.usedAt`** (saved as `used`) is when the user last sent something in that chat. `ChatHub` sets it just before the
+  message is added (that add saves it), where `ChatHub.counts(user, scheduled, rule, own, glasses)` holds. That is a pure
+  function: true only for `user` with none of the others.
+  - in `send`, with `userSend` for `user`. Buddy's own sends don't have it: a team's kickoff (`startTeam`), a helper's or a
+    member's task;
   - in the branch where Auto queues the message;
-  - in `addNote`, for a message to a working chat;
-  - in `sendTeam`, when only members were ticked.
+  - in `addNote`, for a message to a working chat. It gets a second argument, `user`. `send` passes `userSend`, the
+    microphone's note passes true, and the kickoff that `startTeamWhenFree` adds after its wait passes false;
+  - in `sendTeam`, when only members were ticked (only the message box gets there).
 - **Hi Memo questions don't set it.** Otherwise one question that fell back to the Glasses chat would make that the last used
   chat, and Hi Memo would stay there after the other chat was free again.
 - **`GlassesLink.target(lastUsed, all, kept, busy)`** is a pure function, asked again for every new request. With the setting
@@ -82,12 +105,17 @@ Alternatives:
 - **Outside run**, `GlassesLink.outside(ses)`, is `Triggers.outsideRun(ses.id) || ses.scheduledRun`: the chat works for a rule, a
   "Check again" or a schedule. It doesn't look at `running`, because the helper of a rule's run that was given up on can still
   send replies while the chat looks idle.
+- **Live**, `Helper.live(chat)`: the chat's helper process is still there. It reads the `pid` file `buddy-run` writes for a
+  run and looks for `/proc/<pid>`, which is the test `buddy-run` itself makes before it refuses a message with BUSY. A run
+  that Buddy gave up on as not answering leaves the chat looking idle while its helper works on, and its late answer must
+  not become the answer to a new question. No file or an unreadable one counts as not live.
 - **Busy** means `Team.working` (the chat or one of its team members is running, also on an earlier Hi Memo question),
-  `autoWaitAt != 0` (a message Auto has queued; a new one would cancel that wait), or `outside`.
+  `autoWaitAt != 0` (a message Auto has queued; a new one would cancel that wait), `outside`, or live.
 - **An incognito Glasses chat counts as missing.** `GlassesLink.saved(ses)` returns null for it, so a new Glasses chat is made
   and saved, as when the old one was deleted. An archived one is used and comes back to the list, as today.
-- **The Glasses chat can refuse.** `GlassesLink.refuses(ses)` is true when it has an Auto wait or is `outside`. Then Hi
-  Memo says the new text `memo_busy` and nothing is sent. If it is running on the user's own message, the question joins that run as a note, as today.
+- **The Glasses chat can refuse.** `GlassesLink.refuses(ses, live)` is true when it has an Auto wait, is `outside`, or looks
+  idle while live. Then Hi Memo says the new text `memo_busy`, nothing is sent and no `Turn` is made. If it is running on the
+  user's own message, the question joins that run as a note, as today.
 - **One `Turn` per chat.** Two chats can now be answering Hi Memo at once, and after 2 minutes Buddy has promised "I'll notify
   you when it's done". The single state in `GlassesLink.Phone` would forget the first turn, so it moves into a `Turn` object.
   A new question replaces only a turn in the same chat. Replies read aloud queue up as they do now.
@@ -118,19 +146,21 @@ After the update no chat has `usedAt` yet, so the Glasses chat answers until Nic
 1. **Remember app names and log the stages.** `J/Helper.java`: the map in `appName`; in `runFor`, one line per run, tag
    `BuddyRun`, with the milliseconds for `sync`, `writePermissions` and starting the process. Numbers only.
 2. **Skill links without `basename`.** `A/buddy-run` `link_skills`.
-3. **Quick runs.** `A/buddy-run`: the 13th argument, `mcp_extra`, the line in the message, the usage comment,
-   `HELPER_VERSION=51`. `A/test/run.sh`: cases for it (see Test plan).
+3. **Quick runs.** `A/buddy-run`: the 13th argument; for Claude Code the first launch's `EXTRA` is empty and the message
+   gets the line; `stream_claude` holds back the `BUDDY_LOAD_SERVERS` reply and writes `$S/more`; the second launch next to
+   the "no conversation found" retry; the usage comment; `HELPER_VERSION=51`. `A/test/run.sh`: cases for it (see Test plan).
 4. **When a chat was last used.** `J/Sessions.java` (field, save, load, dropped in `copy`), `SessionsCopyTest`, and
-   `J/ChatHub.java` (the helper and its four places; `sendGlasses(ses, text)`, which sets a main-thread flag like
-   `sendingOwn` around `send`. The flag skips `usedAt` and passes `quick` to `Helper.runFor`).
+   `J/ChatHub.java` (`counts` and its four places, `addNote`'s `user` argument; `sendGlasses(ses, text)`, which sets a
+   main-thread flag like `sendingOwn` around `send`. The flag is `counts`' `glasses` and passes `quick` to `Helper.runFor`).
+   `counts` is tested in `GlassesTargetTest`.
 5. **The setting.** `J/Prefs.java`, `J/SettingsTool.java` (`added`, `keepsCard`, the key card's text), `SettingsCoverageTest`,
    `SettingsKeysTest`.
-6. **Choose the chat.** `J/Triggers.java`: `keptChat`. `J/GlassesLink.java`: `target`, `saved`, `outside`, `refuses`,
+6. **Choose the chat.** `J/Triggers.java`: `keptChat`. `J/Helper.java`: `live`. `J/GlassesLink.java`: `target`, `saved`, `outside`, `refuses`,
    `taken`, `Turn`, `deliver` through `sendGlasses` (the refusal comes before it), and a `BuddyGlasses` log line saying `last used`, `Glasses chat` or
    `refused`, never a title. `res/values/strings.xml`: the three texts. New `GlassesTargetTest`.
-7. **Guide.** `A/GUIDE.md`, "Hi Memo on MemoMind glasses": which chat answers, the setting, that Composio and Tasker are left
-   out of a question's first launch, and that the chosen chat's Linux tools and approvals apply. Also that writing in the
-   Glasses chat once clears a "busy" that stays. The key's warning must say
+7. **Guide.** `A/GUIDE.md`, "Hi Memo on MemoMind glasses": which chat answers, the setting, that on Claude Code a question
+   starts without Composio and Tasker and loads them when it needs them (a few seconds longer), and that the chosen chat's
+   Linux tools and approvals apply. Also that writing in the Glasses chat once clears a "busy" that stays. The key's warning must say
    that whoever has the key can write to the last used chat, also one on Bypass. The PR description and the guide say that a key made
    before this version now reaches that chat too, and how to go back (`glasses_chat glasses`).
 
@@ -139,13 +169,16 @@ After the update no chat has `usedAt` yet, so the Glasses chat answers until Nic
 | Done when | Proof |
 |---|---|
 | Choice of chat | `GlassesTargetTest`: newest `usedAt` wins whatever the list order; helper, member, archived, incognito and kept rule chats are skipped; `usedAt` 0 is skipped; running, a working team member, an Auto wait, or an outside run gives null, not the next chat; an empty list gives null; the fixed setting always gives null. Two questions in a row: A runs the first and nothing was sent since gives null; A runs it and the user wrote in B gives B. A user's chat running its bound rule gives null, not an older chat |
+| A helper that outlived its run | New `HelperLiveTest`, on a temporary sessions folder: `Helper.live` is true for a `pid` file with the test's own pid, false for the pid of a process that has ended, for no file and for text that is no number. `GlassesTargetTest`: a chat that is not running but live gives null from `target` and true from `refuses`; once it is no longer live, the chat itself and false. The code reviewer checks that `deliver` makes no `Turn` for a chat it didn't send to |
+| What counts as use | `GlassesTargetTest`: `ChatHub.counts` is true only for a user's send; false without `user` (the kickoff's case) and for a scheduled, rule, own or glasses send. The code reviewer checks the four places and that the kickoff's `addNote` passes false |
 | Refusal | `GlassesTargetTest`: `refuses` is true with an Auto wait and in an outside run, false when idle or running on the user's message. With a limited token (`McpServer.grant(id, true)`, as in `LeftoverTest`), no active job and `running` false: `outside` and `refuses` are true and `target` gives null; after `revoke` all three are back to normal. The same for a token read back after a restart, until a new run's agent connects |
 | Saved Glasses chat | `GlassesTargetTest`: `saved` gives null for a missing and an incognito chat, and the chat itself when it is archived. `deliver` uses it wherever `target` gives null, so the fixed setting and the busy fallback share it |
 | A rule takes over | `GlassesTargetTest`: `taken` is true for an outside run, also when `running` is false. The code reviewer checks that `onMessage` asks it before forwarding and that a refusal comes before `sendGlasses` (`ChatHub` can't send in these JUnit tests) |
 | A typed message takes over | `GlassesTargetTest`: after `trackTurn(ses, "result", "success")` in a running chat, `taken` is true for a user message and false for a reply; before the result, a user message gives false |
 | Forks | New `SessionsCopyTest`, on `Sessions` with `FakePrefs` given a temporary `getFilesDir`: after `copy` the copy's `usedAt` is 0 and the original keeps its own; a chat with `usedAt` reads back the same from its file. `save` writes on another thread, so the test first waits, at most 5 s, until the file holds the expected `used` |
 | Setting | `SettingsCoverageTest`: default `last_used`, change, refusal of other values, a denied card changes nothing, `keepsCard` is true. `SettingsKeysTest`: the new-key card names the last used chat and Bypass |
-| Quick runs | `A/test/run.sh` with a `mcp-servers.json` of two servers. With `quick`: only `phone` in `--mcp-config` and `--allowedTools`, and the message names both servers. Without: all three, message unchanged. `quick` with no servers: message unchanged |
+| Quick runs | `A/test/run.sh` with a `mcp-servers.json` of two servers. With `quick` on Claude Code: only `phone` in `--mcp-config` and `--allowedTools`, and the message names both servers, their tools and the word. Without: all three, message unchanged. `quick` with no servers: message unchanged. `quick` on Codex: both servers in its config, message unchanged |
+| Servers on demand | `A/test/run.sh` with a stand-in `claude` that answers `BUDDY_LOAD_SERVERS` the first time and "done" the second. With `quick`: two launches; the second has all three servers, `--resume` and a message without the line; the events hold "done" and one `result`, and the word nowhere. A stand-in that only thinks the word and answers "done": one launch. Without `quick`, a reply with the word is passed on and there is one launch |
 | Skill links | `A/test/run.sh`: a skill gets a link with the right name, a dead link goes, a folder of the same name stays |
 | CI | `bash app/src/main/assets/linux/test/run.sh` locally, then all checks on the PR |
 
@@ -157,6 +190,8 @@ After the update no chat has `usedAt` yet, so the Glasses chat answers until Nic
    (17.9 s to the user message, 21.5 s to the end). Then set `glasses_chat last_used`.
 2. Write in some chat, then ask Hi Memo: the answer is in that chat.
 3. Start a long task there, then ask: the answer is in Glasses. When the task has ended, ask again: back in that chat.
+4. Ask for something only Tasker or Composio can do (a Tasker task, a mail search): it is done, after a longer wait. Write
+   down the time to the answer.
 
 If the `BuddyRun` line shows the time is not in `writePermissions`, it says which part to fix next. Nothing breaks meanwhile.
 
@@ -171,15 +206,11 @@ If the `BuddyRun` line shows the time is not in `writePermissions`, it says whic
   tools are off. This follows from the ask; the guide says it.
 - **A follow-up asked while the last used chat is still answering goes to the Glasses chat**, which doesn't know what the
   first question was about. This follows from the brief's busy rule. Waiting for the answer keeps both in one chat.
-- **Glasses can refuse for up to a day in one rare case:** a rule was running in the Glasses chat when Buddy was killed. Buddy
-  can't tell whether that run is over until a new run starts there, so writing in that chat once on the phone clears it. The
-  guide says so. A last used chat in that state only means that Glasses answers.
+- **Glasses can keep refusing in one rare case:** a rule was running in the Glasses chat when Buddy was killed. Buddy can't
+  tell whether that run is over. A run started from the phone in that chat clears it once its agent connects, so writing
+  there once is the way out. The guide says so. A last used chat in that state only means that Glasses answers.
+- **The agent decides whether it needs the servers.** If it asks for them when it needn't, one answer is a few seconds late.
+  If it doesn't ask when it should, it says it can't do that, as it would have before this change. The tools' names in the
+  line are what it decides from. Check 4 shows how well that works.
 - **The `Turn` change touches working code** (reply, wake lock, notification). Keep `phrase`, `end` and `notifyPhone` as they
   are, with their tests.
-
-## Questions for Nicholas
-
-1. Should Hi Memo questions run without Composio and Tasker?
-   - **Yes, leave both out (recommended):** saves about 3 s on every question, nearly all of it Tasker's slow start. A question
-     that needs one gets "ask me in the chat on the phone". Lights and home scenes still work.
-   - **Keep both:** everything works from the glasses, about 3 s slower each time.

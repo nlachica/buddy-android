@@ -75,3 +75,23 @@
 - Options: refuse both; make a new chat for both; new chat for incognito only.
 - Choice: new chat for incognito only, because its history must not be spoken, while a message to an archived chat brings it back everywhere in Buddy. "Archived chats are never chosen" (above) is about the last used chat.
 - By: Planner (claude-fable-5-2), plan review round 2 F3
+
+## 2026-12-17 - Composio and Tasker load when a glasses question needs them
+- Options: leave them out and tell the user to ask on the phone; the agent asks with a word and the script starts Claude Code again with all servers in the same run; a new phone tool as the signal; hand the question to a team member that has them; call the servers from the shell through Buddy's relay.
+- Choice: the word and a second launch, because Nicholas said "it starts without those tools. But then if needed it will do so", and this is a few lines in `stream_claude` next to a restart the script already has. A new tool touches the tool lists and their tests, a team member turns the last used chat into a team chat, and the shell needs Linux tools on. Replaces the pending part of "Glasses turns start without the user's own MCP servers".
+- By: Nicholas (the answer), Planner (claude-fable-5-2) (the mechanism)
+
+## 2026-12-17 - Leaving out MCP servers is for Claude Code only
+- Options: every agent, as planned before; Claude Code only.
+- Choice: Claude Code only, because the start-up times were measured there, and loading on demand needs code in each agent's own stream reader. Other agents keep all servers, so nothing is ever missing for them.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - A chat whose helper process is still alive counts as busy
+- Options: trust `running`; treat any run token as busy; read the run's `pid` file and look for the process.
+- Choice: the `pid` file, because it is the test `buddy-run` makes before it refuses a message as BUSY, and a token read back after a restart can be stale. A run that was given up on can still answer later, and that answer must not go to the glasses.
+- By: Planner (claude-fable-5-2), plan review round 3 F1
+
+## 2026-12-17 - Only the user's own sends count as using a chat
+- Options: the guard that un-archives a chat (`!scheduled && !rule && !sendingOwn`); that plus `userSend`.
+- Choice: plus `userSend`, because Buddy sends a team's kickoff itself, possibly half an hour after the user moved on to another chat.
+- By: Planner (claude-fable-5-2), plan review round 3 F2

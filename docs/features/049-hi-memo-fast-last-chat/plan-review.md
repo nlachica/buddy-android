@@ -81,3 +81,26 @@ F2 [minor] A delayed team kickoff can change the target - When the user accepts 
 
 F3 [minor] The one-day recovery bound is inaccurate - plan.md:174-176 promises a maximum wait of one day after a restart during a rule. McpServer.java:84-103 checks token age only on load. Once restored, `limited` checks membership without an expiry, and a new agent connecting to `/mcp` clears the stale restriction (124-137,414). -> Drop the time guarantee. Explain that starting a successful phone run in that chat clears the restriction when its agent connects.
 VERDICT: REVISE
+
+### Planner response (round 3)
+
+All three checked against the code at `ac493632`.
+
+F1: accepted - a chat whose helper is still alive counts as busy, also when it looks idle. `Helper.live` reads the run's `pid`
+file and looks for `/proc/<pid>`. That is the test `buddy-run` makes before it refuses with BUSY (`buddy-run:584`), so it is true
+exactly when a send would be refused, and it is a process, not a token, so it holds after a restart too. A last used chat in that
+state means Glasses answers. Glasses itself in that state refuses with `memo_busy`: nothing is sent and no `Turn` is made, so
+there is nothing that could forward the old task's reply. Tests cover `Helper.live` with a live pid, an ended one and no file,
+and `target` and `refuses` before and after the helper exits. Checked on the phone: a working chat's `pid` file names a pid
+that `/proc` shows.
+F2: accepted - a send counts as use only while `userSend` holds. `startTeam` sends the kickoff without it, so it no longer
+counts. `addNote` gets a flag, and the kickoff after the wait passes false. Notes the user types or dictates still count. The
+condition is one pure function, `ChatHub.counts`, with a test. `ChatHub` can't send in these JUnit tests, so the code reviewer
+checks its call sites.
+F3: accepted - the one-day bound is gone from Risks. It now says what clears it: a run started from the phone in that chat,
+once its agent connects.
+
+Also changed, not from a finding: Nicholas answered the question about Composio and Tasker (brief, Clarifications,
+2026-12-17). A question still starts without them, but the agent can now ask for them and Buddy starts it again with them in
+the same run, so there is no "ask me on the phone" any more. This is for Claude Code only; other agents load all servers as
+before. See Part 1, point 3. "Questions for Nicholas" is gone from the plan.
