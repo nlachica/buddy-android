@@ -35,3 +35,28 @@
 - Options: always choose anew; stay while it runs; stay until the handover.
 - Choice: until the handover, because a quick follow-up needs its context, while after two minutes the task is the long job the brief wants to avoid. Each chat's turn gets its own object so the promised notification still comes.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - Every Hi Memo question picks its chat again (replaces "A question during a running glasses turn stays in that chat")
+- Options: stay in the running turn's chat until the handover; pick again for every question.
+- Choice: pick again, because the brief sends a question to the Glasses chat whenever the last used chat is busy, and staying would also ignore a chat the user wrote in meanwhile. The cost is that a follow-up during a running answer lacks its context.
+- By: Planner (claude-fable-5-2), plan review F1
+
+## 2026-12-17 - Hi Memo never joins or reads out a rule's or scheduled run
+- Options: only check the chosen chat; also refuse a Glasses chat in such a run, and end a glasses turn when one takes over its chat.
+- Choice: both checks, because a rule can be bound to any chat and can start in the same moment a glasses turn ends, and its output is about someone else's message.
+- By: Planner (claude-fable-5-2), plan review F2
+
+## 2026-12-17 - A Glasses chat with a queued Auto request refuses a new question
+- Options: send anyway, which drops the queued request; refuse with a short reply.
+- Choice: refuse, because the first request was answered with "queued" and would vanish without a word.
+- By: Planner (claude-fable-5-2), plan review F3
+
+## 2026-12-17 - Changing glasses_chat keeps its card in a Bypass chat
+- Options: ordinary card; a card that stays in Bypass.
+- Choice: it stays, because the setting decides which chats, and whose approvals, a Hi Memo key holder reaches. The key card says the same.
+- By: Planner (claude-fable-5-2), plan review F5
+
+## 2026-12-17 - Leaving out MCP servers covers a question's first launch only
+- Options: save the choice with Auto's pending prompt; limit it to the first launch.
+- Choice: first launch only, because a retry by Auto is already late and gets the full set of tools, and the note about missing servers isn't part of the text it retries.
+- By: Planner (claude-fable-5-2), plan review F7

@@ -18,3 +18,28 @@ F6 [minor] The timing check assumes Claude Code - plan.md:118-123 allows any las
 F7 [minor] Quick mode ends at the first launch - The flag around `send` in plan.md:97-99 is gone when Auto retries a limited route or restarts a queued request (ChatHub.java:1407-1451,1566). With the proposed MCP option, those launches load the omitted servers again. -> If Nicholas chooses quick mode, either carry the choice with the pending Auto prompt and test a retry, or explicitly limit the speed and tool claims to the initial launch.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+All seven checked against the code at `dda6f873`.
+
+F1: accepted - the "stay in the running turn's chat" rule is gone. Every new request reads the setting and picks the chat
+again; a running chat is busy, whoever started the run, so Glasses answers. `lastUsed` becomes `target`, the whole decision
+including fixed mode, and both sequences are test cases. A repeated request ID never reaches `deliver`, so retries stay as
+they are. Cost: a follow-up spoken while A still works goes to Glasses without A's context (now under Risks).
+F2: accepted - one check, `outside(ses)` = `Triggers.ruleRun(id) || ses.scheduledRun` (scheduled runs have the same hole).
+`deliver` refuses a Glasses chat that is in an outside run, and a `Turn` ends itself before it forwards anything from one.
+The rule's own user line reaches `onMessage` after `active.put` and before `startRun`, so the turn ends there with its own
+reply still in place. Candidates now skip only the chats kept for rule conversations, so a user chat with a bound rule
+running counts as busy and Glasses answers.
+F3: accepted - the same refusal covers a Glasses chat with `autoWaitAt != 0`: a short "busy" reply, `send` is not called.
+The unit test asserts the refusal. That the old request survives follows from not calling `send`; `ChatHub` can't run in
+these JUnit tests, so the code reviewer checks the order in `deliver`.
+F4: accepted - `copy` removes `used` next to `said`, with a test that copies a chat.
+F5: accepted - the key card names the last used chat, its history and its approvals; `glasses_chat` joins `keepsCard`; both
+are asserted. The PR description and the guide say that existing keys now reach the last used chat.
+F6: accepted - the timing runs use the Glasses chat with `glasses_chat glasses` and the model and effort it has now. Each
+sample is written down before the next question, then the setting goes back to `last_used`.
+F7: accepted, second option - quick applies to the first launch only, and plan and guide say so. A retry by Auto or a run
+for late notes loads all servers. The script adds the "missing servers" line, so it isn't in `autoPrompt` and a retry never
+carries a false one. Passing the flag through Auto's saved state isn't worth it for a run that is already late.
