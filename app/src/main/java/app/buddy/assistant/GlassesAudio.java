@@ -1,5 +1,23 @@
 package app.buddy.assistant;
 
+import android.annotation.TargetApi;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothHeadset;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothProfile;
+import android.content.Context;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.os.Build;
+import android.os.SystemClock;
+import android.util.Log;
+
+import java.util.Arrays;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+
 /**
  * 047: Auto puts connected MemoMind glasses first. Android keeps one active Bluetooth headset and tells apps only about
  * that one, so Buddy makes the glasses the active headset: a short startVoiceRecognition(glasses), stopped in the same
@@ -92,5 +110,98 @@ final class GlassesAudio {
         since = 0;
         accepted = failed = false;
         if (dangling) dangling = !port.stop();
+    }
+
+    /** Android's side. Nothing is asked of the headset service unless a MemoMind device is paired. */
+    @TargetApi(31)
+    static final class Android implements Port {
+        private final Context c;
+        private final BooleanSupplier foreign; // another app's call mode is on: not ours to cut
+        private BluetoothHeadset headset;
+        private boolean asked;
+        private BluetoothDevice dev;
+
+        Android(Context c, BooleanSupplier foreign) {
+            this.c = c;
+            this.foreign = foreign;
+        }
+
+        @Override
+        public int state() {
+            try {
+                if (!Events.bluetoothAllowed(c)) return AWAY;
+                String saved = Prefs.audioDevice(c);
+                if (!saved.isEmpty() && AudioRoute.indexOf(AudioRoute.choices(c), saved) >= 0) return PICKED;
+                BluetoothManager bm = c.getSystemService(BluetoothManager.class);
+                BluetoothAdapter a = bm == null ? null : bm.getAdapter();
+                if (a == null || !a.isEnabled() || foreign.getAsBoolean()) return AWAY;
+                boolean paired = false;
+                for (BluetoothDevice d : a.getBondedDevices()) paired |= glasses(d.getName());
+                if (!paired) return AWAY;
+                if (headset == null) {
+                    if (!asked) {
+                        asked = true;
+                        a.getProfileProxy(c, new BluetoothProfile.ServiceListener() {
+                            @Override
+                            public void onServiceConnected(int profile, BluetoothProfile proxy) {
+                                headset = (BluetoothHeadset) proxy;
+                            }
+
+                            @Override
+                            public void onServiceDisconnected(int profile) {
+                                headset = null;
+                                asked = false;
+                            }
+                        }, BluetoothProfile.HEADSET);
+                    }
+                    return PENDING;
+                }
+                dev = null;
+                for (BluetoothDevice d : headset.getConnectedDevices()) if (glasses(d.getName())) dev = d;
+                if (dev == null) return AWAY;
+                AudioManager am = c.getSystemService(AudioManager.class);
+                List<AudioDeviceInfo> out = Arrays.asList(am.getDevices(AudioManager.GET_DEVICES_OUTPUTS));
+                List<AudioDeviceInfo> r = null; // in call mode the answer follows the call device
+                if (Build.VERSION.SDK_INT >= 33 && am.getMode() == AudioManager.MODE_NORMAL) {
+                    r = am.getAudioDevicesForAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+                }
+                if (ready(AudioRoute.types(r), r == null ? null : AudioRoute.names(r), AudioRoute.types(out), AudioRoute.names(out))) {
+                    return READY;
+                }
+                for (BluetoothDevice d : headset.getConnectedDevices()) if (headset.isAudioConnected(d)) return BUSY;
+                return OTHER;
+            } catch (SecurityException e) {
+                return AWAY;
+            }
+        }
+
+        @Override
+        public boolean start() {
+            try {
+                return dev != null && headset.startVoiceRecognition(dev);
+            } catch (SecurityException | NullPointerException e) {
+                return false;
+            }
+        }
+
+        @Override
+        public boolean stop() {
+            try {
+                return dev != null && headset.stopVoiceRecognition(dev);
+            } catch (SecurityException | NullPointerException e) {
+                return false;
+            }
+        }
+
+        @Override
+        public long now() {
+            return SystemClock.elapsedRealtime();
+        }
+
+        @Override
+        public void log(String line) {
+            Log.i("BuddyAudio", line);
+        }
     }
 }
