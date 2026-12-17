@@ -5,3 +5,35 @@
 - Choice: ... because ...
 - By: <role/model or Nicholas>
 -->
+
+## 2026-12-17 - The cause is a call-mode request Buddy never withdrew, not 047's switch
+- Options: 047's voice-recognition switch; the ChatGPT voice's WebView; the wake word's microphone alone; a leftover request.
+- Choice: the leftover request. `dumpsys audio` shows Buddy's request from 01:51:31 still in the mode owner stack, and
+  Android (package=android) making it count again 0.5 s after the wake microphone opened. 04:03 shows the same without any
+  call link. `dropMode()` skips the withdrawal when `getMode()` reads NORMAL, which it does while a request is idle.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - Withdraw call mode at every session edge, without asking getMode()
+- Options: only remove the `getMode()` condition; a `CallMode` class that also clears at session start and end and while Auto
+  wants nothing; a wake microphone without VOICE_COMMUNICATION.
+- Choice: the class. The log no longer shows whether AudioRoute or the live call's WebView made the request, and both share one
+  request per process. `setMode(NORMAL)` only withdraws Buddy's own. A class with a port lets CI reproduce the bug.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - Read aloud stays on the glasses' media link; the call link is for live voice and dictation
+- Options: media link; the glasses' call link, which Nicholas also accepts.
+- Choice: media. The failing reply did start on the glasses that way, and it needs no connection wait. The call device is listed
+  once the glasses are connected and active, so today's rules already pick it, with its mic, when Buddy is in call mode.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - 047's switch stays, but never starts while a reading plays
+- Options: remove it; keep it as is; keep it and start it only between readings.
+- Choice: the third. It is still the way past another active headset, and opening a call link mid-reply interrupts the media link.
+  This narrows 047's round 3 F1 (recheck at every reading): the recheck stays, only a start during playback goes.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - The missing-permission line shows only to people who use the glasses
+- Options: always when the permission is missing; only with a sign of MemoMind glasses; ask at startup.
+- Choice: the second, with a tap that opens Android's dialog. Without the permission Buddy can't see paired devices, so the signs
+  are Buddy's glasses switch, a Hi Memo key, or a listed MemoMind device.
+- By: Planner (claude-fable-5-2)
