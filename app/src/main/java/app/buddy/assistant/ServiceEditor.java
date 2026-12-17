@@ -163,6 +163,18 @@ final class ServiceEditor {
             }, "service-check").start();
         });
         final Dialog d = bottomSheet(a, protect(c)); // agents never see or change keys, even when they may tap Buddy's screens
+        if (!adding) { // 041: an agent's tap says on its card when the saved key would go somewhere new
+            java.util.function.Supplier<String> note = () -> {
+                String to = OwnScreens.savedKeyTo(key.getText().toString(), () -> {
+                    String s = Secrets.get(a, Providers.secretName(p.id));
+                    return s != null && !s.isEmpty();
+                }, new String[]{p.anthropic, p.openai},
+                        new String[]{anthropic.getText().toString(), openai.getText().toString()});
+                return to == null ? null : a.getString(R.string.tools_card_saved_key, to);
+            };
+            cardNote(save, note);
+            cardNote(checkNow, note);
+        }
         save.setOnClickListener(v -> {
             String n = name.getText().toString().trim(), k = key.getText().toString().trim();
             String an = anthropic.getText().toString().trim(), oa = openai.getText().toString().trim();

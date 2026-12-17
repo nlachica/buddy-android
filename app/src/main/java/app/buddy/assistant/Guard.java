@@ -258,7 +258,7 @@ final class Guard {
         return null;
     }
 
-    private static String shortLabel(AccessibilityNodeInfo n) {
+    static String shortLabel(AccessibilityNodeInfo n) {
         for (CharSequence cs : new CharSequence[]{n.getText(), n.getContentDescription()}) {
             if (cs == null) continue;
             String s = cs.toString().trim().replaceAll("\\s+", " ");
@@ -650,23 +650,6 @@ final class Guard {
     static boolean isBuddy(AccessibilityNodeInfo n) {
         return n != null && n.getPackageName() != null
                 && BuildInfo.class.getPackage().getName().contentEquals(n.getPackageName());
-    }
-
-    /**
-     * Must the agent keep out of this node? All of Buddy's UI, unless the user turned on "Let agents tap Buddy's
-     * screens"; even then the protected parts (Ui.protect: approval cards, App permissions, the developer
-     * switches) stay off-limits. The bubble and its card are overlays that taps never land on (see nodeAt).
-     */
-    static boolean offLimits(android.content.Context c, AccessibilityNodeInfo n) {
-        if (!isBuddy(n)) return false;
-        if (!Prefs.agentsTapBuddy(c)) return true;
-        AccessibilityNodeInfo cur = n;
-        for (int i = 0; cur != null && i < 60; i++) {
-            if (cur.getExtras().getBoolean(Ui.PROTECTED, false)) return true;
-            if (cur.getWindow() != null && cur.getWindow().getType() == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY) return true;
-            cur = cur.getParent();
-        }
-        return false;
     }
 
     /**

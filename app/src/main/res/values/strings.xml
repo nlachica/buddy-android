@@ -544,7 +544,7 @@
     <string name="chat_approvals_strict">Always ask</string>
     <!-- 020 (fork): the fourth mode. English only, like the fork's other strings. -->
     <string name="chat_approvals_bypass">Bypass</string>
-    <string name="chat_approvals_bypass_info">No approval cards: the agent does what you ask, including changing Buddy\'s settings, running phone commands and installing. Each step is noted in the chat. Still asks: paying, buying, money transfers, banking and payment apps, passwords, codes and keys, reading the clipboard, buttons you set to always ask, and changes to Safety settings and allowed apps. Apps you set to Trust and buttons you set to never ask stay as you set them.</string>
+    <string name="chat_approvals_bypass_info">No approval cards: the agent does what you ask, including changing Buddy\'s settings, running commands on the phone and your computers and installing. Each step is noted in the chat. Still asks: paying, buying, money transfers, banking and payment apps, passwords, codes and keys, reading the clipboard, buttons you set to always ask, and changes to Safety settings and allowed apps. Apps you set to Trust and buttons you set to never ask stay as you set them.</string>
     <string name="chat_approvals_apps">Apps in this chat</string>
     <!-- Under the Approvals sheet's title, one short line. -->
     <string name="chat_approvals_short">How this chat asks before its agent acts · new chats start on Ask</string>
@@ -584,6 +584,7 @@
     <string-array name="chat_approvals_bypass_goes">
         <item>Changing Buddy\'s settings</item>
         <item>Phone commands</item>
+        <item>Commands on your computers</item>
         <item>Installing</item>
         <item>Other steps, as each app is set</item>
     </string-array>
@@ -1913,6 +1914,27 @@
     <string name="tools_card_tap_this">Tap “this”</string>
     <!-- For a button without a label: “this” stands for the button. %1$s = the app's name. -->
     <string name="tools_card_tap_this_in">Tap “this” in %1$s</string>
+    <!-- 041 (fork): cards for an agent's actions on Buddy's own screens. English only, like the fork's other strings. -->
+    <!-- %1$s = the control's label, e.g. a chat's name; %2$s = the app's name (Buddy). -->
+    <string name="tools_card_hold_in">Press and hold “%1$s” in %2$s</string>
+    <!-- %1$s = the label of the control the swipe starts on, %2$s = the app's name (Buddy). -->
+    <string name="tools_card_swipe_in">Swipe from “%1$s” in %2$s</string>
+    <!-- Above the text the agent wants to type. %1$s = the app's name (Buddy). -->
+    <string name="tools_card_type_in">Type in %1$s</string>
+    <!-- Under the card for a tap on “Ask before each command” (041): which switch it is and what the tap does. -->
+    <string name="own_ask_all_off">Turns it off for every chat without its own setting: their phone commands then run without a card.</string>
+    <string name="own_ask_all_on">Turns it on for every chat without its own setting: each phone command shows a card first.</string>
+    <string name="own_ask_chat_off">Turns it off for the chat “%1$s” only: its phone commands then run without a card.</string>
+    <string name="own_ask_chat_on">Turns it on for the chat “%1$s” only: each of its phone commands shows a card first.</string>
+    <!-- App permissions (replaces perms_modes_intro in the fork). -->
+    <string name="own_perms_modes_intro">Trust: the agent works on its own here, with no approval popups.\nHard: your button rules decide. Send, Pay, Delete… need your OK on a card.\nSmart: the rules, then a separate reviewer AI checks every other tap against your request.\nThe agent never taps Buddy\'s bubble or approval cards. A tap of its on these settings shows you a card first.</string>
+    <!-- Under the card for “Check and add” a computer, when a saved one with that name gets replaced.
+         %1$s = its name, %2$s = its user@address:port. -->
+    <string name="tools_card_replaces">It replaces “%1$s” (%2$s).</string>
+    <!-- Under the switch “Let agents tap Buddy's screens” (replaces setup_agents_tap_info in the fork). -->
+    <string name="own_agents_tap_info">Agents can use the Chats list, a chat and this Settings screen without a card for each tap. The parts that decide what they may do, and the screens for keys, computers, schedules and backup, show you an approval card for each action. Off, every tap in Buddy shows one. The bubble and approval cards are never theirs.</string>
+    <!-- Under a card about a Check or Save button. %1$s = the new web address(es). -->
+    <string name="tools_card_saved_key">This sends the saved key to %1$s</string>
     <!-- The agent typed text and wants to press the keyboard's Enter key to send it. -->
     <string name="tools_card_enter">Press Enter to send</string>
     <!-- Same, %1$s = the app's name. -->
@@ -3807,4 +3829,10 @@
     <string name="voice_bar_hold_hint">Hold to record, release to send</string>
     <string name="voice_bar_language">Language the mic listens for: %1$s</string>
     <string name="voice_bar_too_long">Paused after %1$d minutes. Tap Resume to go on.</string>
+
+    <!-- 042 (fork): these replace web_card_computer, computers_intro and computers_mode_each, whose translations promise
+         a card for every command. English only, like the fork's other strings. -->
+    <string name="computer_card_add">Add the computer “%1$s” (%2$s)? Agents could then run commands on it; each command still shows on a card first, except in chats set to Bypass.</string>
+    <string name="computer_intro_bypass">Agents run commands on your own computers over SSH, the way you would in a terminal. The commands show on a card first, except in chats set to Bypass.</string>
+    <string name="computer_mode_bypass">Asks before each command, except in Bypass chats</string>
 </resources>

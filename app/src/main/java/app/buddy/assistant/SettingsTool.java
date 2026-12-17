@@ -172,8 +172,8 @@ final class SettingsTool {
                 return paired(svc, super.check(value));
             }
         });
-        // the approval gate for phone commands: only the user changes it
-        l.add(readOnly("phone_commands_ask", () -> Prefs.phoneShellAsk(svc) ? "on" : "off"));
+        l.add(shellAsk("phone_commands_ask", () -> Prefs.phoneShellAsk(svc) ? "on" : "off",
+                on -> Prefs.setPhoneShellAsk(svc, on)));
         l.add(onOff("notification_rules", () -> Prefs.rulesOn(svc), on -> Prefs.setRulesOn(svc, on)));
         l.add(onOff("chat_bubble", () -> Prefs.bubbleEnabled(svc), on -> {
             Prefs.setBubbleEnabled(svc, on);
@@ -287,7 +287,7 @@ final class SettingsTool {
             svc.applyFace();
         }, "", "buddy", "picture").ready(v -> {
             if (v.equals("picture") && !Face.saved(svc)) {
-                throw new IllegalArgumentException("no picture is saved; only the user picks one (Settings → Appearance)");
+                throw new IllegalArgumentException("no picture is saved yet; one is picked in Settings → Appearance");
             }
         }));
         // upstream 2.3.17 (#68): how an animated picture plays; the screen offers it only for the user's own animated one
@@ -435,7 +435,7 @@ final class SettingsTool {
             String set(String value) {
                 super.set(value);
                 return !value.equals("on") ? "" : (NotificationWatcher.enabled(svc) ? ""
-                        : " It can't work yet: notification access is off, and only the user grants it.")
+                        : " It can't work yet: Android's notification access for Buddy is off.")
                         + (Prefs.speakReplies(svc) ? "" : " It only acts while read_aloud is on.");
             }
         });
@@ -514,7 +514,7 @@ final class SettingsTool {
         // the Background mode screen shows these once the phone is paired
         Consumer<String> needsPairing = v -> {
             if (v.equals("on") && !paired.getAsBoolean()) {
-                throw new IllegalArgumentException("background mode isn't set up yet; only the user pairs it (Settings → Background mode)");
+                throw new IllegalArgumentException("background mode isn't set up yet; it is paired in Settings → Background mode");
             }
         };
         l.add(flag("quiet_install", () -> Prefs.quietInstall(c), on -> Prefs.setQuietInstall(c, on), after).ready(needsPairing));
@@ -681,14 +681,98 @@ final class SettingsTool {
         return new Removable(name, get, remove);
     }
 
-    /** computer/&lt;name or id&gt;: the one the card was for, by its id (a computer connected anew under the name isn't). */
+    /**
+     * computer/&lt;name or id&gt;: "user@address[:port]" adds it or changes its address, "" removes it (041). The one the
+     * card was for, by its id and address: a computer added or replaced meanwhile makes the write stale.
+     */
     static Setting computer(Context c, String want) {
+        return computer(c, want, () -> Linux.installed(c), () -> Computers.publicKey(c), () -> Computers.savedLine(c));
+    }
+
+    /** As above; linux: is Buddy's Linux there; key: the public line, made if needed; saved: the line, if there is one. */
+    static Setting computer(Context c, String typed, java.util.function.BooleanSupplier linux, Callable<String> key,
+                            Supplier<String> saved) {
+        String want = typed.trim(); // Computers.find trims what it looks for, so a saved name has no spaces around it
         Supplier<Computers.Computer> m = () -> {
             for (Computers.Computer x : Computers.all(c)) if (x.id.equals(want) || x.name.equalsIgnoreCase(want)) return x;
             return null;
         };
-        return saved("computer/" + want, Computers.class, () -> m.get() == null ? null : m.get().id,
-                () -> Computers.remove(c, m.get().id));
+        return new Setting("computer/" + want, "user@address or user@address:port adds it or changes its address, "
+                + "\"\" removes it") {
+            private String line; // the key line, fetched after the card
+            private Computers.Computer dest; // what check() read and the card shows: saved as it is
+
+            @Override
+            String get() {
+                Computers.Computer x = m.get();
+                return x == null ? null : x.id + "\n" + x.where();
+            }
+
+            @Override
+            String view(String snapshot) { // never the id
+                return snapshot == null ? "(none)" : snapshot.substring(snapshot.indexOf('\n') + 1);
+            }
+
+            @Override
+            String check(String value) {
+                String v = value.trim();
+                if (v.isEmpty()) return v;
+                if (m.get() == null && (want.isEmpty() || want.length() > 40 || CONTROL.matcher(want).find())) {
+                    throw new IllegalArgumentException("a computer's name is 1 to 40 characters");
+                }
+                Computers.Computer read = dest = Computers.parse(want, v);
+                if (read == null) {
+                    throw new IllegalArgumentException(name + " takes user@address or user@address:port (IPv6 with a "
+                            + "port: user@[address]:port)");
+                }
+                if (!linux.getAsBoolean()) {
+                    throw new IllegalArgumentException("the key for computers is made in Buddy's Linux, which isn't "
+                            + "installed yet: Linux tools in a chat (or Settings) installs it");
+                }
+                return read.where();
+            }
+
+            @Override
+            Object lock() {
+                return Computers.class;
+            }
+
+            @Override
+            void prepare(String value) throws Exception {
+                if (!value.isEmpty()) line = key.call();
+            }
+
+            @Override
+            String set(String value) {
+                Computers.Computer old = m.get();
+                if (value.isEmpty()) {
+                    Computers.remove(c, old.id);
+                    return "";
+                }
+                Computers.add(c, new Computers.Computer(dest.id, old != null ? old.name : want, dest.host, dest.user,
+                        dest.port, dest.mode));
+                return "\nPut this line in ~/.ssh/authorized_keys on that computer (a Mac needs Remote Login on, Windows "
+                        + "needs OpenSSH Server), then try run_on_computer:\n" + line;
+            }
+
+            @Override
+            String[] card(String snapshot, String value) {
+                return new String[]{view(snapshot), value.isEmpty() ? "(deleted)" : snapshot != null ? value
+                        : "add " + value
+                        + "; agents can then run commands there, each on its own card except in chats set to Bypass"};
+            }
+
+            @Override
+            String read() {
+                String k = m.get() == null ? null : saved.get();
+                return k == null ? line() : line() + "\nBuddy's key, for authorized_keys there:\n" + k;
+            }
+        };
+    }
+
+    /** Letting a computer in is answered on the phone only, also in Bypass; removing one keeps the usual card. */
+    static boolean phoneOnly(String name, String value) {
+        return name.startsWith("computer/") && !value.trim().isEmpty();
     }
 
     /** routine/&lt;name&gt;: the one the card was for, by what it does (one saved anew under the name isn't). */
@@ -819,13 +903,13 @@ final class SettingsTool {
         };
     }
 
-    /** A switch only the user changes (the card for phone commands). */
-    private static Setting readOnly(String name, Supplier<String> get) {
-        return new Scalar(name, get, v -> { }, "", "on", "off") {
+    /** The card in front of phone commands (Settings' switch or a chat's): the card for "off" says what that means. */
+    static Scalar shellAsk(String name, Supplier<String> get, Consumer<Boolean> set) {
+        return new Scalar(name, get, v -> set.accept(v.equals("on")), "", "on", "off") {
             @Override
-            String check(String value) {
-                throw new IllegalArgumentException(name + " is read-only: it is the approval card for phone commands, "
-                        + "and only the user changes it");
+            String[] card(String snapshot, String value) {
+                return new String[]{view(snapshot),
+                        value.equals("off") ? "off: phone commands then run without a card" : value};
             }
         };
     }
@@ -833,22 +917,22 @@ final class SettingsTool {
     /** Voice input/output that uses an agent's plan: it must be signed in with it (agent null: no need). */
     private static void plan(Context svc, String agent) {
         if (agent != null && !SetupState.planSignedIn(svc, agent)) {
-            throw new IllegalArgumentException(Account.nameOf(agent) + " isn't signed in with its plan; only the user signs in (Settings → Agents and models)");
+            throw new IllegalArgumentException(Account.nameOf(agent) + " isn't signed in with its plan; sign in under Settings → Agents and models");
         }
     }
 
     /** An agent that isn't signed in is greyed out on the screens: say who fixes it. */
     private static void signedIn(BuddyService svc, String agent) {
         if (!SetupState.signedIn(svc, agent)) {
-            throw new IllegalArgumentException(Account.nameOf(agent) + " isn't signed in; only the user signs in (Settings → Agents and models)");
+            throw new IllegalArgumentException(Account.nameOf(agent) + " isn't signed in; sign in under Settings → Agents and models");
         }
     }
 
     /** "on" for background mode or phone commands waits until the user has paired the phone. */
     private static String paired(BuddyService svc, String v) {
         if (v.equals("on") && !Background.setUp(svc)) {
-            throw new IllegalArgumentException("background mode isn't set up yet; only the user pairs it "
-                    + "(Settings → Background mode)");
+            throw new IllegalArgumentException("background mode isn't set up yet; it is paired in "
+                    + "Settings → Background mode");
         }
         return v;
     }
@@ -1114,7 +1198,7 @@ final class SettingsTool {
 
     /** The Team switch: off keeps the team, on brings the last one back (setting one up is the chat's own screen). */
     static String teamRefusal(Sessions.Session c, boolean on, boolean working) {
-        if (on) return c.team != null || c.lastTeam != null ? null : "this chat has had no team: the user sets one up in the chat";
+        if (on) return c.team != null || c.lastTeam != null ? null : "this chat has had no team yet: one is set up in the chat";
         return working ? "the team is at work; turn it off when it has finished" : null;
     }
 
@@ -1933,13 +2017,15 @@ final class SettingsTool {
     /** The tool's description, for the agent. */
     static void list(JSONArray t) throws org.json.JSONException {
         t.put(Tools.tool("buddy_settings",
-                "Read and change Buddy's own settings: this is how to do it, not by tapping Buddy's screens. With no "
+                "Read and change Buddy's own settings: the short way, rather than tapping Buddy's screens. With no "
                         + "arguments, lists every setting with its value and what it accepts. With name, shows that one in full. "
                         + "With name and value, changes it. Buddy shows the user an approval card for each change itself, so "
                         + "don't call confirm first; if they deny it, nothing changes. value \"\" deletes an item (rule, "
                         + "schedule, skill, MCP server) or takes a button off the ask/never-ask lists. Covers every Settings "
                         + "page: agents and models (default agent and models, API key services' use, name and shown models, "
-                        + "download server), voice (ElevenLabs too), background mode, other devices, computers, routines, safety "
+                        + "download server), voice (ElevenLabs too), background mode, other devices, computers (computer/<name> "
+                        + "with user@address[:port] adds one and answers the public key line for its authorized_keys), "
+                        + "routines, safety "
                         + "(reviewer, button rules, per-app modes), browser, appearance, phone tools "
                         + "on or off (tool/<tool>), and a chat's approvals (Ask, Routine allowed, Always ask, Bypass), allowed apps, "
                         + "tools, folder, Auto and team. Keys are never shown. To set one (mcp/<id>/key, service/<id>/key, "
@@ -1947,8 +2033,8 @@ final class SettingsTool {
                         + "mcp/<id> with its address), put just the key in a file in Buddy's Linux, without printing it (from "
                         + "Bitwarden: the secret's value), and pass its path as key_file. An MCP server that wants its key in "
                         + "another header than Authorization: Bearer takes the line \"Header-Name: key\". On a /key name, value "
-                        + "\"\" removes the key. Needs Linux tools in this chat. Tokens and server addresses are never shown "
-                        + "or changed here.",
+                        + "\"\" removes the key. Needs Linux tools in this chat. Apart from computers, tokens and server "
+                        + "addresses are never shown or changed here.",
                 Tools.props().put("name", Tools.strProp("Optional: the setting, as listed (e.g. read_aloud)"))
                         .put("value", Tools.strProp("Optional: the new value; needs name"))
                         .put("key_file", Tools.strProp("Optional: a file in Buddy's Linux that holds just the key (e.g. "
@@ -1984,8 +2070,9 @@ final class SettingsTool {
         Setting s = onMain(main, () -> find(svc, name, file));
         if (s == null) return unknown(name);
         final boolean keyFile = file != null;
-        return change(s, a.optString("value"), svc.getString(R.string.tools_card_setting),
-                card -> svc.askConfirm(card, false, !keepsCard(s.name, keyFile)), main);
+        String value = a.optString("value");
+        return change(s, value, svc.getString(R.string.tools_card_setting), card -> phoneOnly(s.name, value)
+                ? WebDevices.askOnPhone(svc, card) : svc.askConfirm(card, false, !keepsCard(s.name, keyFile)), main);
     }
 
     /**
@@ -1993,12 +2080,13 @@ final class SettingsTool {
      * secrets (keys, key files), the approvals modes, and the settings that decide which money steps card (per-app
      * modes, button rules, built-in risky words, a chat's allowed apps), whatever the new value. Also the phone tool
      * switches (Settings and a chat's, upstream 2.3.17: its screen is the user's, so a tool never comes back on
-     * without them seeing it) and sms_codes (one-time codes).
+     * without them seeing it) and sms_codes (one-time codes), and the card in front of phone commands.
      */
     static boolean keepsCard(String name, boolean keyFile) {
         return keyFile || name.endsWith("/key") || name.equals("builtin_risky_words") || name.startsWith("app/")
                 || name.startsWith("button/") || name.matches("chat/[^/]+/(approvals|allowed/.+|tool/.+)")
                 || name.startsWith("tool/") || name.equals("sms_codes")
+                || name.equals("phone_commands_ask") || name.matches("chat/[^/]+/shell_ask")
                 // 2.9.0: what lets someone else in, or takes a guard away
                 || name.matches("other_devices|web_screens|quiet_install|rule_files|assist_unlocked_only");
     }
@@ -2061,7 +2149,7 @@ final class SettingsTool {
             }, " New chats on Default use it.").ready(v -> {
                 if (!SetupState.signedIn(svc, agent) && Providers.forAgent(agent).isEmpty()) {
                     throw new IllegalArgumentException(Account.nameOf(agent) + " isn't on the Chats on Default screens: it isn't "
-                            + "signed in and has no API key service; only the user does that");
+                            + "signed in and has no API key service (Settings → Agents and models)");
                 }
             });
         }
@@ -2088,7 +2176,7 @@ final class SettingsTool {
         }
         String[] bn = buttonName(name);
         if (bn != null) return buttonRule(svc, bn[0], bn[1]);
-        String[] p = name.split("/");
+        String[] p = name.split("/", -1); // a trailing slash is another name, or it would skip keepsCard
         if (p.length == 3 && p[0].equals("chat") && chat(svc, p[1]) != null && chat(svc, p[1]).parent.isEmpty()) {
             switch (p[2]) {
                 case "linux_tools":
@@ -2097,8 +2185,8 @@ final class SettingsTool {
                 case "background":
                     return chatSwitch(p[1], p[2], () -> chat(svc, p[1]), c -> c.background,
                             (c, on) -> ChatHub.get(svc).setBackground(c, on),
-                            (c, on) -> on && !Background.setUp(svc) ? "background mode isn't set up yet; only the user pairs it "
-                                    + "(Settings → Background mode)" : null, "");
+                            (c, on) -> on && !Background.setUp(svc) ? "background mode isn't set up yet; it is paired in "
+                                    + "Settings → Background mode" : null, "");
                 case "keep_files":
                     return chatSwitch(p[1], p[2], () -> chat(svc, p[1]), c -> c.keepFiles,
                             (c, on) -> ChatHub.get(svc).setKeepFiles(c, on), (c, on) -> null, "");
@@ -2136,10 +2224,14 @@ final class SettingsTool {
                         return c == null ? "that chat is gone" : ChatHub.get(svc).setOwnFolder(c);
                     });
                 case "shell_ask":
-                    return readOnly(name, () -> {
+                    return shellAsk(name, () -> {
                         Sessions.Session c = chat(svc, p[1]);
                         return c == null ? null : "ask".equals(c.shellAsk)
                                 || !"never".equals(c.shellAsk) && Prefs.phoneShellAsk(svc) ? "on" : "off";
+                    }, on -> {
+                        Sessions.Session c = chat(svc, p[1]);
+                        if (c == null) throw new IllegalStateException("that chat is gone");
+                        ChatHub.get(svc).setShellAsk(c, on);
                     });
                 case "schedule":
                     return schedule(svc, p[1]);
@@ -2330,7 +2422,7 @@ final class SettingsTool {
                 + "chat/<id>/schedule (JSON), chat/<id>/approvals (ask, routine: Routine allowed, strict: Always ask, bypass: Bypass) and "
                 + "chat/<id>/allowed/<package> (on, off: apps allowed without asking) and chat/<id>/tool/<tool> (on, off, "
                 + "settings: follow Settings → Tools). Each also has chat/<id>/folder (own, workspace, work/<path>), keep_files, "
-                + "auto, team, lite (on, off), auto_agents and shell_ask (read-only):\n");
+                + "auto, team, lite (on, off), auto_agents and shell_ask (on, off: phone commands ask first):\n");
         chatLines(b, ChatHub.get(svc).sessions.all, here, ChatHub.get(svc)::approvalsEditable);
         b.append("\nPhone tools (tool/<tool> = on, off; Settings → Tools; confirm and ask are always on). Off now: ");
         java.util.List<String> off = new ArrayList<>();
@@ -2347,8 +2439,10 @@ final class SettingsTool {
         for (McpServers.S m : McpServers.all()) b.append(mcpLine(m, McpServers.header(svc, m.id) != null)).append('\n');
         b.append("\nElevenLabs: elevenlabs/key (").append(ElevenLabs.signedIn(svc) ? "set" : "none")
                 .append("; with key_file), elevenlabs/voice\n");
-        b.append("\nComputers (computer/<name>, \"\" removes one):\n");
-        for (Computers.Computer m : Computers.all(svc)) b.append("computer/").append(m.name).append('\n');
+        b.append("\nComputers (computer/<name>; user@address[:port] adds one or changes its address, \"\" removes it):\n");
+        for (Computers.Computer m : Computers.all(svc)) {
+            b.append("computer/").append(m.name).append(" = ").append(m.where()).append('\n');
+        }
         b.append("\nPaired devices (device/<id>, \"\" removes one):\n");
         for (WebDevices.Device d : WebDevices.devices(svc)) b.append("device/").append(d.id).append(" = ").append(d.name).append('\n');
         b.append("\nRoutines (routine/<name>, \"\" deletes one):\n");

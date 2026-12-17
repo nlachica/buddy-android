@@ -273,8 +273,9 @@ final class Prefs {
     }
 
     /**
-     * Agents (any MCP client, e.g. Claude Code testing Buddy) may tap and type in Buddy's own screens, except the
-     * bubble, approval cards, App permissions and the developer switches. Off by default.
+     * Agents (any MCP client, e.g. Claude Code testing Buddy) may tap and type in the ordinary parts of Buddy's own
+     * screens without a card (see OwnScreens: the rest asks either way, the bubble and cards are never theirs). Off by
+     * default.
      */
     static boolean agentsTapBuddy(Context c) {
         return sp(c).getBoolean("agents_tap_buddy", false);

@@ -123,7 +123,7 @@ public class OtherDevicesActivity extends Screen {
     /** Computers agents can work on, over SSH (see Computers). */
     private void computers() {
         body.addView(title(this, getString(R.string.computers_title), 15), gap(28));
-        body.addView(text(this, getString(R.string.computers_intro), 13, MUTED), gap(4));
+        body.addView(text(this, getString(R.string.computer_intro_bypass), 13, MUTED), gap(4));
         for (Computers.Computer m : Computers.all(this)) {
             LinearLayout r = row(this);
             r.setGravity(Gravity.CENTER_VERTICAL);
@@ -131,7 +131,7 @@ public class OtherDevicesActivity extends Screen {
             r.setPaddingRelative(dp(this, 16), dp(this, 10), dp(this, 8), dp(this, 10));
             LinearLayout tx = column(this);
             tx.addView(single(title(this, m.name, 15)));
-            TextView w = text(this, m.where() + " · " + getString(R.string.computers_mode_each), 13, MUTED);
+            TextView w = text(this, m.where() + " · " + getString(R.string.computer_mode_bypass), 13, MUTED);
             tx.addView(w);
             r.addView(tx, weight1());
             Button rm = button(this, getString(R.string.web_remove), false);
@@ -165,7 +165,7 @@ public class OtherDevicesActivity extends Screen {
         return et;
     }
 
-    /** Name, address and user; Buddy's key to add on that computer (every command asks). */
+    /** Name, address and user; Buddy's key to add on that computer. */
     private void addSheet() {
         if (!Linux.installed(this)) {
             Toast.makeText(this, R.string.computers_need_linux, Toast.LENGTH_LONG).show();
@@ -219,7 +219,8 @@ public class OtherDevicesActivity extends Screen {
                 });
             });
         }, "computer-key").start();
-        save.setOnClickListener(v -> {
+        // what "Check and add" would add, from the fields as they are now (null: not all filled in)
+        java.util.function.Supplier<Computers.Computer> typed = () -> {
             String n = name.getText().toString().trim(), h = host.getText().toString().trim(), u = user.getText().toString().trim();
             int pt;
             try {
@@ -227,11 +228,25 @@ public class OtherDevicesActivity extends Screen {
             } catch (NumberFormatException ex) {
                 pt = 22;
             }
-            if (n.isEmpty() || !Computers.validHost(h) || !Computers.validUser(u) || pt < 1 || pt > 65535) {
+            if (n.isEmpty() || !Computers.validHost(h) || !Computers.validUser(u) || pt < 1 || pt > 65535) return null;
+            return new Computers.Computer(Computers.newId(), n, h, u, pt, "each");
+        };
+        // 041: an agent's tap asks first: the card says what gets added and what it replaces, and a change stops the tap
+        cardNote(save, () -> {
+            Computers.Computer m = typed.get();
+            if (m == null) return null;
+            String note = getString(R.string.computer_card_add, m.name, m.user + "@" + m.host + ":" + m.port);
+            Computers.Computer old = Computers.find(this, m.name);
+            return old == null ? note : note + "\n"
+                    + getString(R.string.tools_card_replaces, old.name, old.user + "@" + old.host + ":" + old.port);
+        });
+        save.setOnClickListener(v -> {
+            Computers.Computer m = typed.get();
+            if (m == null) {
                 status.setText(R.string.computers_fill_in);
                 return;
             }
-            Computers.Computer m = new Computers.Computer(Computers.newId(), n, h, u, pt, "each");
+            String n = m.name;
             save.setEnabled(false);
             status.setText(R.string.computers_checking);
             new Thread(() -> {

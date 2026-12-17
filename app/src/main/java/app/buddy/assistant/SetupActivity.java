@@ -1573,7 +1573,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
             ex.addView(files, full());
         }
         ex.addView(divider(), lineParams());
-        ex.addView(protect(switchRow(this, getString(R.string.setup_agents_tap), getString(R.string.setup_agents_tap_info),
+        ex.addView(protect(switchRow(this, getString(R.string.setup_agents_tap), getString(R.string.own_agents_tap_info),
                 Prefs.agentsTapBuddy(this), on -> {
             Prefs.setAgentsTapBuddy(this, on);
             render();

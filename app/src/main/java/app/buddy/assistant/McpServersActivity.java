@@ -176,6 +176,13 @@ public class McpServersActivity extends Screen {
         if (!adding) showTools(tools, s.tools);
         sheet[0] = bottomSheet(this, protect(c));
         sheet[0].show();
+        if (!adding) cardNote(save, () -> { // 041: as in ServiceEditor
+            String to = OwnScreens.savedKeyTo(key.getText().toString(), () -> {
+                String k = Secrets.get(this, McpServers.secretName(s.id));
+                return k != null && !k.isEmpty();
+            }, new String[]{s.url}, new String[]{url.getText().toString()});
+            return to == null ? null : getString(R.string.tools_card_saved_key, to);
+        });
         save.setOnClickListener(v -> {
             final String id = adding ? McpServers.slug(name.getText().toString()) : s.id;
             final String address = url.getText().toString().trim(), k = key.getText().toString().trim();
