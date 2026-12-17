@@ -35,3 +35,15 @@
 - Options include testing a new helper alone, requiring a phone for the first failure, or asserting the existing `Models.shownModel(Session)` result with two explicit IDs.
 - Choice is the existing display method for the first red assertion. It exercises the stale read on the original code without Android resources. Follow it with the header-only queue, effort and application cases against the shared production logic.
 - By Planner (gpt-6.3-astra)
+
+## 2026-12-16 - Round 1 narrows the change to display and picker calls
+
+- Options were a separate selection type shared with dispatch or a display-only session for pending picks.
+- Choice is the display-only helper. Existing model, effort, usage and Lite readers can consume the same fields. The running session and the hub's switch, undo, Auto and kickoff rules stay intact. This supersedes the proposed shared application logic and guarded hub path above.
+- By Planner (gpt-6.3-astra)
+
+## 2026-12-16 - Round 1 keeps the existing queue format
+
+- Options were storing queued effort, silently dropping taps or showing the target levels read-only until the switch applies.
+- Choice is read-only effort while pending and existing `switchLater` for model picks. The brief requires immediate visibility and a valid next model. A disabled control makes the temporary limit visible and avoids writing to the running agent. This supersedes the earlier `nextEffort` decision.
+- By Planner (gpt-6.3-astra)

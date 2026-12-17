@@ -11,3 +11,13 @@ F3 [minor] Test plan relies on a device/web verification that cannot run unatten
 F4 [minor] Risk of touching many files (ChatHub, ChatActivity, Bubble, MainActivity, TeamUi, WebDevices, index.html, SettingsTool, Lite, ChatUsage, Sessions) in worktrees where 039/043 are in progress; conflict probability on ChatActivity/ChatHub is high. Another reason to take F1's reduced route.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - Use one display helper and the existing `switchLater` model slot. Show target effort levels read-only while queued. Removed pending effort storage, Auto and handover changes, the new hub edit path, kickoff changes and web stale-request tracking.
+
+F2: accepted - Traced the idle switch through reset, refresh, per-agent catalogues, usage and Lite. A freshly opened sheet reads Codex. Already visible Claude `/compact` suggestions can survive because only text edits redraw them. Added the idle case first, a redraw on agent change and coverage for the delay after work ends.
+
+F3: accepted - Kept the red/green JVM regression and CI as gates. Reduced device verification to two short smoke checks, pending in `verify.md` if unavailable.
+
+F4: accepted - Confined changes to display and picker call sites plus the regression test. No changes to `ChatHub`, `Sessions`, `SettingsTool`, `Lite`, `ChatUsage` or features 039/043.
