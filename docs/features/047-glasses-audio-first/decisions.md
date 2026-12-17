@@ -112,3 +112,9 @@ recommendation, **stay on the glasses**. He can change it later.
   link is quiet and never reaches `find`.
 - READY is checked before BUSY: if Android already plays on the glasses nothing waits, even with a call link up.
 - Tests and the Android build are CI-only: `javac` doesn't start on this phone (PaX), and there is no Gradle here.
+
+## 2026-12-17 - Code review round 1 (Coder, claude-sonnet-5-5)
+- F1: the release of Buddy's old route sits in `reconcile`'s wait branch, not in `GlassesAudio`, because `applied`, `other` and
+  the live rule are AudioRoute's. It runs only when Auto wants nothing, so a pick, a live call and another app's call are untouched.
+- F2: `reset()` never keeps `dangling`; a stop that failed twice is given up, since a late stop can cut another session.
+- F3: a rejected proxy request reads as AWAY (no wait), and is asked again on the next check.

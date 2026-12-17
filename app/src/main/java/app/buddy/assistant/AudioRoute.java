@@ -446,6 +446,14 @@ final class AudioRoute {
         return noEarpiece && (mode == AudioManager.MODE_NORMAL || mode == AudioManager.MODE_IN_COMMUNICATION);
     }
 
+    /**
+     * 047: while the voice waits for the glasses, Buddy's own link to a headset that is no longer wanted (a pick switched to
+     * Auto) is let go: it would keep the glasses BUSY for the whole wait. Not in a live call, nor another app's call.
+     */
+    static boolean releasing(String applied, boolean other, boolean live, String want) {
+        return applied != null && !other && !live && want.isEmpty();
+    }
+
     @TargetApi(31)
     private static void reconcile() {
         AudioManager am = app.getSystemService(AudioManager.class);
@@ -453,7 +461,10 @@ final class AudioRoute {
         boolean live = CodexLive.on();
         afterLive(mode);
         sawLive |= live;
-        if (waiting(app)) return; // 047: nothing is applied until the glasses are the active headset or the wait ends
+        if (waiting(app)) { // 047: nothing is applied until the glasses are the active headset or the wait ends
+            if (releasing(applied, other, liveRule(mode, LiveWatch.noEarpiece()), want(app))) drop(am);
+            return;
+        }
         if (liveRule(mode, LiveWatch.noEarpiece())) {
             live(am);
             return;

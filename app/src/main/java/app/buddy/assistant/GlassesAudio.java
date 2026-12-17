@@ -109,7 +109,8 @@ final class GlassesAudio {
     void reset() {
         since = 0;
         accepted = failed = false;
-        if (dangling) dangling = !port.stop();
+        if (dangling) port.stop(); // best effort: never carried into the next session, where it could cut another's recognition
+        dangling = false;
     }
 
     /** Android's side. Nothing is asked of the headset service unless a MemoMind device is paired. */
@@ -130,18 +131,16 @@ final class GlassesAudio {
         public int state() {
             try {
                 if (!Events.bluetoothAllowed(c)) return AWAY;
-                String saved = Prefs.audioDevice(c);
-                if (!saved.isEmpty() && AudioRoute.indexOf(AudioRoute.choices(c), saved) >= 0) return PICKED;
+                if (!AudioRoute.auto(c)) return PICKED;
                 BluetoothManager bm = c.getSystemService(BluetoothManager.class);
                 BluetoothAdapter a = bm == null ? null : bm.getAdapter();
                 if (a == null || !a.isEnabled() || foreign.getAsBoolean()) return AWAY;
-                boolean paired = false;
-                for (BluetoothDevice d : a.getBondedDevices()) paired |= glasses(d.getName());
-                if (!paired) return AWAY;
                 if (headset == null) {
-                    if (!asked) {
-                        asked = true;
-                        a.getProfileProxy(c, new BluetoothProfile.ServiceListener() {
+                    if (!asked) { // the bonded scan only decides whether to ask
+                        boolean paired = false;
+                        for (BluetoothDevice d : a.getBondedDevices()) if (paired = glasses(d.getName())) break;
+                        if (!paired) return AWAY;
+                        asked = a.getProfileProxy(c, new BluetoothProfile.ServiceListener() {
                             @Override
                             public void onServiceConnected(int profile, BluetoothProfile proxy) {
                                 headset = (BluetoothHeadset) proxy;
@@ -154,10 +153,11 @@ final class GlassesAudio {
                             }
                         }, BluetoothProfile.HEADSET);
                     }
-                    return PENDING;
+                    return asked ? PENDING : AWAY; // false: the request was rejected, ask again next time
                 }
                 dev = null;
-                for (BluetoothDevice d : headset.getConnectedDevices()) if (glasses(d.getName())) dev = d;
+                List<BluetoothDevice> con = headset.getConnectedDevices();
+                for (BluetoothDevice d : con) if (glasses(d.getName())) { dev = d; break; }
                 if (dev == null) return AWAY;
                 AudioManager am = c.getSystemService(AudioManager.class);
                 List<AudioDeviceInfo> out = Arrays.asList(am.getDevices(AudioManager.GET_DEVICES_OUTPUTS));
@@ -169,7 +169,7 @@ final class GlassesAudio {
                 if (ready(AudioRoute.types(r), r == null ? null : AudioRoute.names(r), AudioRoute.types(out), AudioRoute.names(out))) {
                     return READY;
                 }
-                for (BluetoothDevice d : headset.getConnectedDevices()) if (headset.isAudioConnected(d)) return BUSY;
+                for (BluetoothDevice d : con) if (headset.isAudioConnected(d)) return BUSY;
                 return OTHER;
             } catch (SecurityException e) {
                 return AWAY;

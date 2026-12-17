@@ -104,6 +104,20 @@ public class GlassesAudioTest {
     }
 
     @Test
+    public void aFailedStopIsNotCarriedIntoTheNextSession() {
+        f.start = true; // accepted, every stop fails
+        assertTrue(g.waiting());
+        f.now += 3000;
+        assertFalse(g.waiting());
+        g.reset();
+        assertEquals("[start, stop, stop, glasses switch failed, stop]", f.log.toString());
+        f.log.clear();
+        f.state = GlassesAudio.BUSY;
+        assertTrue(g.waiting()); // the next session: no stray stop
+        assertEquals("[]", f.log.toString());
+    }
+
+    @Test
     public void aPickThenAutoIsANewTryEvenAfterATimeout() {
         f.state = GlassesAudio.BUSY;
         g.waiting();

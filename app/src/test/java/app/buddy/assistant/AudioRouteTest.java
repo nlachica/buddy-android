@@ -682,4 +682,13 @@ public class AudioRouteTest {
         rec = tick(false, 15, 15, rec, v); // hang-up
         assertEquals(6, v.level);
     }
+
+    @Test
+    public void autoWaitingForTheGlassesLetsGoOfBuddysOwnOldLinkOnly() {
+        assertTrue(AudioRoute.releasing("Arctis", false, false, "")); // Arctis pick, then Auto
+        assertFalse(AudioRoute.releasing(null, false, false, "")); // nothing of ours
+        assertFalse(AudioRoute.releasing("Arctis", true, false, "")); // another app's call
+        assertFalse(AudioRoute.releasing("Arctis", false, true, "")); // a live call
+        assertFalse(AudioRoute.releasing("Arctis", false, false, "Arctis")); // still wanted
+    }
 }

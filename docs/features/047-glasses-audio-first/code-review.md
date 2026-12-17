@@ -14,3 +14,17 @@ F4 [minor] Every poll repeats Bluetooth work on the main thread - `GlassesAudio.
 Checks run against `main...HEAD` at `8c1b652`. The 046 speech and version changes came from the `origin/main` merge. All 89 tests in `AudioRouteTest`, `GlassesAudioTest` and `ReadQueueTest` passed for each flavor in a temporary JDK 17 harness using Android 35 and test stubs, with an unrelated API 36 notification call omitted in the temporary copy. The strings XML parsed. Full Android CI and the two-headset playback checks in both connection orders remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+- F1: fixed in the fix commit. While the voice waits (`reconcile`), Buddy's own old route is dropped through `drop(am)` when
+  `AudioRoute.releasing(applied, other, live, want)`: something applied, no other app's call, no live call, Auto wants nothing.
+  The link closes, BUSY clears, one switch, one playback. Test: `AudioRouteTest` (releasing). The full Arctis→Auto sequence
+  runs only on a device (CI-only here).
+- F2: fixed in the fix commit. `reset()` makes its one best-effort stop and clears `dangling` either way. Test:
+  `aFailedStopIsNotCarriedIntoTheNextSession`.
+- F3: fixed in the fix commit. `asked = getProfileProxy(...)`; a rejection returns AWAY and the next ask tries again.
+  Android side only (CI-only).
+- F4: fixed in the fix commit. The bonded scan is inside the first-request branch and stops at the first match; one connected
+  list serves detection and BUSY; the pick check is `!AudioRoute.auto(c)`.
+
+Tests not run here: `javac` doesn't start on this phone (PaX) and there is no Gradle. CI-only.
