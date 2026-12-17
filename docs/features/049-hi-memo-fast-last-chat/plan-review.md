@@ -1,2 +1,20 @@
 # Plan review: 049-hi-memo-fast-last-chat
 <!-- Rounds: "## Round N - Plan Reviewer (model)", findings F1.., "VERDICT: APPROVE|REVISE", then "### Planner response (round N)" -->
+
+## Round 1 - Plan Reviewer (gpt-6.3-astra)
+
+F1 [major] A second question bypasses the busy fallback - plan.md:79-83 treats every new request within two minutes as a follow-up. If a glasses task is running in A, another question goes into A's notes even if the user has since written in B. With no intervening send, A is busy and the brief still requires Glasses (brief.md:29-32, ChatHub.java:756-759). -> Re-evaluate the setting and target for each new request. Keep the existing retry handling for a repeated request ID (GlassesLink.java:299-306). Test both sequences through the full routing decision, including fixed mode.
+
+F2 [blocker] A notification rule can take over the glasses reply - A rule can be bound to any ordinary chat, including Glasses (Tools.java:3341, Triggers.java:552-569). plan.md:73-83 checks only the last-used candidates. The saved fallback can already be running a rule. Even after a safe selection, Triggers.onChatsChanged can start a queued rule in that same chat as soon as the glasses run ends (Triggers.java:333-348,375-406). The listener checks only chat identity and running state, so it can send and speak the rule's output (GlassesLink.java:544-550,571-580). -> Guard every destination against outside runs and detach the turn when a rule takes over, before forwarding any output. Test both an active rule on the fallback and a queued rule starting at completion. For a user chat busy with a bound rule, fall back to Glasses instead of skipping to an older chat via Triggers.ruleChat (Triggers.java:720-723).
+
+F3 [major] Fallback can cancel a queued request - plan.md:75-78 protects an Auto wait only during last-used selection. If Glasses itself is waiting, fixed mode or fallback sends straight into it. ChatHub.java:807-814,1250-1258 cancels the alarm and overwrites the pending prompt. -> Check the resolved Glasses destination too. If it has a pending wait, return a short busy response without calling send. Test that the old request survives.
+
+F4 [major] A fork inherits a send that never happened there - Step 4 adds `used` to the saved JSON. Sessions.copy round-trips that JSON and clears `said` but would retain `used` (Sessions.java:443-465,478). ChatHub.fork puts the copy first with a note (ChatHub.java:1686-1692), so it can win the tie or become the target when the original is archived. -> Remove `used` alongside `said` in copy. Test that a fork stays ineligible until its first user send.
+
+F5 [major] The approval card promises a narrower key than Buddy will issue - Step 7 updates the guide, but SettingsTool.java:702-704 still says “make a new key for the Glasses chat”. That key can now reach the last used chat with its history and Bypass permissions. An ordinary scalar can also silently broaden a fixed target in Bypass (SettingsTool.java:2131-2148). -> Explain the selected chat's access on the key card, keep the target change card in Bypass as for other access settings, and assert both in the settings tests. Flag the changed scope of existing keys in the upgrade notes.
+
+F6 [minor] The timing check assumes Claude Code - plan.md:118-123 allows any last-used agent, but `in.sent`, `in.done` and the Claude transcript belong to the Claude path (buddy-run:873-881,908,2231-2235). A different agent can leave stale files or none. -> Run the comparison in the original Glasses chat with the same Claude model and effort, record each sample before the next run, then restore last-used mode for the routing checks.
+
+F7 [minor] Quick mode ends at the first launch - The flag around `send` in plan.md:97-99 is gone when Auto retries a limited route or restarts a queued request (ChatHub.java:1407-1451,1566). With the proposed MCP option, those launches load the omitted servers again. -> If Nicholas chooses quick mode, either carry the choice with the pending Auto prompt and test a retry, or explicitly limit the speed and tool claims to the initial launch.
+
+VERDICT: REVISE
