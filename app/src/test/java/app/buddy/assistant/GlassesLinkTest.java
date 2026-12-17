@@ -207,13 +207,25 @@ public class GlassesLinkTest {
                 assertEquals("unknown method " + (method.equals("more.info") ? method : "?"), logs.get(logs.size() - 1));
             }
         }
-        for (int min : new int[]{3, 5}) {
+        for (int[] range : new int[][]{{5, 5}, {1, 2}}) {
             Peer p = ws();
-            JSONObject error = p.connect(min, min == 5 ? 6 : 3, KEY).getJSONObject("error");
+            JSONObject error = p.connect(range[0], range[1], KEY).getJSONObject("error");
             assertEquals("protocol mismatch", error.getString("message"));
             assertEquals("PROTOCOL_MISMATCH", error.getJSONObject("details").getString("code"));
             p.closed(1002);
         }
+    }
+
+    @Test public void protocol3OnlyAppGetsProtocol3AndHighestWins() throws Exception {
+        for (int[] range : new int[][]{{3, 3}, {4, 4}, {1, 9}}) {
+            Peer p = ws();
+            JSONObject hello = p.connect(range[0], range[1], KEY).getJSONObject("payload");
+            assertEquals("hello-ok", hello.getString("type"));
+            assertEquals(range[0] == 3 && range[1] == 3 ? 3 : 4, hello.getInt("protocol"));
+        }
+        Peer p = ws();
+        assertEquals("unauthorized", p.connect(3, 3, "wrong").getJSONObject("error").getString("message"));
+        p.closed(1008);
     }
 
     private static void ack(Peer p, String status) throws Exception {
