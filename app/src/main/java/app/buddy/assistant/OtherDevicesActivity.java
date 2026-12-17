@@ -93,6 +93,14 @@ public class OtherDevicesActivity extends Screen {
             }
             body.addView(box, gap(12));
         }
+        // 039: the MemoMind glasses' plugin (the F-Droid build has no buddy_settings, so this is its switch)
+        LinearLayout gl = switchRow(this, getString(R.string.glasses_switch),
+                getString(Glasses.paired() ? R.string.glasses_info_paired : R.string.glasses_info), Glasses.on(this), on -> {
+                    Glasses.setOn(this, on);
+                    render();
+                });
+        gl.setBackground(outlined(this, CARD, 16, OUTLINE, 1));
+        body.addView(gl, gap(20));
         body.addView(title(this, getString(R.string.web_devices_title), 15), gap(20));
         List<WebDevices.Device> ds = WebDevices.devices(this);
         if (ds.isEmpty()) body.addView(text(this, getString(R.string.web_none), 14, MUTED), gap(6));
