@@ -766,7 +766,7 @@ link_skills() {
   mkdir -p "$HOME/.claude/skills"
   for d in "$HOME"/.agents/skills/*/; do
     [ -f "$d/SKILL.md" ] || continue
-    n=$(basename "$d")
+    n=${d%/}; n=${n##*/} # (no basename: a process per skill took seconds on the phone)
     [ -e "$HOME/.claude/skills/$n" ] || [ -L "$HOME/.claude/skills/$n" ] || ln -s "${d%/}" "$HOME/.claude/skills/$n"
   done
   for l in "$HOME"/.claude/skills/*; do
