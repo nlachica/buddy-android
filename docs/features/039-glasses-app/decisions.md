@@ -121,3 +121,10 @@
   `Glasses.java` (it would not compile without them); the McpServer route, `Glasses.forget()` at bind/stop and `Voice.screenHold`'s
   signal are step 6.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-16 orchestrator: code loop ended at round 3 (exit 3), only F1 left
+F1 (install needs a computer) is accepted, not fixed. The spike (S1) proved MemoMind's server checks app
+ownership, which only Desktop Studio signed in with Nicholas's developer account grants. Nothing on the
+phone can do that. Nicholas already imported via Studio on his Mac, and Buddy can now drive the Mac itself
+(bin/mac: screenshots + clicks over SSH), so the one-time Studio import costs him only the QR scan.
+Acceptance test for import: package built here, imported through Studio on N-MBP, scanned on the phone.
