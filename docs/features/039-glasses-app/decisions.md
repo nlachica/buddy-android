@@ -78,3 +78,9 @@
 - 2026-12-16 (orchestrator, Nicholas prefers small calls decided for him): Questions for Nicholas answered with the planner's
   recommendations: glasses show the Talk chat / hey-buddy replies plus approval cards from any chat; re-pair after a Buddy
   restart (no signed requests). He can change either later.
+
+## 2026-12-16 spike results (S1-S4)
+- S1 PASS: import works only via Desktop Studio signed in with Nicholas's developer account (ownership check is server-side by manifest id). Studio on N-MBP, workspace ~/memomind/plugin-open-platform, plugin at PhoneSDK/examples/buddy-spike (manifest at that folder's top level), paired with GM Web Bridge v2; QR at 192.168.1.68:18765. Phone-served MMAPP/1 import is refused ("only accessible to its developer").
+- S2 PASS: plugin runs in a Gecko 146 WebView (Android 16), origin http://127.0.0.1:<random port>; CORS preflight + GET/POST to 127.0.0.1:18790 work with Bearer auth.
+- S3 PASS (partial): Nicholas sees the marker text on the glasses. Character/line limits not measured yet.
+- S4 PASS: button single, double and release events arrive; nod = imuGesture headLower; shake = left/right. Single click is usable for talk.
