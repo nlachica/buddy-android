@@ -165,7 +165,7 @@ public class OtherDevicesActivity extends Screen {
         return et;
     }
 
-    /** Name, address and user; Buddy's key to add on that computer (every command asks). */
+    /** Name, address and user; Buddy's key to add on that computer. */
     private void addSheet() {
         if (!Linux.installed(this)) {
             Toast.makeText(this, R.string.computers_need_linux, Toast.LENGTH_LONG).show();

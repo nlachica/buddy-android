@@ -895,7 +895,8 @@ public class SettingsCoverageTest {
         };
         String said = edit(computer(c, "N-MBP", true, keys), " n@mac.tail.ts.net:22 ", yes);
         assertEquals(1, cards.size());
-        assertTrue(cards.get(0), cards.get(0).contains("Now: (none)\nNew: add n@mac.tail.ts.net; agents can then run"));
+        assertTrue(cards.get(0), cards.get(0).contains("Now: (none)\nNew: add n@mac.tail.ts.net; agents can then run "
+                + "commands there, each on its own card except in chats set to Bypass"));
         assertTrue(said, said.contains("ssh-ed25519 AAAA buddy-phone") && said.contains("authorized_keys"));
         Computers.Computer m = Computers.all(c).get(0);
         assertEquals("N-MBP n@mac.tail.ts.net each", m.name + " " + m.where() + " " + m.mode);
