@@ -662,9 +662,13 @@ final class WebDevices {
                 hub.switchAgent(s, a);
             } else if (in.has("model")) {
                 String m = in.optString("model");
+                String agent = Models.forDisplay(s).backend;
                 boolean offered = m.isEmpty();
-                for (String[] o : Models.options(Models.forDisplay(s).backend, true)) offered |= m.equals(o[0]);
-                if (!offered) return "that model isn't one this chat's agent has";
+                for (String[] o : Models.options(agent, true)) offered |= m.equals(o[0]);
+                if (!offered) {
+                    android.util.Log.w("Buddy", "Discarded unavailable web model pick for " + agent);
+                    return "that model isn't one this chat's agent has";
+                }
                 if (!s.nextAgent.isEmpty()) {
                     if (!m.equals(s.nextModel)) hub.switchLater(s, s.nextAgent, m);
                     return "";
