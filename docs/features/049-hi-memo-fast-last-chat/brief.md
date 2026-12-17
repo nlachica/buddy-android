@@ -38,3 +38,9 @@ Two parts:
 
 ## Clarifications
 <!-- Nicholas's later answers, dated, appended -->
+
+- 2026-12-17 (Nicholas, question card on Composio/Tasker for glasses turns): "Make it so it starts without those
+  tools. But then if needed it will do so. Or make it like orchestrator where same idea it will just orchestrate
+  instead of doing it itself so it's faster." So: glasses turns start without Composio and Tasker, and load them
+  only when a question needs them (no "ask me on the phone" dead end). Acceptable alternative: the glasses agent
+  answers quick things itself and hands longer work to a background agent, replying right away.
