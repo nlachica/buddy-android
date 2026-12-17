@@ -88,3 +88,36 @@
 - S6 PASS: phone locked, screen off, 18:40-18:56: 15 acks, one per minute throughout; a glasses click at 18:45:57 arrived (single). Background and locked delivery work without Unrestricted battery.
 - S7 PASS (text): after a "hey buddy" voice turn the marker text stays on the glasses. Nicholas heard no spoken reply: audio_device is auto and picked the Arctis Pro Wireless headset, so replies may not have gone to the glasses. The guide must tell him to pick the glasses as audio device (or auto must prefer the glasses while they're connected); check during verify.
 - Spike verdict: all checks pass; go on with step 2 as planned. Talk = single click.
+
+## 2026-12-16 - Coder: no MMAPP/1 install server (step 4 not built); the import is Desktop Studio
+- Options: build `serve.py` as planned; skip it and document the Studio route the spike proved.
+- Choice: skip. Spike S1: "Phone-served MMAPP/1 import is refused (only accessible to its developer)"; the Workbench import works
+  only from Desktop Studio signed in with Nicholas's developer account. A server that can't import anything is dead code, and the
+  web_bridge files and ZIP it needed (build.sh) are dropped too. `glasses/README.md` has the Studio steps. This leaves brief
+  done-when 2 ("a script in Buddy's Linux serves it over MMAPP/1") unmet: see `## Coder blocker` in plan.md.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-16 - Coder: the plugin's origin is `http://127.0.0.1:<port>` (measured), not `https://<id>.plugin.invalid`
+- Choice: the plan's step 5 origin check used a guess. S2 measured `http://127.0.0.1:<random port>` (Gecko 146). `Glasses` accepts
+  exactly `http://127.0.0.1:<digits>` and `http://localhost:<digits>`; a missing or other Origin gets 403 with no CORS headers.
+  This does not authenticate anything (any local page has such an origin); the token does.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-16 - Coder: small calls the plan left open
+- `plugin.js` does not call `display.createPage` (the spike drew with `updateText` alone and it worked on the glasses).
+- Boxes never get empty text (updateText refuses it, and "does a `" "` blank a box" was not measured): idle shows "Click to talk",
+  listening "Speak now", thinking "...". No blank-box assumption.
+- Text limit `Glasses.MAX_TEXT = 280` characters: S3 did not measure how many fit. One constant; set it after the on-glasses check.
+- The plugin id is `app.buddy.glasses`. Spike S1 says ownership is checked by manifest id on MemoMind's server: if Studio refuses a
+  new id for Nicholas's account, rename it to the spike's (`app.buddy.spike039`) in `glasses/plugin/manifest.json`.
+- Event shape: `/glasses/event` gets `{event:"button", action:"single", v}`; the plugin sends the SDK's button `data`
+  (`{button:"primary", action:"single"}`) to `press()`, which maps it. Pairing refused: 403 `{error:"denied"}`, 409 `busy` when
+  one is already waiting, 503 `busy` when the main thread didn't answer a poll.
+- "Reply stays 60 s after the run ends" uses `Session.updated` (set when a message lands) as the end time.
+- The pairing request's socket stays a "stranger" in McpServer (only a request that shows a valid token is made `known`): under a
+  flood of 32 other strangers it could be dropped, and its card then closes. The plan's "known once a card is up" is not built.
+- Logging goes through `Glasses.logger` (tests replace it; the harness without Gradle has no Android `Log`).
+- Bubble.talk's new return value and listener, and `speakCard`'s skip of the pairing card, are in the step 5 commit with
+  `Glasses.java` (it would not compile without them); the McpServer route, `Glasses.forget()` at bind/stop and `Voice.screenHold`'s
+  signal are step 6.
+- By: Coder (claude-sonnet-5-5)

@@ -273,3 +273,11 @@ the pending device checks.
    - **No, pair again with one click and one tap (recommended):** the simplest safe way, as nothing that could be stolen while
      Buddy is down is worth anything afterwards.
    - Yes, with signed requests: no re-pairing, but more security code on both sides to write and review.
+
+## Coder blocker (step 4 only)
+Step 4 (`glasses/serve.py` speaking MMAPP/1, and the ZIP with the `web_bridge` files that step 3 was to pack) is not built.
+Spike S1 (decisions.md, "spike results") found that a package served from the phone is refused: "only accessible to its
+developer"; the Workbench imports only from Desktop Studio signed in with Nicholas's developer account. Nothing else in the
+plan depends on it. Steps 2, 3 and 5-8 were done; the import steps for Studio are in `glasses/README.md` and GUIDE.
+Brief done-when 2 ("a script in Buddy's Linux serves it over MMAPP/1") needs a decision from Nicholas: accept the Studio route
+(a Mac in the loop, which `run_on_computer` can drive), or ask MemoMind how Workbench takes unsigned packages from a phone.
