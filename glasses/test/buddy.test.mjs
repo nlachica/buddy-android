@@ -1,0 +1,273 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createBuddy, sdkStore, screen, TALK } from '../plugin/buddy.js';
+
+const reply = (status, body) => ({ status, json: async () => body });
+
+// A scripted Buddy: `answers` are consumed by state polls in order; when they run out the poll ends the run.
+function rig({ answers = [], token = 'tok', drawFails = 0, onPost } = {}) {
+  const drawn = [], posts = [], sleeps = [], saved = { token };
+  let polls = 0, fails = drawFails, alive = true;
+  const fetch = async (url, init = {}) => {
+    if (init.method === 'POST') {
+      posts.push({ url, body: JSON.parse(init.body), auth: init.headers.Authorization });
+      return (onPost ? onPost(url) : reply(200, { result: 'listening' }));
+    }
+    const a = answers[polls++];
+    if (!a) { alive = false; return reply(200, { v: 'end', state: 'idle', text: '' }); }
+    if (a instanceof Error) throw a;
+    return a;
+  };
+  const draw = async (status, body) => { if (fails > 0) { fails--; throw new Error('BUSY'); } drawn.push([status, body]); };
+  const store = {
+    get: async (k) => saved[k], set: async (k, x) => { saved[k] = x; }, remove: async (k) => { delete saved[k]; },
+  };
+  const buddy = createBuddy({ base: 'http://x', fetch, draw, sleep: async (ms) => { sleeps.push(ms); }, store, alive: () => alive });
+  return { buddy, drawn, posts, sleeps, saved };
+}
+const st = (v, state, text = '') => reply(200, { v, state, text });
+
+test('screen: a line and a body per state, never empty', () => {
+  assert.deepEqual(screen({ state: 'listening', text: '' }), ['Listening', 'Speak now']);
+  assert.deepEqual(screen({ state: 'thinking', text: '' }), ['Thinking', '...']);
+  assert.deepEqual(screen({ state: 'waiting', text: 'Send the mail?' }), ['Approval needed', 'Send the mail?']);
+  assert.deepEqual(screen({ state: 'reply', text: 'It is 3 pm.' }), ['Buddy', 'It is 3 pm.']);
+  assert.deepEqual(screen({ state: 'idle', text: '' }), ['Buddy', 'Click to talk']);
+  assert.deepEqual(screen({ state: 'nonsense', text: '' }), ['Buddy', 'Click to talk']);
+});
+
+test('draws only when v changes', async () => {
+  const r = rig({ answers: [st('a', 'idle'), st('a', 'idle'), st('b', 'reply', 'Hi')] });
+  await r.buddy.run();
+  assert.deepEqual(r.drawn, [['Buddy', 'Click to talk'], ['Buddy', 'Hi'], ['Buddy', 'Click to talk']]); // last: the end marker
+});
+
+test('redraw writes the shown screen again', async () => {
+  const r = rig({ answers: [st('a', 'reply', 'Hi')] });
+  await r.buddy.run();
+  r.drawn.length = 0;
+  await r.buddy.redraw();
+  assert.equal(r.drawn.length, 1);
+});
+
+test('a refused write is repeated, then given up until the next answer', async () => {
+  const once = rig({ answers: [st('a', 'reply', 'Hi')], drawFails: 1 });
+  await once.buddy.run();
+  assert.deepEqual(once.drawn[0], ['Buddy', 'Hi']); // second try worked
+  assert.deepEqual(once.sleeps, [1000]);
+
+  const never = rig({ answers: [st('a', 'reply', 'Hi'), st('a', 'reply', 'Hi')], drawFails: 3 });
+  await never.buddy.run();
+  assert.deepEqual(never.sleeps, [1000, 1000]); // 3 tries, then no more
+  assert.deepEqual(never.drawn[0], ['Buddy', 'Hi']); // the next answer, same v, draws again
+});
+
+test('backs off 2, 5, 15, 30, 30 s and says so once', async () => {
+  const down = new Error('net');
+  const r = rig({ answers: [down, down, down, down, down, st('a', 'idle')] });
+  await r.buddy.run();
+  assert.deepEqual(r.sleeps, [2000, 5000, 15000, 30000, 30000]);
+  assert.equal(r.drawn.filter(([, b]) => b === 'Buddy not reachable').length, 1);
+});
+
+test('401 drops the token and asks to pair', async () => {
+  const r = rig({ answers: [reply(401, { error: 'token' })] });
+  const run = r.buddy.run();
+  await new Promise((s) => setTimeout(s, 10));
+  assert.equal(r.saved.token, undefined);
+  assert.deepEqual(r.drawn.at(-1), ['Buddy', 'Click to pair']);
+  void run; // waits for a pairing, like the page does
+});
+
+test('403 off says where the switch is, then looks again in 30 s', async () => {
+  const r = rig({ answers: [reply(403, { error: 'off' }), st('a', 'idle')] });
+  await r.buddy.run();
+  assert.match(r.drawn[0][1], /Settings > Other devices/);
+  assert.deepEqual(r.sleeps, [30000]);
+});
+
+test('only the talk click posts, with the v on screen and the token', async () => {
+  const r = rig({ answers: [st('a', 'idle')] });
+  await r.buddy.run();
+  await r.buddy.press({ button: 'primary', action: 'double' });
+  await r.buddy.press({ button: 'primary', action: 'release' });
+  await r.buddy.press({ button: 'secondary', action: TALK.action });
+  assert.equal(r.posts.length, 0);
+  await r.buddy.press({ button: TALK.button, action: TALK.action });
+  assert.deepEqual(r.posts, [{ url: 'http://x/glasses/event', body: { event: 'button', action: 'single', v: 'end' }, auth: 'Bearer tok' }]);
+});
+
+test('a failed start is shown with its reason', async () => {
+  const r = rig({ answers: [st('a', 'idle')], onPost: () => reply(200, { result: 'failed', reason: 'no microphone permission' }) });
+  await r.buddy.run();
+  await r.buddy.press({ button: TALK.button, action: TALK.action });
+  assert.deepEqual(r.drawn.at(-1), ['Buddy', "Couldn't start: no microphone permission"]);
+});
+
+test('unpaired click pairs: code shown, token stored, loop wakes', async () => {
+  const codes = [];
+  const drawn = [], saved = {};
+  let polls = 0, alive = true;
+  const buddy = createBuddy({
+    base: 'http://x', alive: () => alive, sleep: async () => {}, onCode: (c) => codes.push(c),
+    draw: async (s, b) => { drawn.push([s, b]); },
+    store: { get: async (k) => saved[k], set: async (k, x) => { saved[k] = x; }, remove: async (k) => { delete saved[k]; } },
+    fetch: async (url, init = {}) => {
+      if (init.method === 'POST') { assert.match(JSON.parse(init.body).code, /^[0-9]{6}$/); return reply(200, { token: 'new' }); }
+      assert.equal(init.headers.Authorization, 'Bearer new');
+      if (polls++) alive = false;
+      return st('a', 'reply', 'Hi');
+    },
+  });
+  const run = buddy.run();
+  await new Promise((s) => setTimeout(s, 10));
+  assert.deepEqual(drawn.at(-1), ['Buddy', 'Click to pair']);
+  await buddy.press({ button: TALK.button, action: TALK.action });
+  await run;
+  assert.equal(saved.token, 'new');
+  assert.match(drawn.find(([s]) => s === 'Pairing')[1], /Code [0-9]{6}/);
+  assert.equal(codes[0], codes[0].match(/^[0-9]{6}$/)[0]);
+  assert.equal(codes.at(-1), '');
+  assert.deepEqual(drawn.at(-1), ['Buddy', 'Hi']);
+});
+
+test('pairing refused is shown and nothing is stored', async () => {
+  const saved = {}, drawn = [];
+  const buddy = createBuddy({
+    base: 'http://x', sleep: async () => {}, draw: async (s, b) => { drawn.push([s, b]); },
+    store: { get: async () => null, set: async (k, x) => { saved[k] = x; }, remove: async () => {} },
+    fetch: async () => reply(403, { error: 'denied' }),
+  });
+  await buddy.pair();
+  assert.deepEqual(drawn.at(-1), ['Buddy', 'Pairing failed: denied']);
+  assert.equal(saved.token, undefined);
+});
+
+test('the SDK store: a saved token is read from {value}, a missing key gives null', async () => {
+  const data = { token: 'saved' };
+  const s = sdkStore({ get: async (k) => ({ value: k in data ? data[k] : null }), set: async (k, v) => { data[k] = v; }, remove: async (k) => { delete data[k]; } });
+  assert.equal(await s.get('token'), 'saved');
+  await s.remove('token');
+  assert.equal(await s.get('token'), null);
+  // a reload with the saved token sends it as the bearer, not "[object Object]"
+  const auths = [];
+  const sdk = { get: async () => ({ value: 'saved' }), set: async () => {}, remove: async () => {} };
+  const buddy = createBuddy({
+    base: 'http://x', draw: async () => {}, sleep: async () => {}, store: sdkStore(sdk), alive: () => auths.length === 0,
+    fetch: async (u, init) => { auths.push(init.headers.Authorization); return reply(200, { v: 'a', state: 'idle', text: '' }); },
+  });
+  await buddy.run();
+  assert.deepEqual(auths, ['Bearer saved']);
+});
+
+test('a first launch with {value: null} asks to pair', async () => {
+  const drawn = [];
+  const sdk = { get: async () => ({ value: null }), set: async () => {}, remove: async () => {} };
+  let alive = true;
+  const buddy = createBuddy({
+    base: 'http://x', draw: async (a, b) => { drawn.push([a, b]); alive = false; }, sleep: async () => {}, store: sdkStore(sdk),
+    alive: () => alive, fetch: async () => { throw new Error('no request without a token'); },
+  });
+  void buddy.run(); // waits for a click to pair, so it is not awaited
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(drawn, [['Buddy', 'Click to pair']]);
+});
+
+test('an identical message is drawn again after the bounded attempts failed', async () => {
+  const r = rig({ answers: [reply(403, { error: 'off' }), reply(403, { error: 'off' }), reply(403, { error: 'off' }), reply(403, { error: 'off' })], drawFails: 3 });
+  await r.buddy.run();
+  assert.ok(r.drawn.some(([, b]) => b.startsWith('The glasses switch is off')));
+});
+
+const tick = (ms = 10) => new Promise((r) => setTimeout(r, ms));
+const press = (b) => b.press({ button: TALK.button, action: TALK.action });
+
+test('a failed storage read starts unpaired', async () => {
+  const drawn = [];
+  const buddy = createBuddy({
+    base: 'http://x', draw: async (a, b) => { drawn.push([a, b]); }, sleep: async () => {},
+    store: { get: async () => { throw new Error('timeout'); }, set: async () => {}, remove: async () => {} },
+    fetch: async () => { throw new Error('no request without a token'); },
+  });
+  void buddy.run();
+  await tick();
+  assert.deepEqual(drawn, [['Buddy', 'Click to pair']]);
+});
+
+test('a failed storage removal on 401 still asks to pair', async () => {
+  const drawn = [];
+  const buddy = createBuddy({
+    base: 'http://x', draw: async (a, b) => { drawn.push([a, b]); }, sleep: async () => {},
+    store: { get: async () => 'old', set: async () => {}, remove: async () => { throw new Error('timeout'); } },
+    fetch: async () => reply(401, { error: 'token' }),
+  });
+  void buddy.run();
+  await tick();
+  assert.deepEqual(drawn.at(-1), ['Buddy', 'Click to pair']);
+});
+
+test('a failed save after approval still polls with the approved token', async () => {
+  const auths = [];
+  let alive = true;
+  const buddy = createBuddy({
+    base: 'http://x', draw: async () => {}, sleep: async () => {}, alive: () => alive,
+    store: { get: async () => null, set: async () => { throw new Error('timeout'); }, remove: async () => {} },
+    fetch: async (url, init = {}) => {
+      if (init.method === 'POST') return reply(200, { token: 'new' });
+      auths.push(init.headers.Authorization); alive = false;
+      return st('a', 'idle');
+    },
+  });
+  const run = buddy.run();
+  await tick();
+  await press(buddy);
+  await run;
+  assert.deepEqual(auths, ['Bearer new']);
+});
+
+test('a late 401 for a superseded token does not erase the new pairing', async () => {
+  const saved = { token: 'old' }, auths = [];
+  let release, polls = 0, alive = true;
+  const late = new Promise((r) => { release = r; });
+  const buddy = createBuddy({
+    base: 'http://x', draw: async () => {}, sleep: async () => {}, alive: () => alive,
+    store: { get: async (k) => saved[k], set: async (k, x) => { saved[k] = x; }, remove: async (k) => { delete saved[k]; } },
+    fetch: async (url, init = {}) => {
+      if (init.method === 'POST') return reply(200, { token: 'new' });
+      auths.push(init.headers.Authorization);
+      if (polls++ === 0) { await late; return reply(401, { error: 'token' }); }
+      alive = false;
+      return st('a', 'idle');
+    },
+  });
+  const run = buddy.run();
+  await tick();
+  await buddy.pair(); // approved while the old poll is still out
+  release(); // the old poll answers 401 last
+  await run;
+  assert.equal(saved.token, 'new');
+  assert.deepEqual(auths, ['Bearer old', 'Bearer new']);
+});
+
+test('a late 401 on a click for a superseded token does not erase the new pairing', async () => {
+  const saved = { token: 'old' };
+  let release, alive = true;
+  const late = new Promise((r) => { release = r; });
+  const buddy = createBuddy({
+    base: 'http://x', draw: async () => {}, sleep: async () => {}, alive: () => alive,
+    store: { get: async (k) => saved[k], set: async (k, x) => { saved[k] = x; }, remove: async (k) => { delete saved[k]; } },
+    fetch: async (url, init = {}) => {
+      if (url.endsWith('/glasses/pair')) return reply(200, { token: 'new' });
+      if (init.method === 'POST') { await late; return reply(401, { error: 'token' }); }
+      alive = false;
+      return st('a', 'idle');
+    },
+  });
+  await buddy.run(); // one poll with the old token, then the loop ends
+  const click = press(buddy);
+  await tick();
+  await buddy.pair();
+  release();
+  await click;
+  assert.equal(saved.token, 'new');
+});

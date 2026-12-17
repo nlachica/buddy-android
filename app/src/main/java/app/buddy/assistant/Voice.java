@@ -475,6 +475,7 @@ final class Voice {
      * has taken or dropped the listening (posted).
      */
     private static void screenHold() {
+        Glasses.changed(); // 039: the glasses show whether Buddy listens
         ends.post(() -> {
             BuddyService s = BuddyService.get();
             if (s != null) s.keepAwake().update();

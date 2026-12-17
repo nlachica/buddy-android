@@ -523,6 +523,7 @@ final class SettingsTool {
         l.add(flag("background_restart", () -> Prefs.backgroundRestart(c), on -> Prefs.setBackgroundRestart(c, on), after)
                 .ready(needsPairing));
         l.add(flag("other_devices", () -> WebDevices.on(c), on -> WebDevices.setOn(c, on), after));
+        l.add(flag("glasses", () -> Glasses.on(c), on -> Glasses.setOn(c, on), after)); // 039: the MemoMind glasses' plugin
         l.add(flag("web_screens", () -> Prefs.webScreens(c), on -> Prefs.setWebScreens(c, on), after).ready(v -> {
             if (v.equals("on") && !WebDevices.on(c)) throw new IllegalArgumentException("web_screens needs other_devices on");
         }));
@@ -2088,7 +2089,7 @@ final class SettingsTool {
                 || name.startsWith("tool/") || name.equals("sms_codes")
                 || name.equals("phone_commands_ask") || name.matches("chat/[^/]+/shell_ask")
                 // 2.9.0: what lets someone else in, or takes a guard away
-                || name.matches("other_devices|web_screens|quiet_install|rule_files|assist_unlocked_only");
+                || name.matches("other_devices|glasses|web_screens|quiet_install|rule_files|assist_unlocked_only");
     }
 
     private static String unknown(String name) {

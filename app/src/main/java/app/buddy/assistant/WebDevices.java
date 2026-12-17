@@ -146,7 +146,7 @@ final class WebDevices {
     }
 
     /** The card waiting in the bubble is not for a paired browser: the phone's only, or an incognito chat's. */
-    private static boolean hidden(Bubble b) {
+    static boolean hidden(Bubble b) {
         String text = b.pendingConfirmText();
         if (text == null) return false;
         Sessions.Session cs = b.pendingChat();
@@ -724,7 +724,7 @@ final class WebDevices {
         });
     }
 
-    private static String param(String query, String name) {
+    static String param(String query, String name) {
         if (query == null) return null;
         for (String p : query.split("&")) {
             int e = p.indexOf('=');

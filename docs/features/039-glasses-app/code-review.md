@@ -1,0 +1,62 @@
+# Code review: 039-glasses-app
+<!-- Rounds: "## Round N - Code Reviewer (model)", findings F1.., "VERDICT: APPROVE|REVISE", then "### Coder response (round N)" -->
+
+## Round 1 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] Reloading the plugin discards a valid pairing - `glasses/plugin/plugin.js:16–19` passes the entire SDK result to `buddy.js:44,52,61`. The pinned SDK returns `{value: ...}` even for a missing key (PhoneSDK developer guide at `72cf1d8`, lines 218–228). I ran the built plugin with the pinned SDK and a simulated bridge returning a saved token. It sent `Bearer [object Object]`, then removed the saved token on 401 and showed “Click to pair”. Every page reload repeats this even while Buddy stays up. -> Unwrap `(await gm.storage.get(k)).value` in the adapter. Test a reload with a saved token and a first launch with `{value: null}` through the SDK adapter.
+
+F2 [major] An unapproved pairing request disconnects the current glasses - `app/src/main/java/app/buddy/assistant/Glasses.java:320–335` calls `forget()` before asking. Any local caller with an allowed Origin and six digits can invalidate the working token, even if the user denies the card. The generation check also precedes key generation and assignment, so a concurrent disable after the check can leave a token usable on re-enable. `docs/GUIDE.md:274` incorrectly implies that Origin identifies MemoMind. -> Keep the existing token until approval. Generate the candidate outside the lock, then recheck the generation and switch and replace the token atomically with respect to `forget()`. Wake old polls on replacement. Test denied replacement with an existing pairing, successful rotation and revocation during approval. Describe the local Origin filter and the phone approval accurately in the guide.
+
+F3 [minor] A failed status draw can leave the last reply visible indefinitely - `glasses/plugin/buddy.js:36–39,61–65` marks a message as shown before the draw succeeds. I simulated a reply, three busy writes on the first “off” response, then three more “off” responses with a working display. The reply remained the only successful draw. This lasts until the message changes or a reconnect forces a redraw. -> Cache the message only after a successful write. Test that the next identical response retries after the bounded attempts fail.
+
+F4 [blocker] The required phone-only installation is unresolved - `docs/features/039-glasses-app/brief.md:30–31` requires an MMAPP/1 server in Buddy's Linux. `glasses/README.md:18–26` requires a computer and `plan.md:277–283` confirms the server, paired ZIP and protocol tests are absent. The spike justifies skipping an unusable server. The brief has no recorded acceptance of the changed requirement. -> Escalate the scope decision to Nicholas through the orchestrator. Record his acceptance of Desktop Studio and update the acceptance test, or establish a supported phone import path and implement and test it before approval.
+
+F5 [minor] The locked-screen microphone check cannot distinguish Android silencing from silence - `app/src/main/java/app/buddy/assistant/Glasses.java:193–217,383–387,457–463` logs the click outcome and listener callbacks only. The screen state, lock state and delayed `isClientSilenced` sample required by `plan.md:213–214,242–243` are missing. -> Add the planned diagnostic for a still-active turn, without transcripts, and distinguish an unavailable sample from an unsilenced recording.
+
+F6 [minor] Tests miss two safety assertions - `app/src/test/java/app/buddy/assistant/SettingsCoverageTest.java:594–610` accepts either initial switch value, so a regression to default-on passes. `GlassesTest.java:309–313` only checks two negatives, so a pairing-card guard that always returns false also passes. -> Assert that fresh preferences read `off` and exercise the actual pairing text through the positive guard as well as an unrelated card through the negative guard.
+
+F7 [nit] Duplicate query parsing - `app/src/main/java/app/buddy/assistant/Glasses.java:282–294` repeats `WebDevices.java:727–739`. The state comparison already tolerates null for a missing version. -> Make the existing parser package-private and reuse it.
+
+Checked `main...f915ef1`. All 11 Node tests and 77 focused JUnit tests passed locally using the existing Java 17 harness. [Build 49959198784](https://github.com/nlachica/buddy-android/actions/runs/49959198784) passed both jobs, including F-Droid reproducibility. The existing package passed ZIP integrity checks. I verified remote routing, bind/stop revocation calls, the voice-card guard and `sendTalk(text, true)` in source. I did not rebuild the package or run the post-release device checks.
+
+VERDICT: REVISE
+
+### Coder response (round 1)
+
+F1: fixed in 146aa71. `sdkStore` in `buddy.js` unwraps `{value}` (missing key gives null); `plugin.js` uses it. Node tests: a reload with a saved token sends `Bearer saved`, a first launch with `{value: null}` asks to pair.
+F2: fixed in 146aa71. `pair()` no longer calls `forget()` first. The candidate token is made after the card, then the generation, switch and token replacement happen inside `lock` (`forget()` now takes the same lock), and the replacement wakes old polls. Tests: denied replacement keeps the pairing, revocation during approval gives no token, rotation (existing). GUIDE says the origin only filters and a denied request leaves the token.
+F3: fixed in 146aa71. `says` caches the message only after a successful draw. Node test: an identical "off" answer redraws after three failed writes.
+F4: not fixed by the Coder, escalated. Brief done-when 2 (a server in Buddy's Linux over MMAPP/1) can't be met: spike S1 (decisions.md, 2026-12-16 spike results) showed phone-served import is refused ("only accessible to its developer"), and the plan says no other design (`## Coder blocker` in plan.md). Nicholas needs to decide through the orchestrator: accept Desktop Studio as the install route (then the brief's done-when 2 and the acceptance test change; `glasses/README.md` has the steps), or name a phone-only route. Not approvable until that is recorded.
+F5: fixed in 146aa71. When the talk turn starts, the log (tag `BuddyGlasses`) gets screen on and locked; 1.5 s later, if the turn is still open, recordings listed and how many `isClientSilenced`; an empty list or an exception reads "sample unavailable", not "silenced=0". No words. Android-only code: compiled, not run here (device check, verify step 3).
+F6: fixed in 146aa71. `SettingsCoverageTest` asserts the glasses switch reads `off` on fresh preferences; `thePairingCardIsRecognisedByItsText` sets the card text (`cardText` is now package-private) and checks the real text is true, a payment card text and null false.
+F7: fixed in 146aa71. `WebDevices.param` is package-private and `Glasses` uses it (its own copy is gone; a missing `v` is null, which never equals a view's `v`).
+
+Run here: `node --test glasses/test/buddy.test.mjs` 14/14 pass; JUnit `GlassesTest` + `SettingsCoverageTest` 79/79 pass (javac harness, no Gradle). CI not run.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] One storage timeout can stop all HUD updates while clicks still start the microphone - `glasses/plugin/buddy.js:56–68,94–101` and `glasses/plugin/plugin.js:30–35`. I simulated a rejected SDK storage call. A failed get or remove ended `run()` with an unhandled rejection. A failed set after approval installed the token in memory but skipped `wake()`. In each case I could send an authenticated click after pairing, with no further state polls until reload. -> Handle storage errors separately from HTTP errors. Fall back to unpaired on a failed read, clear in-memory state even if removal fails, and wake the loop with the approved token even if saving fails. Test each rejected operation and assert polling resumes with the approved token.
+
+F2 [minor] A late 401 can erase a newly approved pairing - `glasses/plugin/plugin.js:34` and `glasses/plugin/buddy.js:56,67–68,86–97,109–111`. The page's Pair button remains active while paired. Approval wakes the old poll with 401 (`Glasses.java:320–324,339`). I held that response until the new token was saved, then released it. The plugin removed the new token and showed “Click to pair”. This requires manually pairing again while paired and the old response arriving last. Another pairing recovers it. -> Ignore responses belonging to a superseded token in both the poll and click paths. Test a deferred old 401 after successful replacement.
+
+F3 [blocker] Phone-only installation remains unresolved (round 1 F4) - `docs/features/039-glasses-app/brief.md:30–31,39–40` still requires the MMAPP/1 server. `glasses/README.md:18–26` requires Desktop Studio on a computer. The spike explains the ownership refusal, and the Coder correctly escalated the gap in `decisions.md:92–98`. No scope change is recorded. -> The orchestrator should obtain Nicholas's decision. If he accepts Studio, append his clarification and revise the acceptance test. Otherwise establish a supported phone-only import and implement and test that route.
+
+Round 1 F1–F3 and F5–F7 are addressed. Reviewed `main...9fb28ba`. All 14 Node tests and 79 focused JUnit tests passed locally. Two isolated builds with the pinned SDK cache and downloads disabled produced identical packages containing the reviewed scripts. [CI 49961917902](https://github.com/nlachica/buddy-android/actions/runs/49961917902) passed both jobs, including F-Droid reproducibility. I did not test a fresh SDK download, Workbench import or the post-release hardware checks.
+
+VERDICT: REVISE
+
+### Coder response (round 2)
+
+F1: fixed in the round 2 commit. In `buddy.js`: a failed `store.get` at start counts as unpaired ("Click to pair"); `lose()` clears the in-memory token first and ignores a failed `store.remove` (a stale saved token just 401s again); after approval the token is used and the loop woken even if `store.set` fails (it then lasts until the page reloads). Node tests, one per rejected operation: get, remove, set (the last asserts the next poll sends `Bearer new`). Run against the old code the get and remove tests fail.
+F2: fixed in the round 2 commit. The poll and the click each remember the token they were sent with; if `token` changed while the request was out, the answer is dropped (the loop polls again with the new token). Node tests: a deferred old-token 401 on the poll, and on a click, after a successful re-pair; the new token stays saved and is the next poll's bearer.
+F3: not fixed by the Coder, still escalated (same as round 1 F4). Brief done-when 2 needs an MMAPP/1 server in Buddy's Linux; spike S1 showed a phone-served import is refused, so the only route is Desktop Studio (`glasses/README.md`, decisions.md "no MMAPP/1 install server"). Only Nicholas can accept that or name a phone-only route; the orchestrator needs to ask him and record the answer in `brief.md` and the acceptance test. No code change possible here.
+
+Run here: `node --test glasses/test/buddy.test.mjs` 19/19 pass. No Java changed, so JUnit not rerun. CI not run.
+
+## Round 3 - Code Reviewer (gpt-6.3-astra)
+
+F1 [blocker] Installation still requires a computer (round 2 F3) - `docs/features/039-glasses-app/brief.md:31,39–40` still requires an MMAPP/1 server in Buddy's Linux. `glasses/README.md:18–26` requires Desktop Studio, and `docs/features/039-glasses-app/plan.md:277–283` confirms the server and paired ZIP are absent. Workbench rejected the phone-served package during the spike. No acceptance of the computer requirement is recorded. -> The orchestrator should get Nicholas's decision. If he accepts Studio, record that clarification and update the import acceptance test. Otherwise, establish a supported phone-only import path and implement and test it before approval.
+
+Round 2 F1 and F2 are resolved. I reviewed `main...bd88ad7` and found no other blocker or major issue. All 19 Node tests and 79 focused JUnit tests passed. I built the package in a temporary directory with the pinned SDK cache, checked ZIP integrity and confirmed that the bundled SDK handled a saved token, drew both HUD fields and posted a single click through a simulated bridge. [CI 49964097224](https://github.com/nlachica/buddy-android/actions/runs/49964097224) passed both jobs, including F-Droid reproducibility. I did not test a fresh SDK download, Workbench import or the post-release hardware checks.
+
+VERDICT: REVISE

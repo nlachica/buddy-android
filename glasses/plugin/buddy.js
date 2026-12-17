@@ -1,0 +1,121 @@
+// Pure logic of the Buddy glasses plugin. Everything the outside world offers comes in as an argument, so
+// test/buddy.test.mjs runs it in Node.
+export const TALK = { button: 'primary', action: 'single' }; // the click that starts a turn; Buddy has the same constant
+const BACKOFF = [2000, 5000, 15000, 30000];
+const OFF = 'The glasses switch is off.\nTurn it on in Buddy: Settings > Other devices.';
+const LABEL = {
+  listening: ['Listening', 'Speak now'],
+  thinking: ['Thinking', '...'],
+  waiting: ['Approval needed', '...'],
+  reply: ['Buddy', '...'],
+  note: ['Buddy', '...'],
+  idle: ['Buddy', 'Click to talk'],
+};
+
+// [status line, body] of a state answer. A box is never empty (updateText refuses empty text).
+export function screen({ state, text }) {
+  const [status, body] = LABEL[state] || LABEL.idle;
+  return [status, text || body];
+}
+
+// The SDK's storage.get answers {value} (value null when the key is missing), not the bare value.
+export const sdkStore = (s) => ({
+  get: async (k) => ((await s.get(k)) || {}).value ?? null,
+  set: (k, v) => s.set(k, v),
+  remove: (k) => s.remove(k),
+});
+
+export function createBuddy({ base, fetch, draw, sleep, store, alive = () => true, onCode = () => {} }) {
+  let token = null, v = '', drawnV = null, cur = null, msg = null, tries = 0, wake = null, pairing = false;
+  let chain = Promise.resolve();
+
+  // Both boxes, repeated up to twice (BUSY, RATE_LIMITED). True once both were written.
+  const write = async (status, body) => {
+    for (let i = 0; ; i++) {
+      try { await draw(status, body); return true; } catch { if (i === 2) return false; await sleep(1000); }
+    }
+  };
+  const show = (status, body) => {
+    cur = [status, body];
+    return (chain = chain.then(() => write(status, body)));
+  };
+  // A message of our own; the same message twice is drawn once.
+  const says = async (body) => {
+    if (msg === body) return;
+    drawnV = null;
+    if (await show('Buddy', body)) msg = body; // cached only once drawn, so an identical answer retries a failed draw
+  };
+  const api = async (path, init = {}) => {
+    const r = await fetch(base + path, {
+      ...init,
+      headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+      signal: AbortSignal.timeout(40000), // the poll answers within 25 s
+    });
+    return { status: r.status, body: await r.json().catch(() => ({})) };
+  };
+  // Storage may time out; the in-memory state is what matters, so a failed removal is ignored (a stale token 401s again).
+  const lose = async () => { token = null; v = ''; drawnV = null; try { await store.remove('token'); } catch {} };
+
+  async function run() {
+    token = (await store.get('token').catch(() => null)) || null; // a failed read is an unpaired start
+    while (alive()) {
+      if (!token) {
+        await says('Click to pair');
+        if (!token) await new Promise((r) => { wake = r; }); // pair() wakes it
+        continue;
+      }
+      let res;
+      const t = token;
+      try { res = await api('/glasses/state?v=' + encodeURIComponent(v)); } catch { res = null; }
+      if (token !== t) continue; // paired again meanwhile: this answer belongs to the old token
+      if (res && res.status === 401) { await lose(); continue; }
+      if (res && res.status === 403 && res.body.error === 'off') { await says(OFF); await sleep(30000); continue; }
+      if (!res || res.status !== 200) {
+        await says('Buddy not reachable');
+        await sleep(BACKOFF[Math.min(tries++, BACKOFF.length - 1)]);
+        continue;
+      }
+      tries = 0; msg = null; v = res.body.v;
+      if (v !== drawnV) {
+        const ok = await show(...screen(res.body));
+        drawnV = ok ? v : null;
+      }
+    }
+  }
+
+  // Draw what is on the glasses again (the glasses reconnected or the page woke up).
+  const redraw = () => { drawnV = null; return cur && show(...cur); };
+
+  async function pair() {
+    if (pairing) return;
+    pairing = true; msg = null;
+    try {
+      const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e6).padStart(6, '0');
+      onCode(code);
+      await show('Pairing', `Code ${code}\nApprove it on the phone.`);
+      const res = await api('/glasses/pair', { method: 'POST', body: JSON.stringify({ code }) });
+      if (res.status === 200 && res.body.token) {
+        token = res.body.token; msg = null; drawnV = null;
+        try { await store.set('token', token); } catch {} // unsaved, it lasts until the page reloads
+        if (wake) wake();
+      } else {
+        await says(res.body.error === 'off' ? OFF : 'Pairing failed: ' + (res.body.error || res.status));
+      }
+    } catch { await says('Buddy not reachable'); } finally { pairing = false; onCode(''); }
+  }
+
+  async function press(e) {
+    if (!e || e.button !== TALK.button || e.action !== TALK.action) return;
+    if (!token) return pair();
+    let res;
+    const t = token;
+    try {
+      res = await api('/glasses/event', { method: 'POST', body: JSON.stringify({ event: 'button', action: TALK.action, v: drawnV || v }) });
+    } catch { return; }
+    if (token !== t) return;
+    if (res.status === 401) await lose();
+    else if (res.body.result === 'failed') await says("Couldn't start: " + (res.body.reason || 'unknown'));
+  }
+
+  return { run, press, pair, redraw };
+}

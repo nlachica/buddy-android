@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src http://127.0.0.1:8765; object-src 'none'; frame-src 'none'; base-uri 'none'">
+  <link rel="stylesheet" href="style.css">
+  <title>Buddy</title>
+</head>
+<body>
+  <h3>Buddy on your glasses</h3>
+  <p id="status">Starting...</p>
+  <p id="code"></p>
+  <button id="pair" type="button">Pair</button>
+  <p class="hint">Turn the switch on in Buddy (Settings, Other devices), then click the glasses or tap Pair, and approve the card on the phone.</p>
+  <script type="module" src="plugin.js"></script>
+</body>
+</html>
