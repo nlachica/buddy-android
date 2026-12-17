@@ -29,6 +29,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -1955,7 +1956,17 @@ final class Tools {
         return openUrl(url);
     }
 
-    /** run_on_computer: a command on one of the user's computers, after their OK (see Computers). */
+    interface CommandCard {
+        String ask(boolean bypass) throws Exception;
+    }
+
+    /** The ask-then-run of run_on_computer, apart from the service so a test can reach it. */
+    static String computerRun(String command, CommandCard card, Callable<String> run) throws Exception {
+        String answer = card.ask(!Bypass.secretOrMoney(command)); // 042: as phone_shell
+        return answer.startsWith("APPROVED") ? run.call() : "Not run. " + answer;
+    }
+
+    /** run_on_computer: a command on one of the user's computers, after their OK, or in a Bypass chat without it. */
     private String runOnComputer(JSONObject a) throws Exception {
         if (outsideRun()) return "Not run: a notification rule's run can't use the user's computers.";
         Computers.Computer m = Computers.find(svc, a.optString("computer"));
@@ -1967,11 +1978,13 @@ final class Tools {
         }
         String command = a.optString("command").trim();
         if (command.isEmpty()) return "Say which command to run.";
-        String answer = svc.askConfirm(svc.getString(R.string.tools_card_computer, m.name, command), false); // every one
-        if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
-        svc.showActivity(svc.getString(R.string.activity_computer, m.name), pictureKey());
-        int timeout = Math.max(5, Math.min(600, a.optInt("timeout_s", 120)));
-        return Computers.run(svc, m, command, timeout);
+        return computerRun(command,
+                bypass -> svc.askConfirm(svc.getString(R.string.tools_card_computer, m.name, command), false, bypass),
+                () -> {
+                    svc.showActivity(svc.getString(R.string.activity_computer, m.name), pictureKey());
+                    int timeout = Math.max(5, Math.min(600, a.optInt("timeout_s", 120)));
+                    return Computers.run(svc, m, command, timeout);
+                });
     }
 
     /** Whose noted steps these are: the chat's, or the session's outside Buddy (each computer and the terminal apart). */
