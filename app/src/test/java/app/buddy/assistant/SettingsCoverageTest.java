@@ -596,7 +596,7 @@ public class SettingsCoverageTest {
         List<String> effects = new ArrayList<>();
         List<SettingsTool.Setting> l = SettingsTool.added(c, () -> true, effects::add);
         for (String n : new String[]{"bubble_hide_in_app", "assist_unlocked_only", "new_chat_default_agent", "quiet_install",
-                "debug_lock", "mute_hidden", "background_restart", "other_devices", "web_screens", "routines_hidden",
+                "debug_lock", "mute_hidden", "background_restart", "other_devices", "glasses", "web_screens", "routines_hidden",
                 "files_hidden", "rule_files"}) {
             if (n.equals("web_screens")) edit(of(l, "other_devices"), "on", APPROVE);
             SettingsTool.Setting s = of(l, n);
@@ -673,7 +673,7 @@ public class SettingsCoverageTest {
     public void thePickersListTwoNineZerosAgents() {
         assertTrue(named("default_agent").allowed().endsWith("copilot, pi, vibe, muse"));
         assertTrue(named("live_agent").allowed().endsWith("grok, copilot, pi"));
-        for (String n : new String[]{"other_devices", "web_screens", "quiet_install", "rule_files", "assist_unlocked_only", "elevenlabs/key"}) {
+        for (String n : new String[]{"other_devices", "glasses", "web_screens", "quiet_install", "rule_files", "assist_unlocked_only", "elevenlabs/key"}) {
             assertTrue(n, SettingsTool.keepsCard(n, false));
         }
         assertTrue(!SettingsTool.keepsCard("files_hidden", false));

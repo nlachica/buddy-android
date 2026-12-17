@@ -1866,11 +1866,25 @@ final class Bubble implements ChatHub.Listener {
      * WakeWord (which sends the request, or listens once more), not straight to the chat.
      */
     void talk(final boolean assist, final WakeWord.Turn turn, final int window) {
+        talk(assist, turn, window, null);
+    }
+
+    /** 039: the glasses' click: the outcome goes to the given listener, not to the chat and the toasts. Null: started. */
+    String talk(Voice.Listener outcome) {
+        return talk(true, null, 0, outcome);
+    }
+
+    /**
+     * outcome (039, the glasses): gets the result instead of the chat, and the start's errors come back as the return
+     * value, not toasts. Returns null when listening started, else why not.
+     */
+    private String talk(final boolean assist, final WakeWord.Turn turn, final int window, final Voice.Listener outcome) {
         if (!Voice.micAllowed(svc)) {
+            if (outcome != null) return svc.getString(R.string.voice_mic_needed);
             toast(svc.getString(R.string.bubble_allow_mic_tap_bubble));
             svc.startActivity(new android.content.Intent(svc, MainActivity.class)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("askMic", true));
-            return;
+            return svc.getString(R.string.bubble_allow_mic_tap_bubble);
         }
         if (locked && expanded) { // (left open when the phone was locked: the bubble alone shows up there)
             collapse();
@@ -1885,6 +1899,10 @@ final class Bubble implements ChatHub.Listener {
             @Override
             public void onFinal(String text) {
                 talkDone();
+                if (outcome != null) {
+                    outcome.onFinal(text);
+                    return;
+                }
                 if (turn != null) {
                     WakeWord.heard(turn, window, text);
                     return;
@@ -1907,14 +1925,16 @@ final class Bubble implements ChatHub.Listener {
             @Override
             public void onNothing(String message) {
                 talkDone();
-                if (turn != null) WakeWord.nothing(turn, window, message);
+                if (outcome != null) outcome.onNothing(message);
+                else if (turn != null) WakeWord.nothing(turn, window, message);
                 else if (message != null) toast(message);
             }
 
             @Override
             public void onEnd(String message) {
                 talkDone();
-                if (turn != null) WakeWord.ended(turn, window, message);
+                if (outcome != null) outcome.onEnd(message);
+                else if (turn != null) WakeWord.ended(turn, window, message);
                 else if (message != null) toast(message);
             }
 
@@ -1930,9 +1950,9 @@ final class Bubble implements ChatHub.Listener {
             }
         });
         if (err != null) {
-            toast(err);
+            if (outcome == null) toast(err);
             if (turn != null) WakeWord.endTurn(turn);
-            return;
+            return err;
         }
         talkListening = true;
         talkTurn = turn;
@@ -1941,10 +1961,11 @@ final class Bubble implements ChatHub.Listener {
         applyEnabled(); // (kept out of Buddy's own screens until now: it's up while it listens)
         noteStatus(svc.getString(R.string.bubble_listening));
         showWaves(true);
+        return null;
     }
 
     /** Words heard hands-free when the listening was cut off (the chat left, the length limit): a draft, after the box's. */
-    private void keepInBox(String text) {
+    void keepInBox(String text) {
         if (input == null || text == null || text.trim().isEmpty()) return;
         String was = input.getText().toString().trim();
         input.setText(was.isEmpty() ? text.trim() : was + " " + text.trim());
@@ -3035,6 +3056,9 @@ final class Bubble implements ChatHub.Listener {
      * locked: there an approval takes the fingerprint.
      */
     private void speakCard(final Card card) {
+        // 039: the glasses' pairing card is answered by hand: read out and then listened for, a caller without a token
+        // could open the microphone, and a "yes" in the room could pair it
+        if (Glasses.isPairCard(card.text)) return;
         if (!Prefs.speakReplies(svc) || CodexLive.on()) return;
         if (Voice.listening()) { // Not over the user's dictation; read once it's done
             final ConfirmCallback waiting = card.cb;
