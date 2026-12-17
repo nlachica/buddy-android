@@ -722,8 +722,10 @@ final class Voice {
         if (clean.isEmpty()) return;
         SpeechPause.begin(c);
         AudioRoute.use(c);
-        // github build: every reading goes through ReadQueue, which decides watch or phone when it starts (016)
-        if (WatchVoice.link() != null) WatchVoice.speak(c, clean, !WatchVoice.KEY.equals(Prefs.audioDevice(c)));
+        // github build: every reading goes through ReadQueue, which decides watch or phone when it starts (016).
+        // 047: so does one that waits for the glasses to become the active headset, and any that follows it (order)
+        boolean link = WatchVoice.link() != null;
+        if (AudioRoute.waiting(c) || link || WatchVoice.active()) WatchVoice.speak(c, clean, WatchVoice.quiet(link, Prefs.audioDevice(c)));
         else here(c, clean);
     }
 

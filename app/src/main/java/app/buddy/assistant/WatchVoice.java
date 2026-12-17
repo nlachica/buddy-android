@@ -94,6 +94,11 @@ final class WatchVoice {
         queue.speak(clean, chatgpt, chatgpt || Voice.elevenVoice(c), quiet);
     }
 
+    /** Watch isn't the user's pick, or this build has no link (a saved "watch" without one is Auto's fallback): no notice, no watch lookup. */
+    static boolean quiet(boolean link, String saved) {
+        return !link || !KEY.equals(saved);
+    }
+
     static boolean active() {
         return queue != null && queue.active();
     }
@@ -138,7 +143,7 @@ final class WatchVoice {
 
         @Override
         public boolean phoneBusy() {
-            return Voice.phoneSpeaking();
+            return Voice.phoneSpeaking() || AudioRoute.waiting(app); // 047: asked at the start of every reading
         }
 
         @Override
