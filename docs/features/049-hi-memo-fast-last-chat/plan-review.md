@@ -141,3 +141,10 @@ F4: accepted - check 4 is asked in a chat on Claude Code and passes only if that
 conversation, the question with the line, the reply `BUDDY_LOAD_SERVERS`, "The servers are loaded now" and a call of a
 Tasker or Composio tool, and the glasses say one answer without the word.
 
+## Round 5 - Plan Reviewer (gpt-6.3-astra)
+
+F1 [major] The Claude-only exception is still open - The brief requires glasses turns to start without Composio and Tasker (brief.md:42-46). The plan still tests that Codex starts with both, and the exception awaits confirmation (plan.md:190,233-241, decisions.md:109-112). The reason given for deferring other agents overlooks a shared path. Codex and OpenCode already translate replies and results into the same events before posting them (buddy-run:1022-1033,1195-1199), and ChatHub handles them together (ChatHub.java:2263-2295,2333-2354). -> Have the orchestrator record a confirmed scope exception in the brief or handle the signal at the shared event boundary and resume with the chat's permitted servers. Test both a quick answer and a tool request on a non-Claude agent.
+
+F2 [major] A second Hi Memo question can lose tool access even on Claude - In fixed mode, a quick Glasses turn can answer while a background job keeps Claude alive. The next question then goes straight to that same process through `say` (plan.md:125-130, ChatHub.java:756-759,2492-2494,2593-2605, buddy-run:431-441). It still has only phone MCP, but the plan stops handling `BUDDY_LOAD_SERVERS` at the first result (plan.md:50-63). A Tasker follow-up cannot load Tasker and the control word can be spoken. -> Handle server requests per live turn or keep follow-ups out of the reduced process and deliver them once with full tools when it finishes. Extend the pending-job test (test/run.sh:218-237) with a second question requiring Tasker and check that it gets one answer without the control word.
+
+VERDICT: REVISE
