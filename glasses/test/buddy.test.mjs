@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBuddy, screen, TALK } from '../plugin/buddy.js';
+import { createBuddy, sdkStore, screen, TALK } from '../plugin/buddy.js';
 
 const reply = (status, body) => ({ status, json: async () => body });
 
@@ -141,4 +141,40 @@ test('pairing refused is shown and nothing is stored', async () => {
   await buddy.pair();
   assert.deepEqual(drawn.at(-1), ['Buddy', 'Pairing failed: denied']);
   assert.equal(saved.token, undefined);
+});
+
+test('the SDK store: a saved token is read from {value}, a missing key gives null', async () => {
+  const data = { token: 'saved' };
+  const s = sdkStore({ get: async (k) => ({ value: k in data ? data[k] : null }), set: async (k, v) => { data[k] = v; }, remove: async (k) => { delete data[k]; } });
+  assert.equal(await s.get('token'), 'saved');
+  await s.remove('token');
+  assert.equal(await s.get('token'), null);
+  // a reload with the saved token sends it as the bearer, not "[object Object]"
+  const auths = [];
+  const sdk = { get: async () => ({ value: 'saved' }), set: async () => {}, remove: async () => {} };
+  const buddy = createBuddy({
+    base: 'http://x', draw: async () => {}, sleep: async () => {}, store: sdkStore(sdk), alive: () => auths.length === 0,
+    fetch: async (u, init) => { auths.push(init.headers.Authorization); return reply(200, { v: 'a', state: 'idle', text: '' }); },
+  });
+  await buddy.run();
+  assert.deepEqual(auths, ['Bearer saved']);
+});
+
+test('a first launch with {value: null} asks to pair', async () => {
+  const drawn = [];
+  const sdk = { get: async () => ({ value: null }), set: async () => {}, remove: async () => {} };
+  let alive = true;
+  const buddy = createBuddy({
+    base: 'http://x', draw: async (a, b) => { drawn.push([a, b]); alive = false; }, sleep: async () => {}, store: sdkStore(sdk),
+    alive: () => alive, fetch: async () => { throw new Error('no request without a token'); },
+  });
+  void buddy.run(); // waits for a click to pair, so it is not awaited
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(drawn, [['Buddy', 'Click to pair']]);
+});
+
+test('an identical message is drawn again after the bounded attempts failed', async () => {
+  const r = rig({ answers: [reply(403, { error: 'off' }), reply(403, { error: 'off' }), reply(403, { error: 'off' }), reply(403, { error: 'off' })], drawFails: 3 });
+  await r.buddy.run();
+  assert.ok(r.drawn.some(([, b]) => b.startsWith('The glasses switch is off')));
 });

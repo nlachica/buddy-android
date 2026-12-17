@@ -601,6 +601,7 @@ public class SettingsCoverageTest {
             if (n.equals("web_screens")) edit(of(l, "other_devices"), "on", APPROVE);
             SettingsTool.Setting s = of(l, n);
             String was = s.get(), other = was.equals("on") ? "off" : "on";
+            if (n.equals("glasses")) assertEquals("off", was); // fresh preferences: the switch is off
             effects.clear();
             assertTrue(n, edit(s, other, DENY).startsWith("Not changed."));
             assertEquals(n, was, s.get());

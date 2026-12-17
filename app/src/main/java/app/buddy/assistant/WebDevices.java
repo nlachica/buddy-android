@@ -724,7 +724,7 @@ final class WebDevices {
         });
     }
 
-    private static String param(String query, String name) {
+    static String param(String query, String name) {
         if (query == null) return null;
         for (String p : query.split("&")) {
             int e = p.indexOf('=');

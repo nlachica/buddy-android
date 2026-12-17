@@ -307,9 +307,31 @@ public class GlassesTest {
     }
 
     @Test
+    public void aDeniedReplacementKeepsTheWorkingPairing() throws Exception {
+        FakePhone ph = new FakePhone();
+        String token = pairUp(ph);
+        ph.approve = false;
+        assertEquals(403, call(ph, "POST", "/glasses/pair", null, null, ORIGIN, "{\"code\":\"654321\"}").code);
+        assertTrue(Glasses.paired());
+        assertEquals(200, call(ph, "GET", "/glasses/state", "v=", token, ORIGIN, null).code);
+    }
+
+    @Test
+    public void revokedWhileAReplacementWaitsGivesNoToken() throws Exception {
+        FakePhone ph = new FakePhone();
+        pairUp(ph);
+        ph.whileAsking = Glasses::forget;
+        assertEquals(403, call(ph, "POST", "/glasses/pair", null, null, ORIGIN, "{\"code\":\"654321\"}").code);
+        assertFalse(Glasses.paired());
+    }
+
+    @Test
     public void thePairingCardIsRecognisedByItsText() {
-        assertFalse(Glasses.isPairCard("Pair the glasses? 123 456"));
+        Glasses.cardText = "Pair the glasses? 123 456";
+        assertTrue(Glasses.isPairCard("Pair the glasses? 123 456"));
+        assertFalse(Glasses.isPairCard("Pay 5 euro to Anna? 123 456"));
         assertFalse(Glasses.isPairCard(null));
+        Glasses.cardText = null;
     }
 
     // ---------------------------------------------------------------- the long poll

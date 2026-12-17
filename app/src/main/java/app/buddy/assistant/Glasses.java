@@ -93,7 +93,7 @@ final class Glasses {
     private static volatile String token;
     private static final java.util.concurrent.atomic.AtomicBoolean pairing = new java.util.concurrent.atomic.AtomicBoolean();
     /** The text of the last pairing card: Bubble.speakCard leaves it alone (it would open the microphone for a stranger). */
-    private static volatile String cardText;
+    static volatile String cardText;
     /** A "didn't catch that" for the glasses, and when it was said. */
     static volatile String note;
     static volatile long noteAt;
@@ -122,9 +122,12 @@ final class Glasses {
 
     /** The token is gone and every waiting poll ends: switching off, a new pairing, McpServer binding or stopping. */
     static void forget() {
-        token = null;
-        generation++;
-        changed();
+        synchronized (lock) {
+            token = null;
+            generation++;
+            ticks++;
+            lock.notifyAll();
+        }
     }
 
     static boolean isPairCard(String text) {
@@ -279,20 +282,6 @@ final class Glasses {
         return MessageDigest.isEqual(auth.substring(7).trim().getBytes(StandardCharsets.UTF_8), mine.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static String param(String query, String name) {
-        if (query == null) return "";
-        for (String p : query.split("&")) {
-            if (p.startsWith(name + "=")) {
-                try {
-                    return java.net.URLDecoder.decode(p.substring(name.length() + 1), "UTF-8");
-                } catch (Exception e) {
-                    return "";
-                }
-            }
-        }
-        return "";
-    }
-
     /**
      * One call to /glasses/*. Order: a foreign Origin gets 403 and no CORS headers; the preflight is answered even when
      * the switch is off (else the page sees a network error, not "off"); off gives 403; the token gives 401, except
@@ -305,7 +294,7 @@ final class Glasses {
         try {
             if ("/glasses/pair".equals(path) && "POST".equals(method)) return pair(origin, body, ph);
             if (!tokenOk(auth)) return error(401, origin, "token");
-            if ("/glasses/state".equals(path) && "GET".equals(method)) return state(origin, auth, param(query, "v"), ph);
+            if ("/glasses/state".equals(path) && "GET".equals(method)) return state(origin, auth, WebDevices.param(query, "v"), ph);
             if ("/glasses/event".equals(path) && "POST".equals(method)) return event(origin, auth, body, ph);
             return error(404, origin, "not found");
         } catch (InterruptedException e) {
@@ -322,17 +311,19 @@ final class Glasses {
         if (!CODE.matcher(code).matches()) return error(400, origin, "code");
         if (!pairing.compareAndSet(false, true)) return error(409, origin, "busy");
         try {
-            forget(); // a new pairing ends the old one
             final int g = generation;
             boolean yes = ph.ask(code, () -> g != generation);
-            if (!yes || g != generation || !ph.on()) return error(403, origin, "denied");
             byte[] b = new byte[32];
             new SecureRandom().nextBytes(b);
             StringBuilder t = new StringBuilder("gl-");
             for (byte x : b) t.append(String.format("%02x", x));
-            token = t.toString();
-            changed();
-            return json(200, origin, new JSONObject().put("token", token));
+            synchronized (lock) { // atomic with forget(); the old token stays until here, and its polls wake on the change
+                if (!yes || g != generation || !ph.on()) return error(403, origin, "denied");
+                token = t.toString();
+                ticks++;
+                lock.notifyAll();
+            }
+            return json(200, origin, new JSONObject().put("token", t.toString()));
         } finally {
             pairing.set(false);
         }
@@ -459,7 +450,32 @@ final class Glasses {
                     Bubble b = svc == null ? null : svc.bubble();
                     if (b == null) return "Buddy's accessibility service isn't running";
                     if (!AudioRoute.picksInput(svc)) HeadsetMic.start(svc); // the glasses' microphone, as for a headset button
-                    return b.talk(l);
+                    String err = b.talk(l);
+                    if (err == null) diagnose();
+                    return err;
+                }
+
+                /** Screen and lock now, and 1.5 s on whether Android silenced a recording while the turn is still open. No words. */
+                private void diagnose() {
+                    android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+                    android.app.KeyguardManager km = (android.app.KeyguardManager) c.getSystemService(Context.KEYGUARD_SERVICE);
+                    log("turn: screen on=" + pm.isInteractive() + ", locked=" + km.isKeyguardLocked());
+                    new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                        if (!Voice.listening()) return;
+                        try {
+                            android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
+                            java.util.List<android.media.AudioRecordingConfiguration> rec = am.getActiveRecordingConfigurations();
+                            if (rec.isEmpty()) {
+                                log("turn +1.5s: no active recording listed (sample unavailable)");
+                                return;
+                            }
+                            int silenced = 0;
+                            for (android.media.AudioRecordingConfiguration r : rec) if (r.isClientSilenced()) silenced++;
+                            log("turn +1.5s: recordings=" + rec.size() + ", silenced=" + silenced);
+                        } catch (RuntimeException e) {
+                            log("turn +1.5s: sample unavailable");
+                        }
+                    }, 1500);
                 }
 
                 @Override

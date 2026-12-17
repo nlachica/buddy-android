@@ -18,6 +18,13 @@ export function screen({ state, text }) {
   return [status, text || body];
 }
 
+// The SDK's storage.get answers {value} (value null when the key is missing), not the bare value.
+export const sdkStore = (s) => ({
+  get: async (k) => ((await s.get(k)) || {}).value ?? null,
+  set: (k, v) => s.set(k, v),
+  remove: (k) => s.remove(k),
+});
+
 export function createBuddy({ base, fetch, draw, sleep, store, alive = () => true, onCode = () => {} }) {
   let token = null, v = '', drawnV = null, cur = null, msg = null, tries = 0, wake = null, pairing = false;
   let chain = Promise.resolve();
@@ -35,8 +42,8 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
   // A message of our own; the same message twice is drawn once.
   const says = async (body) => {
     if (msg === body) return;
-    msg = body; drawnV = null;
-    await show('Buddy', body);
+    drawnV = null;
+    if (await show('Buddy', body)) msg = body; // cached only once drawn, so an identical answer retries a failed draw
   };
   const api = async (path, init = {}) => {
     const r = await fetch(base + path, {
