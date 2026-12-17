@@ -76,3 +76,13 @@ covers the denied case in the tests, and device check 9 covers denied and allowe
 
 F5: accepted - `androidNow()` is no longer changed, so "now" is always the current route. The help text describes the
 preference. Your timed-out case is a test.
+
+## Round 3 - Plan Reviewer (gpt-6.3-astra)
+
+F1 [major] A later reading can still go to Arctis with both headsets connected - `plan.md:59-61,78-85` makes READY and AWAY final until the session ends. Start a long reading with MemoMind active, connect Arctis last, then queue another reply. The queue keeps the session alive (`Voice.java:1148-1150`, `AudioRoute.java:645-656`). When the next item starts, the completed wait lets it go straight to Android's new Arctis route (`ReadQueue.java:179-189`, `AudioRoute.java:101-104`). This reproduces the original failure on a fresh reply without any narrow timing window. -> Recheck a previous READY or AWAY when a new reading is about to play. Allow a switch if the glasses now need it, keeping the one-time timeout for a failed attempt. Test READY → Arctis active with both connected → next queued reading waits for MemoMind, without an intervening `finish()`.
+
+F2 [major] Switching a private live call to Auto broadcasts it on the phone speaker - `plan.md:80-82,148` deliberately sends an ongoing Arctis call to the loudspeaker for seconds while switching to the glasses. The device picker applies the change immediately (`VoiceBar.java:108-112`), and the live player stays audible on the phone route unless forwarding to the watch or handling a remote call (`CodexLive.java:1026-1043`). Anyone nearby can hear a reply even though both headsets are connected. -> Avoid an audible speaker intermediate. If the existing link must close, suppress local playback before releasing it until the new headset or the original fallback is confirmed. Check a switch during speech and a failed switch with Arctis still available, including that no words play on the loudspeaker.
+
+F3 [major] A restored Watch pick can crash a queued F-Droid reading - `plan.md:84-85,130` widens queue entry and tests only quiet readings. A saved `watch` with no link is an existing Auto fallback (`AudioRouteTest.java:59`, `Backup.java:369-382,408-415`). When a glasses wait sends it through the queue, `Voice.java:726` derives quiet=false from the saved key alone. That skips both guards in `ReadQueue.java:183-191` and calls `link().find` on null (`WatchVoice.java:65-66,113-116`). -> Pass quiet=true whenever the link is absent. Test the actual quiet decision with a stale Watch key, no link and a pending switch, then assert one phone playback and no watch lookup.
+
+VERDICT: REVISE
