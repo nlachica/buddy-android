@@ -2977,6 +2977,10 @@
     <string name="web_remove_title">Remove “%1$s”?</string>
     <string name="web_remove_text">It can’t open your chats any more. It can pair again only with your OK on the phone.</string>
     <string name="web_pair_how">To add a device, open the address on it and tap Pair. You approve it here, on a card that shows the same code.</string>
+    <string name="glasses_switch">MemoMind glasses</string>
+    <string name="glasses_info">Off: the glasses plugin can’t reach Buddy. On: it can show Buddy’s replies and cards on the glasses, and a click on them starts a voice turn. It pairs with a card on this phone, again after Buddy restarts.</string>
+    <string name="glasses_info_paired">On, and a plugin is paired. It shows Buddy’s replies and cards, and a click on the glasses starts a voice turn. Switching off unpairs it.</string>
+    <string name="glasses_card_pair">Pair the MemoMind glasses with Buddy? They will show Buddy\'s replies and cards, and a click on them will start a voice turn. Same code on the glasses: %1$s</string>
     <string name="web_card_pair">“%1$s” wants to see your chats and answer approval cards. Same code on that screen: %2$s (from %3$s)</string>
     <string name="web_card_computer">Add the computer “%1$s” (%2$s)? Agents could then run commands on it; each command still shows on a card first.</string>
     <string name="web_device_unnamed">A browser</string>
