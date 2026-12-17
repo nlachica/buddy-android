@@ -86,3 +86,5 @@
 - S4 PASS: button single, double and release events arrive; nod = imuGesture headLower; shake = left/right. Single click is usable for talk.
 - S5 PASS: Keep in front, screen on, 18:15-18:39: 25 acks, one per marker (markers every 60 s), no gap over 61 s.
 - S6 PASS: phone locked, screen off, 18:40-18:56: 15 acks, one per minute throughout; a glasses click at 18:45:57 arrived (single). Background and locked delivery work without Unrestricted battery.
+- S7 PASS (text): after a "hey buddy" voice turn the marker text stays on the glasses. Nicholas heard no spoken reply: audio_device is auto and picked the Arctis Pro Wireless headset, so replies may not have gone to the glasses. The guide must tell him to pick the glasses as audio device (or auto must prefer the glasses while they're connected); check during verify.
+- Spike verdict: all checks pass; go on with step 2 as planned. Talk = single click.
