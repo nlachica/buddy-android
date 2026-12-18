@@ -150,3 +150,7 @@
 - Options: (code review round 2 F1, F2) no quick start on a Claude Code without the state events; start it again; write the "loaded" message with the request, as before, or after the answer.
 - Choice: the message follows the answer and names what failed, so a background job goes on. Where the input is already closed, the second launch of the earlier design comes back for that case only, because the version isn't known before launch.
 - By: Coder (claude-sonnet-5-5)
+
+## Orchestrator decision after code round 3 (2026-12-17)
+Round 3's only finding (F1) was missing green CI for the reviewed commit. GitHub had paused Actions on the fork;
+re-enabled, and run 50197929116 on 128cd282 (round-3 code + reviewer notes) is green. F1 resolved; shipping.
