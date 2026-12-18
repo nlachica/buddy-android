@@ -813,6 +813,11 @@ final class Voice {
         }
     }
 
+    /** Start the phone's engine ahead of a reading, without speaking. Only a never-started one: nothing is cut. */
+    static void warm(Context c) {
+        if (tts == null) phoneSpeak(c, null);
+    }
+
     private static void initPhoneTts(Context app, int status, boolean pinned, int gen) {
         if (gen != ttsGen) return; // (a newer instance was made meanwhile)
         ttsReady = status == TextToSpeech.SUCCESS && tts != null;
@@ -1062,7 +1067,7 @@ final class Voice {
     }
 
     private static final UtteranceProgressListener TAPS = new UtteranceProgressListener() {
-        @Override public void onStart(String id) {}
+        @Override public void onStart(String id) { android.util.Log.i("BuddyAudio", "voice start"); }
         @Override public void onDone(String id) { end(id); }
         @Override public void onError(String id) { end(id); }
         @Override public void onError(String id, int code) { end(id); }
