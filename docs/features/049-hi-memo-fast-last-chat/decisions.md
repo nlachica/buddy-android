@@ -120,3 +120,18 @@
 - Round 3 F2 (a second question to a still-live Claude process without the servers): binding for the coder. The
   load request must be honoured on every result of that process, not only the first; or, simpler, a glasses
   question sent to a live process that was started without the servers restarts it with them when it asks. Test it.
+
+## 2026-12-17 - A request for the servers is honoured on every turn, and waits for the process to end
+- Options: (round 3 F2) honour it on every result of the reduced process; restart a live reduced process at once.
+- Choice: every result, and the second launch only after the process has ended by itself, because restarting at once would kill the background job that keeps it alive. A follow-up that needs a server is then answered when that job ends; a job that never ends (a server left running) holds it until the user taps Stop, after which it is not answered.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-17 - The second launch's message names the message that needed the servers
+- Options: "Answer the user's last message" (plan); "Answer the message you asked for them for".
+- Choice: the second, because with a background job the user may have written again before the servers load.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-17 - A new Hi Memo question in a chat stops that chat's earlier turn from listening before it is sent
+- Options: replace the turn after the send, as before; take its listener off first.
+- Choice: first, because the send adds a user message that the earlier turn would read as a typed one and end with "no reply". A refused send puts the listener back.
+- By: Coder (claude-sonnet-5-5)
