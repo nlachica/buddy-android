@@ -438,6 +438,30 @@ final class ChatHub {
 
     /** While a message of the user's own is sent (main thread): see Auto. */
     private boolean userSend;
+    /** While a Hi Memo question is sent (main thread). */
+    private boolean sendingGlasses;
+
+    /**
+     * A Hi Memo question (GlassesLink): sent as the user's own, but it doesn't count as using the chat, and the run it
+     * starts begins without the user's MCP servers (buddy-run's quick).
+     */
+    String sendGlasses(Sessions.Session ses, String text) {
+        sendingGlasses = true;
+        try {
+            return send(ses, text);
+        } finally {
+            sendingGlasses = false;
+        }
+    }
+
+    /** 049: is this send a use of the chat by the user? Not a scheduled or rule run, Buddy's own line, or Hi Memo's. */
+    static boolean counts(boolean user, boolean scheduled, boolean rule, boolean own, boolean glasses) {
+        return user && !scheduled && !rule && !own && !glasses;
+    }
+
+    private void used(Sessions.Session ses, boolean user, boolean scheduled, boolean rule) {
+        if (counts(user, scheduled, rule, sendingOwn, sendingGlasses)) ses.usedAt = System.currentTimeMillis();
+    }
 
     /**
      * A message with files in the chat's Linux tools (see LinuxFiles): the chat shows them as chips, the agent gets
@@ -497,7 +521,7 @@ final class ChatHub {
 
     /** linux: files in Linux tools, chips on the member's message (the prompt has their paths). */
     String sendMember(Sessions.Session ses, String shown, List<String> files, String prompt, List<String> linux) {
-        if (ses.running) return addNote(ses, shown); // (it gets it with its next step, as any chat does)
+        if (ses.running) return addNote(ses, shown, false); // (it gets it with its next step, as any chat does)
         if (linux == null || linux.isEmpty()) return send(ses, shown, files, prompt, false, false);
         sendingLinux = linux;
         try {
@@ -548,6 +572,7 @@ final class ChatHub {
                 settleOwn(ses, text, files);
                 if (ses.archived) ses.archived = false;
                 ses.carriedOn = 0; // (the user's word: the leader may carry on by itself again)
+                used(ses, true, false, false); // (only the message box gets here)
                 sessions.add(ses, Bubble.Kind.USER, text, hasFiles ? new ArrayList<>(files) : null);
                 Sessions.Msg um = ses.messages.get(ses.messages.size() - 1);
                 um.to = sendingTo;
@@ -628,7 +653,7 @@ final class ChatHub {
                     if (ask != null && ses.running) addNote(ses, Team.KICKOFF.equals(ask)
                             ? "[The user set up the team you proposed and started it. " + Team.brief(team, ses).trim()
                             + " Carry on now with what they asked for before the setup, with the team: they won't say it again.]"
-                            : ask);
+                            : ask, false);
                     boolean other = !agent.equals(ses.backend) || !model.equals(ses.model == null ? "" : ses.model);
                     if (other) note(ses, Bubble.Kind.NOTE, app.getString(R.string.team_started_busy_agent));
                     return;
@@ -755,7 +780,7 @@ final class ChatHub {
                         boolean rule, Runnable busy) {
         if (ses.running) {
             if (files != null && !files.isEmpty()) return app.getString(R.string.hub_still_working_attachments);
-            return addNote(ses, text);
+            return addNote(ses, text, userSend);
         }
         boolean hasFiles = files != null && !files.isEmpty();
         if (text.isEmpty() && !hasFiles && sendingLinux == null) return null;
@@ -819,6 +844,7 @@ final class ChatHub {
             ses.interrupted = false;
             ses.archived = false;
             ses.carriedOn = 0;
+            used(ses, userSend, scheduled, rule);
             sessions.add(ses, Bubble.Kind.USER, text, hasFiles ? new ArrayList<>(files) : null);
             ses.said++;
             SpeechPause.sent(app);
@@ -871,7 +897,7 @@ final class ChatHub {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, busy), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, rule ? ruleMode(Prefs.ruleFiles(app)) : devArg(ses), forAgent,
                     model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort, fresh ? "fresh" : "",
-                    lite ? "lite" : "", ses.folder);
+                    lite ? "lite" : "", ses.folder, sendingGlasses ? "quick" : "");
         } catch (Exception e) {
             heardNow.clear();
             autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
@@ -889,6 +915,7 @@ final class ChatHub {
         ses.interrupted = false;
         // the user writing in an archived chat brings it back (not a sub-agent's: its parent's chat lists it)
         if (!scheduled && !rule && !sendingOwn && ses.parent.isEmpty()) ses.archived = false;
+        used(ses, userSend, scheduled, rule);
         sessions.add(ses, sendingOwn ? Bubble.Kind.NOTE : Bubble.Kind.USER, text, hasFiles ? new ArrayList<>(files) : null);
         if (!sendingOwn) ses.said++; // (a message that starts its agent's run: a helper's turn, see Helpers; not a note or a member's message)
         if (!scheduled && !rule && !sendingOwn) SpeechPause.sent(app);
@@ -2480,11 +2507,13 @@ final class ChatHub {
     /**
      * Something the user says while the chat works (typed or dictated): shown in the chat now, passed to the
      * agent with its next phone action (see takeNotes), or sent as the next message if the task ends first.
+     * user: it is the user's own words (not Buddy's line to the chat), see counts.
      */
-    String addNote(Sessions.Session ses, String text) {
+    String addNote(Sessions.Session ses, String text, boolean user) {
         text = text == null ? "" : text.trim();
         if (text.isEmpty()) return null;
         if (!ses.running) return send(ses, text, null);
+        used(ses, user, false, false);
         ses.carriedOn = 0; // (the user's word, while it works: its leader may carry on by itself again)
         // writing to the agent while paused in the browser's live view: the user is done there
         BuddyService svc = BuddyService.get();
