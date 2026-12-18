@@ -128,14 +128,18 @@ With **Audio device** (Settings → Voice) on Auto, the spoken reply goes to the
 
 With **Enable OpenClaw** on, every “Hi Memo” request goes to Buddy in place of Memo AI. This uses the MemoMind app on the same phone as Buddy (GitHub version). You can leave the separate glasses plugin above off.
 
-1. Ask a Buddy agent to run `buddy_settings glasses/key new` and approve the card. Buddy copies a new key to your phone’s clipboard. Keep it private. Anyone with the key on this phone can send requests to the **Glasses** chat.
+1. Ask a Buddy agent to run `buddy_settings glasses/key new` and approve the card. Buddy copies a new key to your phone’s clipboard. Keep it private. Anyone with the key on this phone can write to the chat you used last, with its history, tools and approval setting, also **Bypass**. A key made before this version now reaches that chat too (`buddy_settings glasses_chat glasses` limits it to the **Glasses** chat again).
 2. In MemoMind, open **Settings → Memo Lab → OpenClaw Config**. Paste the copied key into both **Access Token** and **Access Token (SSE)** before copying anything else.
 3. Set **Gateway WS URL** to `ws://127.0.0.1:8765` and **SSE Chat URL** to `http://127.0.0.1:8765/v1/chat/completions`. Turn on **Auto Connect**, tap **Test Connection**, then turn on **Enable OpenClaw**. Leave **Custom LLM** off.
-4. Say “Hi Memo, what time is it?” The first request creates the **Glasses** chat in Buddy. Follow-ups use the same chat. For shorter spoken replies, tell that chat once to keep answers brief.
+4. Say “Hi Memo, what time is it?” For shorter spoken replies, tell the chat that answers once to keep answers brief.
 
-Check the **Linux tools** chip in **Glasses** before asking Buddy to run commands, including lights and home scenes. Turn it on if needed. Buddy uses that chat’s tools and approval settings. With **Bypass**, many spoken requests can run without a card. Sensitive steps such as secrets and payments still need approval. Answer cards on the phone. Unlock it for actions that tap in apps.
+**Which chat answers.** A question goes to the chat you wrote in last, whichever agent it runs on. While that chat is busy (working, its team working, a request waiting for a free agent, a rule’s or scheduled run), the **Glasses** chat answers instead, and Buddy creates it if there is none. A helper’s or team member’s chat, an archived or incognito chat and a notification rule’s own chats are never chosen, and Hi Memo questions don’t count as writing in a chat. To always use **Glasses**, ask an agent for `buddy_settings glasses_chat glasses` (`last_used` switches back); the change asks on a card, also in a Bypass chat. If Hi Memo keeps saying that the Glasses chat is busy, write something in that chat once.
 
-If a request takes over 20 seconds, Buddy also notifies you on the phone when it finishes. After two minutes Buddy ends the glasses reply and keeps working. You can find the answer in **Glasses**.
+**Speed.** On Claude Code a question starts without your MCP servers (Composio, Tasker and so on), so short answers come sooner. When a question needs one, the agent loads them and carries on by itself, which takes a few seconds longer. If a background job is still running in that chat, they load when it ends.
+
+Commands, including lights and home scenes, need the **Linux tools** chip on in the chat that answers. Buddy uses that chat’s tools and approval settings. With **Bypass**, many spoken requests can run without a card. Sensitive steps such as secrets and payments still need approval. Answer cards on the phone. Unlock it for actions that tap in apps.
+
+If a request takes over 20 seconds, Buddy also notifies you on the phone when it finishes. After two minutes Buddy ends the glasses reply and keeps working. You can find the answer in the chat that took the question.
 
 Turn off **Enable OpenClaw** to go back to Memo AI. To disable access in Buddy too, ask the agent to run `buddy_settings glasses/key ""` and approve removal. Making a new key disconnects the old one, so paste the replacement into both token fields.
 
