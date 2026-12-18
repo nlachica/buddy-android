@@ -33,7 +33,8 @@ speech streamed to the watch. So:
 - `WatchVoice.speak(c, clean, quiet, phoneVoice)` picks the item's two flags through a new pure helper next to `quiet()`:
   `voices(boolean phoneVoice, boolean chatgpt, boolean eleven)` -> `{chatgpt, own}`; `{false, false}` when `phoneVoice`,
   else today's `{chatgpt, chatgpt || eleven}`. The helper exists so CI can prove both halves (glasses use the phone
-  engine; everything else is derived as before).
+  engine; everything else is derived as before). `WatchVoice.speak` is the only place that builds a queue item from
+  settings, so the cloud voices cannot be reached from a phone-voice reading.
 
 Routing is untouched: the same queue, `AudioRoute.use`, the glasses wait and `Voice.routed` as for any phone-voice
 reading today, so 047/048's rules still hold.
@@ -46,9 +47,15 @@ after an update, when the app has just restarted). New `Voice.warm(Context)` (ma
 Only a never-started engine is touched, so a reading in progress is never cut; a stale engine is replaced at reply time
 as today. A pinned engine that fails falls back to the default through the existing `initPhoneTts` path.
 
-**Speak what is shown.** `GlassesLink` cuts the shown text at 3000 characters but speaks the full reply. Android's
-engines refuse more than 4000 characters (`TextToSpeech.getMaxSpeechInputLength()`), and `submitRouted` ends such a
-reading silently. So the glasses speak the same cut string they show. (Other read-aloud paths are not changed.)
+**Speak the whole reply; split only what the engine refuses.** The 3000-character cut in `GlassesLink` is for the
+display and stays as it is; the glasses speak the full cleaned text (brief: "speak the full reply"). Android's engines
+refuse a request longer than `TextToSpeech.getMaxSpeechInputLength()` (4000), and `submitRouted` then ends the reading
+silently. So for a phone-voice reading `WatchVoice.speak` queues `chunks(clean, TextToSpeech.getMaxSpeechInputLength())`
+in order, each part its own reading (the queue is FIFO; `stop()` clears the rest). `WatchVoice.chunks(String text, int
+max)` is pure: text of at most `max` characters comes back as one part, untouched; longer text is cut after the last
+whitespace within `max`, or, with no whitespace, at `max`, one character earlier if that would separate a surrogate
+pair. The parts joined are the text. `max` is a parameter because the Android call returns 0 in a JVM test. Readings
+that are not phone-voice are queued whole, as today.
 
 **Two log lines, no text in them,** so the done-when can be measured on the phone from logcat timestamps:
 - `BuddyGlasses`: `"speak"` in `GlassesLink` where the reply is handed to `Voice.speak`.
@@ -71,14 +78,15 @@ Alternatives considered:
 
 1. **Phone-voice flag.** `Voice.java`: `speak(c, text)` delegates to `speak(c, text, false)`; the new overload carries the
    flag through the repost and into the queue condition, and passes it to `WatchVoice.speak`. `WatchVoice.java`:
-   `speak(c, clean, quiet, phoneVoice)` and the pure `voices(...)` helper. Tests in `ReadQueueTest.java` (see Test plan).
-2. **Glasses use it.** `GlassesLink.java` (`Turn.onMessage`): one cut string for `reply.text` and
-   `Voice.speak(app, cut, true)`, plus the `"speak"` log line. `deliver`: `Voice.warm(app)` after `turn.listen(hub)`.
+   `speak(c, clean, quiet, phoneVoice)`, the pure `voices(...)` and `chunks(...)` helpers, and the loop that queues the
+   parts of a phone-voice reading. Tests in `ReadQueueTest.java` (see Test plan).
+2. **Glasses use it.** `GlassesLink.java` (`Turn.onMessage`): `Voice.speak(app, words, true)` (the `reply.text` line is
+   not touched), plus the `"speak"` log line. `deliver`: `Voice.warm(app)` after `turn.listen(hub)`.
    `Voice.java`: `warm(Context)`, and the `"voice start"` log line in `TAPS.onStart`.
-3. **Docs.** `docs/GUIDE.md`, Hi Memo section: one sentence, "Hi Memo replies are read by the phone's own voice
-   (Settings → Voice → phone speech engine), so they start at once; the voice picked for read aloud is for everything
-   else." Add the same fact to the `voice_output` description where the settings are described for agents, if that
-   text names what the setting covers (Coder: `grep -rn voice_output docs app/src/main/assets`; skip if nothing says it).
+3. **Docs.** `docs/GUIDE.md`, "Hi Memo on MemoMind glasses", after the **Speed** paragraph: "Hi Memo replies are read by
+   the phone's text-to-speech engine, whatever **Voice output** is set to; that setting is for every other read-aloud.
+   To pick the engine, ask an agent for `buddy_settings phone_speech_engine` (the **Text-to-speech engine** row in
+   Settings → Voice shows only with Voice output on Phone)." No claim about how fast it starts.
 
 ## Test plan
 
@@ -87,7 +95,8 @@ assembleFdroidRelease :wear:assembleRelease :wear:testDebugUnitTest` in `.github
 
 | Done-when | Proof |
 |---|---|
-| On the phone engine | `ReadQueueTest`: `voices(true, true, true)`, `voices(true, true, false)`, `voices(true, false, true)` are all `{false, false}`. New queue test "a glasses reply waits for a cloud reading, then the phone's voice reads it": `watchWins=false`; `q.speak("a", true, true)` logs `here a`; `phoneBusy=true`; `q.speak("g", false, false, true)` adds nothing; `phoneBusy=false`, `runWait()` -> `[here a, phone g]`, and no `here g` or `chatgpt g` ever. Existing `thePhoneVoiceIsStillTheDefaultOnThePhone` and `quietReadingsWaitForTheGlassesInOrder` stay green. |
+| On the phone engine | `ReadQueueTest`: `voices(true, true, true)`, `voices(true, true, false)`, `voices(true, false, true)` are all `{false, false}`. New queue test "a glasses reply waits for a cloud reading, then the phone's voice reads it", fed by the production selection, not by literals: `boolean[] v = WatchVoice.voices(true, true, true)`; `watchWins=false`; `q.speak("a", true, true)` logs `here a`; `phoneBusy=true`; `q.speak("g", v[0], v[1], true)` adds nothing; `phoneBusy=false`, `runWait()` -> `[here a, phone g]`, and no `here g` or `chatgpt g` ever. Call sites (verifier): `git grep -n "Voice.speak(" app/src/main` has `true` only in `GlassesLink`; `git grep -n "WatchVoice.speak(" app/src` has one caller, `Voice.speak`, passing the flag on. Existing `thePhoneVoiceIsStillTheDefaultOnThePhone` and `quietReadingsWaitForTheGlassesInOrder` stay green. |
+| The full reply is spoken | `ReadQueueTest`, `WatchVoice.chunks`: 3,500 characters with `max` 4000 -> one part, equal to the text; 9,000 characters of words -> every part at most 4000, none cut inside a word, joined equal to the text; 4,001 characters without whitespace and a surrogate pair at 3999/4000 -> no part ends in a high surrogate, joined equal to the text. Queue: the parts of the 9,000-character text, each `q.speak(part, false, false, true)`, are logged as `phone <part>` in order, the next only after the previous one's done. `git diff main -- app/src/main/java/app/buddy/assistant/GlassesLink.java` leaves the `reply.text(...)` line alone. |
 | Other paths unchanged | `voices(false, c, e)` equals `{c, c || e}` for all four combinations. `git grep -n "Voice.speak(" app/src/main` shows `true` only in `GlassesLink`. The whole existing unit suite passes unchanged. |
 | Routed to the glasses as today | No routing code changes; `GlassesAudioTest`, `ReadQueueTest`, `GlassesLinkTest` pass unchanged. Device check below. |
 | Starts within ~0.5 s of the text | Device check below (needs Nicholas and the released app). |
@@ -95,9 +104,10 @@ assembleFdroidRelease :wear:assembleRelease :wear:testDebugUnitTest` in `.github
 
 **Device check, pending for `verify.md`** (`VERDICT: PARTIAL` until done; not a gate for the unattended run): on the
 released build, with `voice_output = chatgpt` and the glasses on, Nicholas asks "Hi Memo, what time is it?" twice (the
-second run is the warm case). Then `logcat -d -v time -s BuddyGlasses BuddyAudio`: `voice start` at most about 0.5 s
-after `speak`; no ChatGPT voice request after it; he confirms the voice came from the glasses and that a normal chat's
-read-aloud still uses the ChatGPT voice. If `glasses active after N ms` sits between the two lines and the gap is over
+second run is the warm case). The log is for timing only: `logcat -d -v time -s BuddyGlasses BuddyAudio` shows `voice
+start` at most about 0.5 s after `speak`. By ear he confirms the reply was in the phone's voice, not ChatGPT's, that it
+came from the glasses, and that a normal chat's read-aloud still uses the ChatGPT voice. (That no cloud request is made
+is proven in CI, row 1; the log does not show it.) If `glasses active after N ms` sits between the two lines and the gap is over
 0.5 s, the switch is the remaining cost: record N and propose the follow-up from Design.
 
 Run-time fallbacks already in the path, no new ones needed: a pinned engine that fails drops to Android's default
@@ -113,7 +123,8 @@ the reading and the reply is still shown on the glasses.
 - Language detection runs before each utterance (`withLanguage`); its first use in a process may be slow. Unmeasured.
 - The glasses and the phone's other read-aloud now have different voices when `voice_output` is a cloud voice. That is
   what Nicholas chose on the question card.
-- A reply over 3000 characters is now spoken cut, as shown. Before, the ChatGPT voice got the full text.
+- A reply over 4000 characters is read in parts, with a short break where the parts meet (at a space, not always at a
+  sentence end). Rare for a spoken answer; a sentence-aware cut is not worth the code now.
 
 ## Open questions
 

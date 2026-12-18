@@ -39,3 +39,19 @@
 - Choice: the cut string, because Android's engines refuse more than 4000 characters and such a reading ends silently,
   which the ChatGPT voice did not do. Other read-aloud paths are untouched.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-17 - The glasses speak the full reply; only a reading over the engine's limit is split (replaces the entry above)
+- Options: speak the 3000-character display cut; speak the full text and let one over 4000 characters end silently;
+  speak the full text, split into ordered parts within `TextToSpeech.getMaxSpeechInputLength()`.
+- Choice: the split, because the brief asks for the full reply and the cut dropped the end of a 3,500-character answer
+  that fits in one request (plan review round 1, F1). A pure `WatchVoice.chunks(text, max)` cuts at whitespace and never
+  inside a surrogate pair; the parts are queued in order. Only phone-voice (glasses) readings are split; the display
+  cut and the other read-aloud paths stay as they are.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F1
+
+## 2026-12-17 - The cloud bypass is proven in CI, the device check only times and listens
+- Options: read it off logcat on the phone; prove it in the queue test from the production voice selection.
+- Choice: CI, because the ChatGPT voice's requests carry neither log tag and a failed cloud attempt also ends in a phone
+  voice start (plan review round 1, F2). The queue test is fed `WatchVoice.voices(true, ...)`, and the two call sites
+  are grepped.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F2
