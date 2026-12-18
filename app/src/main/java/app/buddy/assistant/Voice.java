@@ -709,10 +709,15 @@ final class Voice {
     // ------------------------------------------------------------- speaking
 
     static void speak(Context c, String text) {
+        speak(c, text, false);
+    }
+
+    /** phoneVoice: read by the phone's engine whatever voice_output says (050: the glasses, to start at once). */
+    static void speak(Context c, String text, boolean phoneVoice) {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             // (a reply on a chat's worker thread: whether Buddy listens is known on the main thread)
             final Context app = c.getApplicationContext();
-            ends.post(() -> speak(app, text));
+            ends.post(() -> speak(app, text, phoneVoice));
             return;
         }
         // never over the user's voice (issue #149): the microphone would hear it, and the user is talking. What comes
@@ -725,7 +730,9 @@ final class Voice {
         // github build: every reading goes through ReadQueue, which decides watch or phone when it starts (016).
         // 047: so does one that waits for the glasses to become the active headset, and any that follows it (order)
         boolean link = WatchVoice.link() != null;
-        if (AudioRoute.waiting(c) || link || WatchVoice.active()) WatchVoice.speak(c, clean, WatchVoice.quiet(link, Prefs.audioDevice(c)));
+        // 050: a phone-voice reading too: the queue reads it with the phone's engine and keeps it from talking over another
+        if (phoneVoice || AudioRoute.waiting(c) || link || WatchVoice.active())
+            WatchVoice.speak(c, clean, WatchVoice.quiet(link, Prefs.audioDevice(c)), phoneVoice);
         else here(c, clean);
     }
 

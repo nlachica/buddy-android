@@ -4,8 +4,11 @@ import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.speech.tts.TextToSpeech;
 import android.util.Log;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -88,10 +91,36 @@ final class WatchVoice {
     }
 
     /** quiet: Watch isn't the user's pick, so it is Auto's step (016): no notice when the watch can't play it. */
-    static void speak(Context c, String clean, boolean quiet) {
+    static void speak(Context c, String clean, boolean quiet, boolean phoneVoice) {
         if (queue == null) queue = new ReadQueue(new Phone(c.getApplicationContext()));
-        boolean chatgpt = Voice.chatgptVoice(c);
-        queue.speak(clean, chatgpt, chatgpt || Voice.elevenVoice(c), quiet);
+        boolean[] v = voices(phoneVoice, Voice.chatgptVoice(c), Voice.elevenVoice(c));
+        // the phone's engine refuses a longer request and the reading would end silently: read it in parts
+        if (phoneVoice) for (String part : chunks(clean, TextToSpeech.getMaxSpeechInputLength())) queue.speak(part, v[0], v[1], quiet);
+        else queue.speak(clean, v[0], v[1], quiet);
+    }
+
+    /** A queue item's {chatgpt, own} (see ReadQueue): neither for a phone-voice reading, else the picked voice's. */
+    static boolean[] voices(boolean phoneVoice, boolean chatgpt, boolean eleven) {
+        if (phoneVoice) return new boolean[]{false, false};
+        return new boolean[]{chatgpt, chatgpt || eleven};
+    }
+
+    /** text in parts of at most max characters that join back to it, cut after whitespace where there is some. */
+    static List<String> chunks(String text, int max) {
+        List<String> out = new ArrayList<>();
+        int from = 0;
+        while (text.length() - from > max) {
+            int end = from + max;
+            while (end > from && !Character.isWhitespace(text.charAt(end - 1))) end--;
+            if (end == from) { // one long word: cut at max, but not inside a surrogate pair
+                end = from + max;
+                if (Character.isHighSurrogate(text.charAt(end - 1))) end--;
+            }
+            out.add(text.substring(from, end));
+            from = end;
+        }
+        out.add(text.substring(from));
+        return out;
     }
 
     /** Watch isn't the user's pick, or this build has no link (a saved "watch" without one is Auto's fallback): no notice, no watch lookup. */
