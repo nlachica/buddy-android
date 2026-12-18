@@ -36,6 +36,15 @@ final class Prefs {
         sp(c).edit().putString("glasses_chat", id).apply();
     }
 
+    /** 049: which chat answers Hi Memo, "last_used" or "glasses" (glasses_chat above is that chat's id). */
+    static String glassesTarget(Context c) {
+        return sp(c).getString("glasses_target", "last_used");
+    }
+
+    static void setGlassesTarget(Context c, String v) {
+        sp(c).edit().putString("glasses_target", v).apply();
+    }
+
     /** Shared secret for the local MCP server; generated once per install. */
     static synchronized String token(Context c) {
         String t = sp(c).getString("token", null);

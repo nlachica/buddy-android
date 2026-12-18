@@ -671,6 +671,18 @@ public class SettingsCoverageTest {
     }
 
     @Test
+    public void theHiMemoChatSettingDefaultsToTheLastUsedChatAndKeepsItsCard() throws Exception {
+        SettingsTool.Setting s = of(SettingsTool.added(FakePrefs.context(), () -> true, e -> { }), "glasses_chat");
+        assertEquals("last_used", s.get());
+        assertTrue(edit(s, "glasses", DENY).startsWith("Not changed."));
+        assertEquals("last_used", s.get());
+        assertEquals("Changed glasses_chat: last_used → glasses", edit(s, "glasses", APPROVE));
+        assertEquals("glasses", s.get());
+        refused(s, "newest");
+        assertTrue("it decides what a Hi Memo key holder reaches", SettingsTool.keepsCard("glasses_chat", false));
+    }
+
+    @Test
     public void thePickersListTwoNineZerosAgents() {
         assertTrue(named("default_agent").allowed().endsWith("copilot, pi, vibe, muse"));
         assertTrue(named("live_agent").allowed().endsWith("grok, copilot, pi"));

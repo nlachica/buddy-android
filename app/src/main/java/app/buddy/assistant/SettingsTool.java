@@ -525,6 +525,14 @@ final class SettingsTool {
                 .ready(needsPairing));
         l.add(flag("other_devices", () -> WebDevices.on(c), on -> WebDevices.setOn(c, on), after));
         l.add(flag("glasses", () -> Glasses.on(c), on -> Glasses.setOn(c, on), after)); // 039: the MemoMind glasses' plugin
+        l.add(new Scalar("glasses_chat", () -> Prefs.glassesTarget(c), v -> Prefs.setGlassesTarget(c, v), "", "last_used",
+                "glasses") {
+            @Override
+            String allowed() {
+                return super.allowed() + "; which chat answers a Hi Memo question: last_used is the chat the user wrote in "
+                        + "last (the Glasses chat while that one is busy), glasses is always the Glasses chat";
+            }
+        });
         l.add(flag("web_screens", () -> Prefs.webScreens(c), on -> Prefs.setWebScreens(c, on), after).ready(v -> {
             if (v.equals("on") && !WebDevices.on(c)) throw new IllegalArgumentException("web_screens needs other_devices on");
         }));
@@ -701,7 +709,8 @@ final class SettingsTool {
             @Override
             String[] card(String snapshot, String value) {
                 return new String[]{view(snapshot), value.isEmpty() ? "remove the key and turn off Hi Memo in Buddy"
-                        : "make a new key for the Glasses chat and copy it to the phone clipboard"};
+                        : "make a new Hi Memo key and copy it to the phone clipboard: whoever has it can write to the chat you "
+                                + "used last (or the Glasses chat), with its history, tools and approvals setting, also Bypass"};
             }
 
             @Override
@@ -2145,7 +2154,7 @@ final class SettingsTool {
                 || name.startsWith("tool/") || name.equals("sms_codes")
                 || name.equals("phone_commands_ask") || name.matches("chat/[^/]+/shell_ask")
                 // 2.9.0: what lets someone else in, or takes a guard away
-                || name.matches("other_devices|glasses|web_screens|quiet_install|rule_files|assist_unlocked_only");
+                || name.matches("other_devices|glasses|glasses_chat|web_screens|quiet_install|rule_files|assist_unlocked_only");
     }
 
     private static String unknown(String name) {
