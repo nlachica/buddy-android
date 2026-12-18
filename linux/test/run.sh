@@ -255,10 +255,12 @@ think() { jq -cn --arg t "$1" '{type:"assistant",message:{content:[{type:"thinki
 res() { echo '{"type":"result","subtype":"'${1:-success}'","result":"ok"}'; }
 rd() { IFS= read -r L || exit 0
   while [[ $L == '{"type":"control_request"'* ]]; do echo "$L" >>"$d/ctl"
-    echo '{"type":"control_response","response":{"subtype":"success"}}'; IFS= read -r L || exit 0; done
+    echo "${CTL:-$ok}"; IFS= read -r L || exit 0; done
   U=$(jq -r .uuid <<<"$L"); jq -r .message.content <<<"$L" >>"$d/msg"
-  echo '{"type":"command_lifecycle","command_uuid":"'$U'","state":"started"}'; st running; }
+  [ -n "${LEGACY:-}" ] || { echo '{"type":"command_lifecycle","command_uuid":"'$U'","state":"started"}'; st running; }; }
 done_() { echo '{"type":"command_lifecycle","command_uuid":"'$U'","state":"completed"}'; st idle; }
+# Claude Code's answer to mcp_set_servers, as 2.1.352 gives it
+ok='{"type":"control_response","response":{"subtype":"success","request_id":"buddy-servers","response":{"errors":{}}}}'
 tasks() { echo '{"type":"system","subtype":"background_tasks_changed","tasks":'"$1"'}'; }
 echo '{"type":"system","session_id":"abc"}'
 rd
@@ -331,6 +333,23 @@ is load-error "$(loaded)/$(grep -c error_during_execution "$H/events-q")" /1
 export LAUNCH='txt BUDDY_LOAD_SERVERS; res; done_; rd; txt BUDDY_LOAD_SERVERS; res; done_'
 quick q9
 is load-once "$(loaded | wc -l | tr -d ' ')/$(said)" 1/BUDDY_LOAD_SERVERS
+# the servers are only called loaded when Claude Code says so: a refused request, or a server that didn't connect
+export LAUNCH='txt BUDDY_LOAD_SERVERS; res; done_; rd; txt done; res; done_'
+CTL='{"type":"control_response","response":{"subtype":"error","request_id":"buddy-servers","error":"nope"}}' quick q9a
+is load-refused "$(tail -1 "$H/msg" | grep -c 'could not be loaded: all of them\.')/$(said)/$(grep -cE 'nope|control_' "$H/events-q")" 1/done/0
+CTL='{"type":"control_response","response":{"subtype":"success","request_id":"buddy-servers","response":{"errors":{"tasker":"ECONNREFUSED"}}}}' quick q9b
+is load-part "$(tail -1 "$H/msg" | grep -c 'could not be loaded: tasker\.')/$(said)" 1/done
+# a Claude Code without the state events has its input closed at its first result: once more, with all the servers,
+# and the word is in neither its reply nor its result
+export LAUNCH='if [ $n = 1 ]; then txt BUDDY_LOAD_SERVERS; echo "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"BUDDY_LOAD_SERVERS\"}"
+  else txt done; res; fi'
+LEGACY=1 quick q9c
+is load-legacy "$(launches)/$(said)/$(results)/$(grep -c BUDDY_LOAD_SERVERS "$H/events-q")" 2/done/1/0
+is load-legacy-servers "$(mcp_of)/$(grep -c -- '^--resume$' "$H/args")" composio,phone,tasker/1
+is load-legacy-message "$(tail -1 "$H/msg")" '(From Buddy) The servers are loaded now. Answer the message you asked for them for.'
+export LAUNCH='txt BUDDY_LOAD_SERVERS; res; exit 1'
+LEGACY=1 quick q9d
+is load-legacy-failed "$(launches)" 1
 
 # a later question reaches the same process, still up for a background job: its request counts too, and it is answered
 # while the job still runs

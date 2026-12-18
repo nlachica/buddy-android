@@ -881,7 +881,9 @@ $L1TEXT"
 # after its turn ended while a background job keeps it alive. The input is closed, and Claude Code exits, only when it
 # says nothing is pending: idle, no job listed, and every line written to it reported completed. $S/in.sent lists the
 # uuids written, $S/in.done the completed ones. The lock $S/in.lock makes a close and a `say` exclusive.
-fifo_reset() { rm -f "$S/in" "$S/in.sent" "$S/in.done" "$S/in.lock"; }
+# ($S/more: a quick run asked for its servers and could not be given them while running, see stream_claude)
+fifo_reset() { rm -f "$S/in" "$S/in.sent" "$S/in.done" "$S/in.lock" "$S/more"; }
+SERVERS_LOADED="(From Buddy) The servers are loaded now. Answer the message you asked for them for."
 # Its thinking blocks go on as they are (the chat shows them folded). Of the pieces each message comes in
 # (stream_event), only the thinking's go on, so a thinking step grows live; the rest comes again whole in its message,
 # and is dropped here without jq (an answer comes in hundreds of pieces), as are its counts of thinking tokens, which
@@ -889,7 +891,7 @@ fifo_reset() { rm -f "$S/in" "$S/in.sent" "$S/in.done" "$S/in.lock"; }
 # is a piece is taken as one too.)
 stream_claude() {
   trap '' PIPE
-  local line type sub state ntask cu sid say u idle=0 bg=0 st=0 cl=0 gated=0 open=0 skip=0 held=0 hide=0
+  local line type sub state ntask cu sid say u load= msg idle=0 bg=0 st=0 cl=0 gated=0 open=0 skip=0 held=0 hide=0
   if [ -p "$S/in" ]; then
     : > "$S/in.sent"; : > "$S/in.done"
     exec 3>"$S/in"; open=1
@@ -906,15 +908,15 @@ stream_claude() {
     fi
     exec 9>&-
   }
-  # a quick run's servers, and the message that carries on; pending in in.sent, so the input stays open for its turn
+  # a quick run's servers. The message that carries on waits for Claude Code's answer (see control_response); its uuid
+  # ($load) is pending in in.sent from now, so the input stays open meanwhile
   load_servers() {
-    u=$(cat /proc/sys/kernel/random/uuid)
+    load=$(cat /proc/sys/kernel/random/uuid)
     exec 9>"$S/in.lock"
     timeout 5 flock 9 || { exec 9>&-; return 1; }
-    { jq -cn --argjson x "$(claude_servers)" \
-        '{type:"control_request",request_id:"buddy-servers",request:{subtype:"mcp_set_servers",servers:$x}}'
-      user_line "(From Buddy) The servers are loaded now. Answer the message you asked for them for." "$u"; } >&3 2>/dev/null
-    echo "$u" >> "$S/in.sent"
+    jq -cn --argjson x "$(claude_servers)" \
+      '{type:"control_request",request_id:"buddy-servers",request:{subtype:"mcp_set_servers",servers:$x}}' >&3 2>/dev/null
+    echo "$load" >> "$S/in.sent"
     exec 9>&-
     QUICK=0 # (once)
   }
@@ -938,11 +940,22 @@ stream_claude() {
          | any(.message.content[]?; .type == "tool_use") as $tool
          | if $t == "BUDDY_LOAD_SERVERS" and ($tool | not) then "word" elif $t != "" or $tool then "other" else "" end
        elif .type == "result" and .subtype == "success" and .is_error != true then "ok"
+       # the answer to load_servers: what did not load (a server that fails to connect still counts as "success")
+       elif .type == "control_response" and .response.request_id == "buddy-servers" then
+         (if .response.subtype != "success" then "all of them"
+          else (.response.response.errors // {} | keys | join(", ")) end) as $f
+         | if $f == "" then "loaded" else "failed: " + $f end
        else "" end)] | join("|")' 2>/dev/null)
     case "$type/$sub" in
       system/session_state_changed) st=1; skip=1; [ "$state" = idle ] && idle=1 || idle=0 ;;
       command_lifecycle/*) cl=1; skip=1; [ "$state" = completed ] && echo "$cu" >> "$S/in.done" ;;
-      control_response/*) skip=1 ;; # (the answer to load_servers)
+      control_response/*) skip=1
+        if [ -n "$load" ] && [ -n "$say" ]; then
+          msg=$SERVERS_LOADED
+          [ "$say" = loaded ] || msg="(From Buddy) These MCP servers could not be loaded: ${say#failed: }. Answer the message you asked for them for, and say plainly what you could not do."
+          { timeout 5 flock 9; user_line "$msg" "$load" >&3; } 9>"$S/in.lock" 2>/dev/null
+          load=
+        fi ;;
       system/task_notification) idle=0 ;;
       system/background_tasks_changed) idle=0; bg=$ntask ;;
       result/*) # a Claude Code without the state events: close now, as before
@@ -950,13 +963,19 @@ stream_claude() {
     esac
     # A quick run, on whichever turn its agent asks (a later message reaches this same process): the reply that only asks
     # for the servers stays out of the chat, and so does the successful result after it. The servers are then loaded into
-    # the running process, so a background job it waits for goes on.
+    # the running process, so a background job it waits for goes on. A Claude Code without the state events has had its
+    # input closed by now: $S/more has it started once more, with all of them.
     hide=0
     if [ "$QUICK" = 1 ]; then
       case "$type/$say" in
         assistant/word) held=1; hide=1 ;;
         assistant/other) held=0 ;;
-        result/ok) [ "$held" = 1 ] && [ "$open" = 1 ] && load_servers && hide=1; held=0 ;;
+        result/ok)
+          if [ "$held" = 1 ]; then
+            hide=1
+            { [ "$open" = 1 ] && load_servers; } || { : > "$S/more"; QUICK=0; }
+          fi
+          held=0 ;;
         result/*) held=0 ;;
       esac
     fi
@@ -2289,6 +2308,12 @@ tools (call_mcp_tool, ServerName \"phone\") and finish the user's request."
     status=${PIPESTATUS[0]}
     if [ "$status" -ne 0 ] && grep -q -i 'no conversation found' "$S/last-error.log" 2>/dev/null; then
       rm -f "$S/claude-session"   # old session is gone; retry as a new conversation
+      fifo_reset; mkfifo "$S/in"
+      ended run_claude <"$S/in" | stream_claude
+      status=${PIPESTATUS[0]}
+    fi
+    if [ "$status" -eq 0 ] && [ -f "$S/more" ]; then
+      QUICK=0 MSG=$SERVERS_LOADED
       fifo_reset; mkfifo "$S/in"
       ended run_claude <"$S/in" | stream_claude
       status=${PIPESTATUS[0]}
