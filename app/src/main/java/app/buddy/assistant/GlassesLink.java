@@ -524,12 +524,17 @@ final class GlassesLink {
         return ses.autoWaitAt != 0 || outside(ses) || !ses.running && live;
     }
 
+    /** Is msg part of the answer to the question? Not what a team member says to the user's own message to it. */
+    static boolean forGlasses(Sessions.Msg msg) {
+        return !msg.direct && (msg.kind == Bubble.Kind.BUDDY || msg.kind == Bubble.Kind.ERROR);
+    }
+
     /**
      * Has something else taken the chat a Hi Memo turn listens to? A rule's or scheduled run, or (msg) a message the
-     * user typed that starts a turn of its own. A note to a working agent doesn't.
+     * user typed that starts a turn of its own, in an idle chat or a live one. A note to a working agent doesn't.
      */
     static boolean taken(Sessions.Session ses, Sessions.Msg msg) {
-        return outside(ses) || msg.kind == Bubble.Kind.USER && ChatHub.liveInput(ses);
+        return outside(ses) || msg.kind == Bubble.Kind.USER && (!ses.running || ChatHub.liveInput(ses));
     }
 
     static GlassesLink phone() {
@@ -620,7 +625,7 @@ final class GlassesLink {
                     checkEnd(true);
                     return;
                 }
-                if (handed || (msg.kind != Bubble.Kind.BUDDY && msg.kind != Bubble.Kind.ERROR)) return;
+                if (handed || !forGlasses(msg)) return;
                 String words = Voice.spoken(app, msg.text.isEmpty() ? msg.label() : msg.text);
                 if (words.isEmpty()) return;
                 reply.text(words.length() > 3000 ? words.substring(0, 3000) + "…" : words);

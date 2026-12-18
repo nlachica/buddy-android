@@ -165,4 +165,24 @@ public class GlassesTargetTest {
         assertTrue(GlassesLink.taken(s, typed));
         assertFalse(GlassesLink.taken(s, new Sessions.Msg(Bubble.Kind.BUDDY, "the job is done")));
     }
+
+    @Test
+    public void aMessageTypedAfterTheRunEndedButBeforeTheEndCheckEndsTheGlassesReply() {
+        Sessions.Session s = chat("ended", 1); // buddy_done: idle, the end check is still posted
+        Sessions.Msg typed = new Sessions.Msg(Bubble.Kind.USER, "and another thing");
+        assertTrue(GlassesLink.taken(s, typed)); // ChatHub adds the message before the new run starts
+    }
+
+    @Test
+    public void aMembersDirectReplyIsNotTheAnswerTheLeadersIs() {
+        Sessions.Msg member = new Sessions.Msg(Bubble.Kind.BUDDY, "what you asked me"); // arrives first
+        member.direct = true;
+        Sessions.Msg failed = new Sessions.Msg(Bubble.Kind.ERROR, "no credit");
+        failed.direct = true;
+        assertFalse(GlassesLink.forGlasses(member));
+        assertFalse(GlassesLink.forGlasses(failed));
+        assertFalse(GlassesLink.forGlasses(new Sessions.Msg(Bubble.Kind.USER, "typed")));
+        assertTrue(GlassesLink.forGlasses(new Sessions.Msg(Bubble.Kind.BUDDY, "It's 3 PM.")));
+        assertTrue(GlassesLink.forGlasses(new Sessions.Msg(Bubble.Kind.ERROR, "the leader failed")));
+    }
 }
