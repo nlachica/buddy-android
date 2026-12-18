@@ -48,3 +48,28 @@ Reviewed `main...a3eb9b0f`, separating the already released 048 changes at `orig
 Local checks passed with Java 17. The helper suite passed all 191 fixtures and runs, the sync script passed all 33 checks, and all 19 glasses plugin tests passed. The Android stub harness passed 567 tests with two wake-word suites excluded. The APK build, on-phone routing, real relay call and before/after startup measurements in `verify.md` remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 2)
+
+F1: fixed in 1b008a90 - when the input is already closed (a Claude Code without the state events), neither the word
+nor its result is posted, and the run starts Claude Code once more on the same conversation with all the servers
+(`$S/more`, which `fifo_reset` removes). Tested with the word in both the reply and the result: two launches, one
+answer. A first launch that then fails is not started again.
+
+F2: fixed in 1b008a90 - the "servers are loaded" message now waits for the `control_response` to `buddy-servers`, and
+the input stays open meanwhile. 2.1.352 answers `success` also when a server fails to connect, naming it in `errors`
+(checked here with an unreachable server), so both that and a refused request tell the agent which servers could not
+be loaded and to say what it couldn't do. A background job goes on; no control data reaches the chat.
+
+F3: not fixed, nothing in the repo to change - today `gh api .../actions/permissions` says Actions is enabled, the
+`Build` workflow is active, and a dispatch on this branch at 04870dd9 passed `helper-tests` and `apk` (run
+50189969397). That commit predates both rounds' fixes. The new commits are unpushed (the coder doesn't push), so "CI
+green" stays open until they are pushed and `Build` runs on them.
+
+F4: fixed in ef23e339 - `Helper.live` opens only a regular file and reads at most 16 bytes; a full buffer counts as no
+pid. Tested with a padded pid file and a named pipe.
+
+Tests: `linux/test/run.sh`, run in three parts side by side: 197 fixtures and runs, the one failure being
+`limits-test` (the default JVM can't start in this Linux); `tools/limits-test.sh` on Java 17 passes (73 limits, 25 auto
+checks). Java (javac with stubs, not Gradle; wake-word suites left out): 568 tests, 1 failure, `BypassTest` (stub
+library, fails without this change too). The APK build is CI-only.
