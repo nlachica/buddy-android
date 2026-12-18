@@ -137,8 +137,13 @@ final class Helper {
 
     /** pidFile: what buddy-run writes for a run. */
     static boolean live(File pidFile) {
+        // Linux can write anything here and this is the main thread: no pipe to wait on, no endless file to read
+        if (!pidFile.isFile()) return false;
         try (InputStream in = new java.io.FileInputStream(pidFile)) {
-            String pid = new String(readAll(in), java.nio.charset.StandardCharsets.UTF_8).trim();
+            byte[] b = new byte[16]; // a pid and its line end fit with room to spare
+            int n = in.read(b);
+            if (n <= 0 || n == b.length) return false;
+            String pid = new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8).trim();
             return pid.matches("[0-9]+") && new File("/proc/" + pid).exists();
         } catch (IOException e) {
             return false;

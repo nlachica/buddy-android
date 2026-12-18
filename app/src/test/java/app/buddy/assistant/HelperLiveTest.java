@@ -1,5 +1,6 @@
 package app.buddy.assistant;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -15,6 +16,17 @@ import org.junit.rules.TemporaryFolder;
 /** 049: is a chat's helper still there (Helper.live), from the pid file buddy-run writes. */
 public class HelperLiveTest {
     @Rule public TemporaryFolder tmp = new TemporaryFolder();
+
+    @Test(timeout = 5000)
+    public void aPipeOrAnOversizedFileIsNotRead() throws Exception {
+        String self = new File("/proc/self").getCanonicalFile().getName();
+        File pid = new File(tmp.getRoot(), "pid");
+        write(pid, self + "                \n");
+        assertFalse("too long for a pid", Helper.live(pid));
+        File pipe = new File(tmp.getRoot(), "pipe");
+        assertEquals(0, new ProcessBuilder("mkfifo", pipe.getPath()).start().waitFor());
+        assertFalse(Helper.live(pipe));
+    }
 
     @Test
     public void liveOnlyWhileThePidInTheFileIsAProcess() throws Exception {
