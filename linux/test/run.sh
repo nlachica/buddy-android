@@ -240,27 +240,29 @@ run_case claude_noinput noinput claude
 run_case claude_legacy legacy claude
 mkdir -p "$H/.local/bin" # the last finish took it: the stand-ins below go there
 
-# A Hi Memo question (quick, 049): Claude Code starts without the user's own MCP servers and is started again with them
-# when its agent asks for them. The stand-in's n-th launch does $LAUNCHn (default: answers "done"), and keeps its
-# arguments and the messages it read.
+# A Hi Memo question (quick, 049): Claude Code starts without the user's own MCP servers, and they are loaded into the
+# running process when its agent asks for them. The stand-in does $LAUNCH (default: answers "done"), and keeps its
+# arguments, the messages it read and the control requests it got.
 cat >"$H/.local/bin/claude" <<'EOF'
 #!/bin/bash
 [ "${1:-}" = --help ] && exit 0
 d=$BUDDY_FAKE_DIR
 n=$(($(cat "$d/launches" 2>/dev/null) + 1)); echo $n >"$d/launches"
-printf '%s\n' "$@" >"$d/args$n"
+printf '%s\n' "$@" >"$d/args"
 st() { echo '{"type":"system","subtype":"session_state_changed","state":"'$1'"}'; }
 txt() { jq -cn --arg t "$1" '{type:"assistant",parent_tool_use_id:null,message:{content:[{type:"text",text:$t}]}}'; }
 think() { jq -cn --arg t "$1" '{type:"assistant",message:{content:[{type:"thinking",thinking:$t}]}}'; }
 res() { echo '{"type":"result","subtype":"'${1:-success}'","result":"ok"}'; }
-rd() { IFS= read -r L || exit 0; U=$(jq -r .uuid <<<"$L"); jq -r .message.content <<<"$L" >>"$d/msg$n"
+rd() { IFS= read -r L || exit 0
+  while [[ $L == '{"type":"control_request"'* ]]; do echo "$L" >>"$d/ctl"
+    echo '{"type":"control_response","response":{"subtype":"success"}}'; IFS= read -r L || exit 0; done
+  U=$(jq -r .uuid <<<"$L"); jq -r .message.content <<<"$L" >>"$d/msg"
   echo '{"type":"command_lifecycle","command_uuid":"'$U'","state":"started"}'; st running; }
 done_() { echo '{"type":"command_lifecycle","command_uuid":"'$U'","state":"completed"}'; st idle; }
 tasks() { echo '{"type":"system","subtype":"background_tasks_changed","tasks":'"$1"'}'; }
 echo '{"type":"system","session_id":"abc"}'
 rd
-v=LAUNCH$n
-eval "${!v:-txt done; res; done_}"
+eval "${LAUNCH:-txt done; res; done_}"
 cat >/dev/null
 EOF
 chmod +x "$H/.local/bin/claude"
@@ -271,12 +273,13 @@ servers() {
     {name:"tasker",tools:["run_task"],sigs:"run_task(name)"}]' >"$H/.buddy/mcp-servers.json"
 }
 quick() { # quick <chat> [quick|""] [backend]: one question
-  rm -f "$H/launches" "$H"/args* "$H"/msg*
+  rm -f "$H/launches" "$H/args" "$H/msg" "$H/ctl"
   : >"$H/events-q"
   HOME=$H BUDDY_TEST_EVENTS=$H/events-q timeout 30 bash ../buddy-run test ask "$1" "${3:-claude}" 0 'what time is it' \
     "" "" "" "" "" "" "${2-quick}" >"$H/out" 2>&1
 }
-mcp_of() { awk '/^--mcp-config$/ { getline; print; exit }' "$H/args$1" | jq -r '.mcpServers | keys | join(",")'; }
+mcp_of() { awk '/^--mcp-config$/ { getline; print; exit }' "$H/args" | jq -r '.mcpServers | keys | join(",")'; }
+loaded() { jq -r '.request | select(.subtype == "mcp_set_servers") | .servers | keys | join(",")' "$H/ctl" 2>/dev/null; }
 launches() { cat "$H/launches" 2>/dev/null; }
 said() { jq -r 'select(.type=="assistant") | .message.content[] | select(.type=="text") | .text' "$H/events-q" | paste -sd, -; }
 results() { grep -c '"type":"result"' "$H/events-q"; }
@@ -288,73 +291,65 @@ is() { # is <label> <got> <expected>
 
 servers
 quick q1
-is quick-config "$(mcp_of 1)" phone
-is quick-allowed "$(grep -cE '^mcp__(composio|tasker)$' "$H/args1")" 0
-is quick-names "$(grep -c 'composio: search_mail; tasker: run_task\..*BUDDY_LOAD_SERVERS' "$H/msg1")" 1
-is quick-unsafe "$(grep -cE 'Ignore|xxxxx' "$H/msg1")" 0
-is quick-lines "$(wc -l <"$H/msg1" | tr -d ' ')" 3
+is quick-config "$(mcp_of)" phone
+is quick-allowed "$(grep -cE '^mcp__(composio|tasker)$' "$H/args")" 2
+is quick-names "$(grep -c 'composio: search_mail; tasker: run_task\..*BUDDY_LOAD_SERVERS' "$H/msg")" 1
+is quick-unsafe "$(grep -cE 'Ignore|xxxxx' "$H/msg")" 0
+is quick-lines "$(wc -l <"$H/msg" | tr -d ' ')" 3
 quick q2 ""
-is full-config "$(mcp_of 1)" composio,phone,tasker
-is full-message "$(cat "$H/msg1")" 'what time is it'
+is full-config "$(mcp_of)" composio,phone,tasker
+is full-message "$(cat "$H/msg")" 'what time is it'
 rm -f "$H/.buddy/mcp-servers.json"
 quick q3
-is quick-no-servers "$(cat "$H/msg1")" 'what time is it'
+is quick-no-servers "$(cat "$H/msg")" 'what time is it'
 servers
-printf '#!%s\nprintf '"'"'%%s\\n'"'"' "$@" >"%s/args1"\n' "$H/bin/bash" "$H" >"$H/.local/bin/codex"
+printf '#!%s\nprintf '"'"'%%s\\n'"'"' "$@" >"%s/args"\n' "$H/bin/bash" "$H" >"$H/.local/bin/codex"
 chmod +x "$H/.local/bin/codex"
 quick q4 quick codex
-is quick-codex-servers "$(grep -cE '^mcp_servers\.(composio|tasker)\.url=' "$H/args1")" 2
-is quick-codex-message "$(grep -c BUDDY_LOAD_SERVERS "$H/args1")" 0
+is quick-codex-servers "$(grep -cE '^mcp_servers\.(composio|tasker)\.url=' "$H/args")" 2
+is quick-codex-message "$(grep -c BUDDY_LOAD_SERVERS "$H/args")" 0
 rm -f "$H/.local/bin/codex"
 
-# asked for: the same conversation goes on with all of them, and the chat sees neither the word nor its result
-export LAUNCH1='txt BUDDY_LOAD_SERVERS; res; done_'
+# asked for: the same process gets all of them, and the chat sees neither the word, its result nor the control answer
+export LAUNCH='txt BUDDY_LOAD_SERVERS; res; done_; rd; txt done; res; done_'
 quick q5
-is load-launches "$(launches)" 2
-is load-config "$(mcp_of 2)" composio,phone,tasker
-is load-resume "$(grep -A1 -x -- --resume "$H/args2" | tail -1)" abc
-is load-message "$(cat "$H/msg2")" '(From Buddy) The servers are loaded now. Answer the message you asked for them for.'
-is load-said "$(said)/$(results)/$(grep -c BUDDY_LOAD_SERVERS "$H/events-q")" done/1/0
-# (the same chat again: nothing is left over from the question before)
-export LAUNCH1='txt done; res; done_'
-quick q5
-is load-next-question "$(launches)/$(said)" 1/done
-: >"$H/.buddy/sessions/q5/more"
-quick q5
-is load-stale-mark "$(launches)" 1
-export LAUNCH1='think "I could reply BUDDY_LOAD_SERVERS"; txt done; res; done_'
+is load-launches "$(launches)" 1
+is load-servers "$(loaded)" composio,tasker
+is load-server "$(jq -r '.request.servers.tasker | .url + " " + .headers.Authorization' "$H/ctl" | sed 's/.*mcpx/mcpx/')" 'mcpx/tasker Bearer test'
+is load-message "$(tail -1 "$H/msg")" '(From Buddy) The servers are loaded now. Answer the message you asked for them for.'
+is load-said "$(said)/$(results)/$(grep -cE 'BUDDY_LOAD_SERVERS|control_' "$H/events-q")" done/1/0
+export LAUNCH='think "I could reply BUDDY_LOAD_SERVERS"; txt done; res; done_'
 quick q6
-is load-thought "$(launches)/$(said)" 1/done
-export LAUNCH1='txt BUDDY_LOAD_SERVERS; res; done_'
+is load-thought "$(loaded)/$(said)" /done
+export LAUNCH='txt BUDDY_LOAD_SERVERS; res; done_'
 quick q7 ""
-is load-not-quick "$(launches)/$(said)" 1/BUDDY_LOAD_SERVERS
-export LAUNCH1='txt BUDDY_LOAD_SERVERS; res error_during_execution; done_'
+is load-not-quick "$(loaded)/$(said)" /BUDDY_LOAD_SERVERS
+export LAUNCH='txt BUDDY_LOAD_SERVERS; res error_during_execution; done_'
 quick q8
-is load-error "$(launches)/$(grep -c error_during_execution "$H/events-q")" 1/1
-export LAUNCH1='txt BUDDY_LOAD_SERVERS; res; done_; echo "no credit left" >&2; exit 1'
+is load-error "$(loaded)/$(grep -c error_during_execution "$H/events-q")" /1
+# once: a second request in the same process is passed on as it is, so it can't loop
+export LAUNCH='txt BUDDY_LOAD_SERVERS; res; done_; rd; txt BUDDY_LOAD_SERVERS; res; done_'
 quick q9
-is load-failed "$(launches)/$(grep -c 'no credit left' "$H/events-q")/$([ -e "$H/.buddy/sessions/q9/more" ] && echo mark)" 1/1/
+is load-once "$(loaded | wc -l | tr -d ' ')/$(said)" 1/BUDDY_LOAD_SERVERS
 
-# a later question reaches the same process, still up for a background job: its request counts too. The job is left to
-# end; then the servers are loaded and the question is answered once.
-export LAUNCH1='tasks "[{\"id\":\"j1\"}]"; txt hi; res; done_; rd; txt BUDDY_LOAD_SERVERS; res; done_
+# a later question reaches the same process, still up for a background job: its request counts too, and it is answered
+# while the job still runs
+export LAUNCH='tasks "[{\"id\":\"j1\"}]"; txt hi; res; done_; rd; txt BUDDY_LOAD_SERVERS; res; done_; rd; txt done; res; done_
   for i in $(seq 200); do [ -e "$d/go" ] && break; sleep 0.1; done
   echo "{\"type\":\"system\",\"subtype\":\"task_notification\"}"; tasks "[]"; st running; txt job; res; st idle'
-rm -f "$H/launches" "$H"/args* "$H"/msg* "$H/go"
+rm -f "$H/launches" "$H/args" "$H/msg" "$H/ctl" "$H/go"
 : >"$H/events-q"
 HOME=$H BUDDY_TEST_EVENTS=$H/events-q timeout 40 bash ../buddy-run test ask q10 claude 0 hi "" "" "" "" "" "" quick >"$H/out" 2>&1 &
 w=$!
 for i in $(seq 100); do [ "$(results)" = 1 ] && break; sleep 0.1; done
 HOME=$H bash ../buddy-run test say q10 'run my Tasker task' >/dev/null 2>&1
 is load-live-said-to "$?" 0
-for i in $(seq 100); do [ -e "$H/.buddy/sessions/q10/more" ] && break; sleep 0.1; done
-sleep 1
-is load-live-waits-for-the-job "$(launches)" 1
+for i in $(seq 100); do [ "$(results)" = 2 ] && break; sleep 0.1; done
+is load-live-answered-before-the-job-ends "$(said)/$(loaded)" hi,done/composio,tasker
 touch "$H/go"
 wait "$w"
-is load-live-launches "$(launches)/$(mcp_of 2)" 2/composio,phone,tasker
-is load-live-said "$(said)/$(grep -c BUDDY_LOAD_SERVERS "$H/events-q")" hi,job,done/0
-unset LAUNCH1
+is load-live-job-goes-on "$(launches)/$(said)/$(grep -c BUDDY_LOAD_SERVERS "$H/events-q")" 1/hi,done,job/0
+unset LAUNCH
 
 # skill links (no basename, 049): a skill gets a link by its folder's name, a dead link goes, the user's folder stays
 mkdir -p "$H/.agents/skills/my skill" "$H/.agents/skills/own" "$H/.claude/skills/own"

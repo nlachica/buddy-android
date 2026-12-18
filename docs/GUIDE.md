@@ -135,7 +135,7 @@ With **Enable OpenClaw** on, every “Hi Memo” request goes to Buddy in place 
 
 **Which chat answers.** A question goes to the chat you wrote in last, whichever agent it runs on. While that chat is busy (working, its team working, a request waiting for a free agent, a rule’s or scheduled run), the **Glasses** chat answers instead, and Buddy creates it if there is none. A helper’s or team member’s chat, an archived or incognito chat and a notification rule’s own chats are never chosen, and Hi Memo questions don’t count as writing in a chat. To always use **Glasses**, ask an agent for `buddy_settings glasses_chat glasses` (`last_used` switches back); the change asks on a card, also in a Bypass chat. If Hi Memo keeps saying that the Glasses chat is busy, write something in that chat once.
 
-**Speed.** On Claude Code a question starts without your MCP servers (Composio, Tasker and so on), so short answers come sooner. When a question needs one, the agent loads them and carries on by itself, which takes a few seconds longer. If a background job is still running in that chat, they load when it ends.
+**Speed.** On Claude Code a question starts without your MCP servers (Composio, Tasker and so on), so short answers come sooner. When a question needs one, the agent loads them and carries on by itself, which takes a few seconds longer.
 
 Commands, including lights and home scenes, need the **Linux tools** chip on in the chat that answers. Buddy uses that chat’s tools and approval settings. With **Bypass**, many spoken requests can run without a card. Sensitive steps such as secrets and payments still need approval. Answer cards on the phone. Unlock it for actions that tap in apps.
 

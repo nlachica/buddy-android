@@ -135,3 +135,13 @@
 - Options: replace the turn after the send, as before; take its listener off first.
 - Choice: first, because the send adds a user message that the earlier turn would read as a typed one and end with "no reply". A refused send puts the listener back.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-17 - Left-out servers are loaded into the running Claude Code (replaces the second launch and "waits for the process to end")
+- Options: (code review F3) a second worker with tools next to the live one; restart and lose the background job; `mcp_set_servers` on the running process's input.
+- Choice: `mcp_set_servers`, then the "servers are loaded" message, on the same input. The job goes on, the follow-up is answered at once, and the second launch and the `more` mark are gone. The launch now allows the left-out servers' tools up front. Checked with Claude Code 2.1.352 and `--strict-mcp-config`, also against an HTTP server with an auth header that took 8 s to connect: the next message waited for it and called its tool.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-17 - A team member's direct reply is never part of a glasses answer
+- Options: forward every reply in the chat; skip `Msg.direct` ones.
+- Choice: skip them, because they answer something the user typed to that member.
+- By: Coder (claude-sonnet-5-5), code review F1

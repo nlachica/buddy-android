@@ -2,8 +2,8 @@
 # Run by the Buddy app inside its built-in Linux (Alpine, through proot).
 #   buddy-run <token> ask <session> <claude|codex|opencode|agy|grok|copilot|pi|vibe|muse> <dev:0|1|rule|play> <message> [model] [attachment-ids]
 #             [effort] [fresh] [lite] [folder] [quick]
-#     (quick: a Hi Memo question; Claude Code starts without the user's MCP servers and is started again with them
-#      when it asks for them)
+#     (quick: a Hi Memo question; Claude Code starts without the user's MCP servers and loads them into the running
+#      process when it asks for them)
 #     (folder: the chat's project folder, a path inside the workspace; none = the workspace itself)
 #     (rule: a notification rule's run, working for someone else's message: no shell, files or web tools;
 #      play: the Play version, which has no Linux tools at all)
@@ -803,11 +803,17 @@ quick_note() {
 EXTRA=$(mcp_extra)
 
 # ---------------------------------------------------------------- Claude Code
+# The user's own servers as Claude Code takes them, by name.
+claude_servers() {
+  jq -c --arg base "$URL/mcpx/" --arg auth "Bearer $TOKEN" \
+    'map({key:.name, value:{type:"http",url:($base + .name),headers:{Authorization:$auth},timeout:600000}}) | from_entries' <<<"$EXTRA"
+}
+
 run_claude() {
-  local mcp tools n
-  mcp=$(jq -cn --arg url "$URL/mcp?chat=$SID" --arg base "$URL/mcpx/" --arg auth "Bearer $TOKEN" --argjson x "$EXTRA" \
-    '{mcpServers:({phone:{type:"http",url:$url,headers:{Authorization:$auth},timeout:600000}}
-      + ($x | map({key:.name, value:{type:"http",url:($base + .name),headers:{Authorization:$auth},timeout:600000}}) | from_entries))}')
+  local mcp tools n own='{}'
+  [ "$QUICK" = 1 ] || own=$(claude_servers) # (a quick run leaves them out until its agent asks: see stream_claude)
+  mcp=$(jq -cn --arg url "$URL/mcp?chat=$SID" --arg auth "Bearer $TOKEN" --argjson own "$own" \
+    '{mcpServers:({phone:{type:"http",url:$url,headers:{Authorization:$auth},timeout:600000}} + $own)}')
   link_skills
   tools=("mcp__phone" "WebSearch" "WebFetch" "Read(/$S/files/**)" "Read(/$D/GUIDE.md)" "Skill"
     "Read(/$HOME/.agents/skills/**)" "Read(/$HOME/.claude/skills/**)")
@@ -875,8 +881,7 @@ $L1TEXT"
 # after its turn ended while a background job keeps it alive. The input is closed, and Claude Code exits, only when it
 # says nothing is pending: idle, no job listed, and every line written to it reported completed. $S/in.sent lists the
 # uuids written, $S/in.done the completed ones. The lock $S/in.lock makes a close and a `say` exclusive.
-# $S/more: a quick run's agent asked for the servers that were left out.
-fifo_reset() { rm -f "$S/in" "$S/in.sent" "$S/in.done" "$S/in.lock" "$S/more"; }
+fifo_reset() { rm -f "$S/in" "$S/in.sent" "$S/in.done" "$S/in.lock"; }
 # Its thinking blocks go on as they are (the chat shows them folded). Of the pieces each message comes in
 # (stream_event), only the thinking's go on, so a thinking step grows live; the rest comes again whole in its message,
 # and is dropped here without jq (an answer comes in hundreds of pieces), as are its counts of thinking tokens, which
@@ -900,6 +905,18 @@ stream_claude() {
       fi
     fi
     exec 9>&-
+  }
+  # a quick run's servers, and the message that carries on; pending in in.sent, so the input stays open for its turn
+  load_servers() {
+    u=$(cat /proc/sys/kernel/random/uuid)
+    exec 9>"$S/in.lock"
+    timeout 5 flock 9 || { exec 9>&-; return 1; }
+    { jq -cn --argjson x "$(claude_servers)" \
+        '{type:"control_request",request_id:"buddy-servers",request:{subtype:"mcp_set_servers",servers:$x}}'
+      user_line "(From Buddy) The servers are loaded now. Answer the message you asked for them for." "$u"; } >&3 2>/dev/null
+    echo "$u" >> "$S/in.sent"
+    exec 9>&-
+    QUICK=0 # (once)
   }
   while IFS= read -r line; do
     [ -z "$line" ] && continue
@@ -925,19 +942,21 @@ stream_claude() {
     case "$type/$sub" in
       system/session_state_changed) st=1; skip=1; [ "$state" = idle ] && idle=1 || idle=0 ;;
       command_lifecycle/*) cl=1; skip=1; [ "$state" = completed ] && echo "$cu" >> "$S/in.done" ;;
+      control_response/*) skip=1 ;; # (the answer to load_servers)
       system/task_notification) idle=0 ;;
       system/background_tasks_changed) idle=0; bg=$ntask ;;
       result/*) # a Claude Code without the state events: close now, as before
         if [ "$gated" = 0 ]; then gated=1; [ "$st$cl" != 11 ] && [ "$open" = 1 ] && close_input force; fi ;;
     esac
-    # A quick run, on every turn it takes (a later message reaches this same process): the reply that only asks for the
-    # servers stays out of the chat, and so does the successful result after it
+    # A quick run, on whichever turn its agent asks (a later message reaches this same process): the reply that only asks
+    # for the servers stays out of the chat, and so does the successful result after it. The servers are then loaded into
+    # the running process, so a background job it waits for goes on.
     hide=0
     if [ "$QUICK" = 1 ]; then
       case "$type/$say" in
         assistant/word) held=1; hide=1 ;;
         assistant/other) held=0 ;;
-        result/ok) [ "$held" = 1 ] && { : > "$S/more"; hide=1; }; held=0 ;;
+        result/ok) [ "$held" = 1 ] && [ "$open" = 1 ] && load_servers && hide=1; held=0 ;;
         result/*) held=0 ;;
       esac
     fi
@@ -2260,30 +2279,20 @@ tools (call_mcp_tool, ServerName \"phone\") and finish the user's request."
     name=Codex
   else
     if ! have claude; then event buddy_error "Claude Code isn't installed yet. Install it in Buddy's Settings."; exit 0; fi
-    ALL=$EXTRA
     if [ "$QUICK" = 1 ] && [ "$EXTRA" != '[]' ]; then
-      MSG="$MSG"$'\n\n'"$(quick_note)"; EXTRA='[]'
+      MSG="$MSG"$'\n\n'"$(quick_note)"
     else
       QUICK=0
     fi
-    claude_once() {
+    fifo_reset; mkfifo "$S/in"
+    ended run_claude <"$S/in" | stream_claude
+    status=${PIPESTATUS[0]}
+    if [ "$status" -ne 0 ] && grep -q -i 'no conversation found' "$S/last-error.log" 2>/dev/null; then
+      rm -f "$S/claude-session"   # old session is gone; retry as a new conversation
       fifo_reset; mkfifo "$S/in"
       ended run_claude <"$S/in" | stream_claude
       status=${PIPESTATUS[0]}
-    }
-    claude_once
-    if [ "$status" -ne 0 ] && grep -q -i 'no conversation found' "$S/last-error.log" 2>/dev/null; then
-      rm -f "$S/claude-session"   # old session is gone; retry as a new conversation
-      claude_once
     fi
-    # a quick run's agent asked for the servers: the same conversation goes on with all of them. Only once the process
-    # has ended by itself, so a background job it was waiting for isn't killed.
-    if [ "$QUICK" = 1 ] && [ "$status" -eq 0 ] && [ -f "$S/more" ]; then
-      QUICK=0 EXTRA=$ALL
-      MSG="(From Buddy) The servers are loaded now. Answer the message you asked for them for."
-      claude_once
-    fi
-    rm -f "$S/more"
     name="Claude Code"
   fi
   if [ "$status" -ne 0 ] && [ "$status" -ne 143 ] && [ -s "$S/last-error.log" ]; then
