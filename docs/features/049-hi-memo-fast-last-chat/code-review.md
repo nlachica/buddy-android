@@ -32,3 +32,19 @@ Tests: `linux/test/run.sh` 191 fixtures and runs, the one failure being `limits-
 this Linux); `tools/limits-test.sh` run separately on Java 17 passes (73 limits, 25 auto checks). Java (javac with stubs, not Gradle;
 wake-word suites left out): 567 tests, 1 failure, `BypassTest` (stub library, fails without this change too). The APK
 build is CI-only.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] Older Claude streams can speak the control word instead of loading tools - `linux/buddy-run:948-964` closes the input before handling a successful load request if either lifecycle event is missing. I replayed the supported legacy sequence from `linux/test/run.sh:41,240` with the marker in both the assistant text and the result, as Claude echoes its answer. The helper sent no control request and posted a successful result containing `BUDDY_LOAD_SERVERS`. With the assistant text hidden, `ChatHub.java:2389-2392` turns that result into a reply and `GlassesLink.java:629-633` speaks it. -> Keep the marker out of both events. When live loading is unavailable, resume once with the configured servers after the legacy process exits. Test this sequence with the marker echoed in the result and assert one real answer.
+
+F2 [minor] A rejected tool load is reported to Claude as successful - `linux/buddy-run:914-919,945` writes “The servers are loaded now” before reading the response, then discards every control response. A stand-in returning an error for `buddy-servers` still received that instruction and the chat saw only its tool-less answer. This requires a rejected control request, unlike the successful 2.1.352 check. -> Check the matching response before claiming success. Keep input open while waiting, and report a clear failure or use the fallback on rejection. Test a rejected request without forwarding raw control data.
+
+F3 [blocker] CI could not start - `brief.md:36` requires green CI. The orchestrator reported HTTP 422 when dispatching `.github/workflows/build.yml:8` because Actions is disabled on the fork. No Android build result exists for this dispatch. -> Have the repository owner restore Actions under the repository’s intended permissions, then rerun the workflow on the reviewed commit and verify all required jobs pass.
+
+F4 [minor] A malformed PID file can block the Android main thread - `GlassesLink.java:553-565,574` calls `Helper.live` on the main thread. `Helper.java:139-145,301-306` opens the Linux-writable path and reads it to EOF. With a named pipe at that path and no writer, my Java probe stalled until its three-second timeout. Normal helper runs write a tiny regular file, so this requires a damaged or replaced file. -> Skip non-regular files before opening, cap the read at a small PID-sized buffer and test an oversized file and a pipe.
+
+Reviewed `main...a3eb9b0f`, separating the already released 048 changes at `origin/main` (`34d95e0c`). Round 1’s direct-reply and idle-takeover fixes are in place. The live follow-up now gets an answer before the background job ends. Checked all four usage updates, delayed kickoff, refusal before listener attachment, filtering and the Bypass card.
+
+Local checks passed with Java 17. The helper suite passed all 191 fixtures and runs, the sync script passed all 33 checks, and all 19 glasses plugin tests passed. The Android stub harness passed 567 tests with two wake-word suites excluded. The APK build, on-phone routing, real relay call and before/after startup measurements in `verify.md` remain unverified.
+
+VERDICT: REVISE
