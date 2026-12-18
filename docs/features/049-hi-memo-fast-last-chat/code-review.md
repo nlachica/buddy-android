@@ -12,3 +12,23 @@ F3 [major] A live Tasker request can wait forever - `linux/buddy-run:939-949,227
 Reviewed `main...04870dd9`. Local main also includes 048 in that diff, so I isolated 049 against its ancestor `origin/main` at `34d95e0c`. Checked the four usage updates, delayed kickoff, refusal order and listener attachment. The local Java 17 harness with Android stubs passed 565 tests, excluding the two wake-word suites. The helper suite passed 193 of 194 checks. The default JVM failed to start for the final limits check, which passed separately on Java 17 (73 limits and 25 Auto checks). Android CI, live glasses behavior and before/after phone timings remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+
+F1: fixed in 3d64d272 - the glasses listener forwards only what `GlassesLink.forGlasses` accepts: a reply or error that
+is not `Msg.direct`. Tested: a member's direct reply and error are skipped, the leader's pass.
+
+F2: fixed in 3d64d272 - `taken` is true for a user message in an idle chat as well as on live input; notes to a working
+agent still don't end the turn. The test covers the idle chat at the moment the message is added. The posted end check
+itself is in `Phone`, which JUnit can't run here; it does nothing once `checkEnd(true)` has released the turn.
+
+F3: fixed in 41f6cf66 - the left-out servers are now loaded into the running process (`mcp_set_servers` on its input),
+so there is no second launch to wait for: the job goes on and the follow-up is answered while it runs. The test asserts
+one launch and the answer before the fixture releases the job. The stand-in can't show that Claude Code really loads
+them, so I checked that by hand with 2.1.352 and `--strict-mcp-config`, against a slow HTTP stub with an auth header.
+The whole flow through Buddy's relay is still phone check 4.
+
+Tests: `linux/test/run.sh` 191 fixtures and runs, the one failure being `limits-test` (the default JVM can't start in
+this Linux); `tools/limits-test.sh` run separately on Java 17 passes (73 limits, 25 auto checks). Java (javac with stubs, not Gradle;
+wake-word suites left out): 567 tests, 1 failure, `BypassTest` (stub library, fails without this change too). The APK
+build is CI-only.
