@@ -1,5 +1,6 @@
 package app.buddy.assistant;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
@@ -7,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -464,5 +466,65 @@ public class ReadQueueTest {
         f.watchWins = false;
         q.speak("a", false, false, true);
         assertEquals("[phone a]", f.log.toString());
+    }
+
+    /** 050: glasses replies use the phone's engine; every other reading keeps the picked voice. */
+    @Test
+    public void onlyAPhoneVoiceReadingDropsThePickedVoice() {
+        for (boolean[] s : new boolean[][]{{true, true}, {true, false}, {false, true}, {false, false}}) {
+            assertArrayEquals(new boolean[]{false, false}, WatchVoice.voices(true, s[0], s[1]));
+            assertArrayEquals(new boolean[]{s[0], s[0] || s[1]}, WatchVoice.voices(false, s[0], s[1]));
+        }
+    }
+
+    @Test
+    public void aGlassesReplyWaitsForACloudReadingThenThePhonesVoiceReadsIt() {
+        boolean[] v = WatchVoice.voices(true, true, true); // the selection production uses, cloud voices picked
+        f.watchWins = false;
+        q.speak("a", true, true);
+        assertEquals("[here a]", f.log.toString());
+        f.phoneBusy = true;
+        q.speak("g", v[0], v[1], true);
+        assertEquals("[here a]", f.log.toString());
+        f.phoneBusy = false;
+        f.runWait();
+        assertEquals("[here a, phone g]", f.log.toString());
+    }
+
+    @Test
+    public void aReplyThatFitsOneRequestIsOnePart() {
+        String text = "word ".repeat(700); // 3,500 characters
+        assertEquals(Collections.singletonList(text), WatchVoice.chunks(text, 4000));
+    }
+
+    @Test
+    public void aLongReplyIsReadInOrderedPartsCutBetweenWords() {
+        String text = "word and more ".repeat(643); // 9,002 characters
+        List<String> parts = WatchVoice.chunks(text, 4000);
+        assertEquals(text, String.join("", parts));
+        for (String p : parts) {
+            assertTrue(p.length() <= 4000);
+            assertTrue(p.endsWith(" ")); // no word is cut
+        }
+        f.watchWins = false;
+        for (String p : parts) q.speak(p, false, false, true);
+        for (int i = 0; i < parts.size(); i++) {
+            assertEquals(i + 1, f.log.size()); // the next one only after this one is done
+            assertEquals("phone " + parts.get(i), f.log.get(i));
+            f.lastDone().run();
+        }
+        assertFalse(q.active());
+    }
+
+    @Test
+    public void aLongWordIsCutButNeverInsideASurrogatePair() {
+        String text = "x".repeat(3999) + "\uD83D\uDE00"; // the pair sits at 3999 and 4000
+        assertEquals(4001, text.length());
+        List<String> parts = WatchVoice.chunks(text, 4000);
+        assertEquals(text, String.join("", parts));
+        for (String p : parts) {
+            assertTrue(p.length() <= 4000);
+            assertFalse(Character.isHighSurrogate(p.charAt(p.length() - 1)));
+        }
     }
 }

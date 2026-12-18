@@ -592,6 +592,7 @@ final class GlassesLink {
             Turn turn = new Turn(ses, r);
             turns.put(ses.id, turn);
             turn.listen(hub);
+            Voice.warm(app); // 050: start the engine now, not when the reply is there
         }
 
         /** One question in one chat, until its run ends. Main thread. */
@@ -630,7 +631,11 @@ final class GlassesLink {
                 if (words.isEmpty()) return;
                 reply.text(words.length() > 3000 ? words.substring(0, 3000) + "…" : words);
                 // MemoMind only shows OpenClaw replies; the glasses are a Bluetooth headset, so Buddy reads it there (046)
-                if (msg.kind == Bubble.Kind.BUDDY) Voice.speak(app, words);
+                // 050: in the phone's own voice, which starts at once; a cloud voice waits for a round trip
+                if (msg.kind == Bubble.Kind.BUDDY) {
+                    Log.i("BuddyGlasses", "speak");
+                    Voice.speak(app, words, true);
+                }
                 answered = said = true;
             }
 

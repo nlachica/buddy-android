@@ -137,6 +137,8 @@ With **Enable OpenClaw** on, every “Hi Memo” request goes to Buddy in place 
 
 **Speed.** On Claude Code a question starts without your MCP servers (Composio, Tasker and so on), so short answers come sooner. When a question needs one, the agent loads them and carries on by itself, which takes a few seconds longer.
 
+Hi Memo replies are read by the phone's text-to-speech engine, whatever **Voice output** is set to; that setting is for every other read-aloud. To pick the engine, ask an agent for `buddy_settings phone_speech_engine` (the **Text-to-speech engine** row in Settings → Voice shows only with Voice output on Phone).
+
 Commands, including lights and home scenes, need the **Linux tools** chip on in the chat that answers. Buddy uses that chat’s tools and approval settings. With **Bypass**, many spoken requests can run without a card. Sensitive steps such as secrets and payments still need approval. Answer cards on the phone. Unlock it for actions that tap in apps.
 
 If a request takes over 20 seconds, Buddy also notifies you on the phone when it finishes. After two minutes Buddy ends the glasses reply and keeps working. You can find the answer in the chat that took the question.
