@@ -389,6 +389,7 @@ public class SettingsKeysTest {
                 if (old != null) assertFalse(out.contains(old));
             }
         }
+        assertTrue(cards.get(0), cards.get(0).contains("the chat you used last") && cards.get(0).contains("also Bypass"));
         String removed = SettingsTool.change(s, "", CARD, yes, Runnable::run);
         assertEquals(Arrays.asList("save", "close"), calls);
         assertEquals(null, saved[0]);

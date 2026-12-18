@@ -95,9 +95,14 @@ final class Helper {
         pool.execute(() -> {
             Process p = null;
             try {
+                long t0 = android.os.SystemClock.elapsedRealtime();
                 sync(app);
+                long t1 = android.os.SystemClock.elapsedRealtime();
                 writePermissions(app);
+                long t2 = android.os.SystemClock.elapsedRealtime();
                 p = Linux.builder(app, cmd).start();
+                android.util.Log.i("BuddyRun", "sync " + (t1 - t0) + " ms, permissions " + (t2 - t1)
+                        + " ms, start " + (android.os.SystemClock.elapsedRealtime() - t2) + " ms");
                 p.getOutputStream().close();
                 // the helper reports through the local server; its own output is only kept for debugging
                 File log = new File(app.getCacheDir(), "helper.log");
@@ -120,6 +125,29 @@ final class Helper {
                 if (gone != null && (p == null || !p.isAlive())) gone.accept(p == null ? -1 : p.exitValue());
             }
         });
+    }
+
+    /**
+     * Is the chat's helper process still there? buddy-run's own test before it refuses a message as BUSY: a run that
+     * Buddy gave up on leaves the chat looking idle while its helper works on.
+     */
+    static boolean live(Context c, String chat) {
+        return live(new File(Linux.root(c), "root/.buddy/sessions/" + chat + "/pid"));
+    }
+
+    /** pidFile: what buddy-run writes for a run. */
+    static boolean live(File pidFile) {
+        // Linux can write anything here and this is the main thread: no pipe to wait on, no endless file to read
+        if (!pidFile.isFile()) return false;
+        try (InputStream in = new java.io.FileInputStream(pidFile)) {
+            byte[] b = new byte[16]; // a pid and its line end fit with room to spare
+            int n = in.read(b);
+            if (n <= 0 || n == b.length) return false;
+            String pid = new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8).trim();
+            return pid.matches("[0-9]+") && new File("/proc/" + pid).exists();
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     /** The user's App permissions choices, which buddy-run appends to the agent's instructions. */
@@ -175,9 +203,16 @@ final class Helper {
                 + "the main Settings screen doesn't ask by itself, so before a change there call confirm as usual." + end;
     }
 
+    /** Found names only: asking Android for a couple of hundred on every run takes seconds in the background. */
+    private static final java.util.Map<String, String> appNames = new java.util.concurrent.ConcurrentHashMap<>();
+
     private static String appName(Context c, String pkg) {
+        String known = appNames.get(pkg);
+        if (known != null) return known;
         try {
-            return c.getPackageManager().getApplicationLabel(c.getPackageManager().getApplicationInfo(pkg, 0)).toString();
+            String name = c.getPackageManager().getApplicationLabel(c.getPackageManager().getApplicationInfo(pkg, 0)).toString();
+            appNames.put(pkg, name);
+            return name;
         } catch (Exception e) {
             return pkg;
         }

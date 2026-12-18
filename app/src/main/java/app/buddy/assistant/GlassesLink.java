@@ -14,7 +14,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.security.MessageDigest;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -24,6 +26,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -486,21 +489,66 @@ final class GlassesLink {
         return (end == End.ANSWERED || end == End.NO_REPLY) && (ms > 20000 || handed || gone);
     }
 
+    /** A rule's, a "Check again" or a scheduled run has this chat: what it says isn't for the glasses. */
+    static boolean outside(Sessions.Session ses) {
+        return Triggers.outsideRun(ses.id) || ses.scheduledRun;
+    }
+
+    /**
+     * The chat a new Hi Memo question goes to: the one the user last sent something in (ChatHub.counts). null means the
+     * Glasses chat: the setting says so, there is none, or that one is busy (not the one before it). Never a helper's or
+     * member's chat, an archived or incognito one, or one kept for a rule. live: see Helper.live.
+     */
+    static Sessions.Session target(boolean lastUsed, List<Sessions.Session> all, Predicate<String> kept,
+                                   Predicate<Sessions.Session> live) {
+        if (!lastUsed) return null;
+        Sessions.Session last = null;
+        for (Sessions.Session s : all) {
+            if (s.usedAt > (last == null ? 0 : last.usedAt) && s.parent.isEmpty() && !s.archived && !s.incognito
+                    && !kept.test(s.id)) last = s;
+        }
+        if (last == null || Team.working(all, last) || last.autoWaitAt != 0 || outside(last) || live.test(last)) return null;
+        return last;
+    }
+
+    /** The saved Glasses chat, unless a new one is due: it is gone, or incognito (its history is never read out). */
+    static Sessions.Session saved(Sessions.Session ses) {
+        return ses == null || ses.incognito ? null : ses;
+    }
+
+    /**
+     * Can't the Glasses chat take a question now? A new message would drop a request Auto has queued; a run that isn't
+     * the user's would answer; or an earlier run's helper is still there, and its late answer would pass for this one.
+     */
+    static boolean refuses(Sessions.Session ses, boolean live) {
+        return ses.autoWaitAt != 0 || outside(ses) || !ses.running && live;
+    }
+
+    /** Is msg part of the answer to the question? Not what a team member says to the user's own message to it. */
+    static boolean forGlasses(Sessions.Msg msg) {
+        return !msg.direct && (msg.kind == Bubble.Kind.BUDDY || msg.kind == Bubble.Kind.ERROR);
+    }
+
+    /**
+     * Has something else taken the chat a Hi Memo turn listens to? A rule's or scheduled run, or (msg) a message the
+     * user typed that starts a turn of its own, in an idle chat or a live one. A note to a working agent doesn't.
+     */
+    static boolean taken(Sessions.Session ses, Sessions.Msg msg) {
+        return outside(ses) || msg.kind == Bubble.Kind.USER && (!ses.running || ChatHub.liveInput(ses));
+    }
+
     static GlassesLink phone() {
         return Phone.link;
     }
 
-    /** One chat and at most one turn listening to it. Only ask enters from a socket thread. */
-    private static final class Phone implements Asker, ChatHub.Listener, Runnable {
+    /** Only ask enters from a socket thread. */
+    private static final class Phone implements Asker {
         static final GlassesLink link = new GlassesLink(() -> Secrets.get(BuddyApp.context(), KEY),
                 new Phone(), line -> Log.i("BuddyGlasses", line), 30000);
         private final Handler main = new Handler(Looper.getMainLooper());
         private final Context app = BuddyApp.context();
-        private Sessions.Session chat;
-        private Reply reply;
-        private long start;
-        private boolean said, answered, card, handed;
-        private PowerManager.WakeLock wake;
+        /** By chat id: two chats can be answering at once, and each keeps its promise to notify. */
+        private final Map<String, Turn> turns = new HashMap<>();
 
         @Override public void ask(String text, Reply r) {
             main.post(() -> deliver(text, r));
@@ -513,89 +561,130 @@ final class GlassesLink {
                 return;
             }
             ChatHub hub = ChatHub.get(app);
-            Sessions.Session ses = hub.sessions.find(Prefs.glassesChat(app));
+            Sessions.Session ses = target("last_used".equals(Prefs.glassesTarget(app)), hub.sessions.all,
+                    id -> Triggers.keptChat(app, id), s -> Helper.live(app, s.id));
+            String where = "last used";
             if (ses == null) {
-                ses = hub.sessions.create(Prefs.backend(app), false, Prefs.devMode(app));
-                Prefs.setGlassesChat(app, ses.id);
-                hub.rename(ses, app.getString(R.string.memo_chat));
+                where = "Glasses chat";
+                ses = saved(hub.sessions.find(Prefs.glassesChat(app)));
+                if (ses == null) {
+                    ses = hub.sessions.create(Prefs.backend(app), false, Prefs.devMode(app));
+                    Prefs.setGlassesChat(app, ses.id);
+                    hub.rename(ses, app.getString(R.string.memo_chat));
+                } else if (refuses(ses, Helper.live(app, ses.id))) {
+                    Log.i("BuddyGlasses", "refused");
+                    r.text(app.getString(R.string.memo_busy));
+                    r.end();
+                    return;
+                }
             }
-            String refusal = hub.send(ses, text);
+            Log.i("BuddyGlasses", where);
+            Turn before = turns.get(ses.id);
+            if (before != null) hub.removeListener(before); // (this question is not a typed message that takes over)
+            String refusal = hub.sendGlasses(ses, text);
             if (refusal != null) {
+                if (before != null) hub.addListener(before);
                 r.text(refusal);
                 r.end();
                 return;
             }
-            if (chat != null) release(); // a note to the running chat takes over its replies
-            chat = ses;
-            reply = r;
-            start = SystemClock.elapsedRealtime();
-            said = answered = card = handed = false;
-            if (!ses.running) {
-                checkEnd();
-                return;
-            }
-            ses.watch = true;
-            hub.addListener(this);
-            wake = app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "buddy:glasses");
-            wake.acquire(15 * 60000L);
-            main.postDelayed(this, 1000);
+            if (before != null) before.release(); // a note to the running chat takes over its replies
+            Turn turn = new Turn(ses, r);
+            turns.put(ses.id, turn);
+            turn.listen(hub);
         }
 
-        @Override public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
-            if (chat != ses || handed || (msg.kind != Bubble.Kind.BUDDY && msg.kind != Bubble.Kind.ERROR)) return;
-            String words = Voice.spoken(app, msg.text.isEmpty() ? msg.label() : msg.text);
-            if (words.isEmpty()) return;
-            reply.text(words.length() > 3000 ? words.substring(0, 3000) + "…" : words);
-            // MemoMind only shows OpenClaw replies; the glasses are a Bluetooth headset, so Buddy reads it there (046)
-            if (msg.kind == Bubble.Kind.BUDDY) Voice.speak(app, words);
-            answered = said = true;
-        }
+        /** One question in one chat, until its run ends. Main thread. */
+        private final class Turn implements ChatHub.Listener, Runnable {
+            private final Sessions.Session chat;
+            private final Reply reply;
+            private final long start = SystemClock.elapsedRealtime();
+            private boolean said, answered, card, handed, done;
+            private PowerManager.WakeLock wake;
 
-        @Override public void run() {
-            boolean waiting = BuddyService.cardWaiting(chat.id);
-            Phrase due = phrase(SystemClock.elapsedRealtime() - start, said, waiting, card);
-            card = waiting;
-            if (due == Phrase.HANDOVER) {
-                reply.text(app.getString(R.string.memo_handover));
-                reply.end();
-                handed = true;
-                return;
+            Turn(Sessions.Session chat, Reply reply) {
+                this.chat = chat;
+                this.reply = reply;
             }
-            if (due != Phrase.NONE) {
-                reply.text(app.getString(due == Phrase.CARD ? R.string.memo_card : R.string.memo_working));
-                said = true;
-            }
-            main.postDelayed(this, 1000);
-        }
 
-        @Override public void onChatsChanged() {
-            // ChatHub may already have posted a follow-up for notes the agent missed.
-            if (chat != null && (!chat.running || ChatHub.get(app).sessions.find(chat.id) == null)) main.post(this::checkEnd);
-        }
-
-        private void checkEnd() {
-            if (chat == null) return;
-            boolean exists = ChatHub.get(app).sessions.find(chat.id) == chat;
-            End state = end(exists && chat.running, exists ? chat.autoWaitAt : 0, answered);
-            if (state == End.RUNNING) return;
-            if (!handed && state != End.ANSWERED) {
-                reply.text(app.getString(state == End.QUEUED ? R.string.memo_queued : R.string.memo_no_reply));
+            void listen(ChatHub hub) {
+                if (!chat.running) {
+                    checkEnd(false);
+                    return;
+                }
+                chat.watch = true;
+                hub.addListener(this);
+                wake = app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "buddy:glasses");
+                wake.acquire(15 * 60000L);
+                main.postDelayed(this, 1000);
             }
-            if (exists && notifyPhone(state, SystemClock.elapsedRealtime() - start, handed, reply.gone())) {
-                KeepAwake.notifyEnded(app, chat);
-            }
-            release();
-        }
 
-        private void release() {
-            if (!handed) reply.end();
-            main.removeCallbacks(this);
-            ChatHub.get(app).removeListener(this);
-            chat.watch = false;
-            chat = null;
-            reply = null;
-            if (wake != null && wake.isHeld()) wake.release();
-            wake = null;
+            @Override public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
+                if (chat != ses || done) return;
+                if (taken(ses, msg)) {
+                    checkEnd(true);
+                    return;
+                }
+                if (handed || !forGlasses(msg)) return;
+                String words = Voice.spoken(app, msg.text.isEmpty() ? msg.label() : msg.text);
+                if (words.isEmpty()) return;
+                reply.text(words.length() > 3000 ? words.substring(0, 3000) + "…" : words);
+                // MemoMind only shows OpenClaw replies; the glasses are a Bluetooth headset, so Buddy reads it there (046)
+                if (msg.kind == Bubble.Kind.BUDDY) Voice.speak(app, words);
+                answered = said = true;
+            }
+
+            @Override public void run() {
+                boolean waiting = BuddyService.cardWaiting(chat.id);
+                Phrase due = phrase(SystemClock.elapsedRealtime() - start, said, waiting, card);
+                card = waiting;
+                if (due == Phrase.HANDOVER) {
+                    reply.text(app.getString(R.string.memo_handover));
+                    reply.end();
+                    handed = true;
+                    return;
+                }
+                if (due != Phrase.NONE) {
+                    reply.text(app.getString(due == Phrase.CARD ? R.string.memo_card : R.string.memo_working));
+                    said = true;
+                }
+                main.postDelayed(this, 1000);
+            }
+
+            @Override public void onChatsChanged() {
+                // ChatHub may already have posted a follow-up for notes the agent missed.
+                if (!done && (!chat.running || outside(chat) || ChatHub.get(app).sessions.find(chat.id) == null)) {
+                    main.post(() -> checkEnd(false));
+                }
+            }
+
+            /** over: something else has taken the chat (see taken), so this turn ends as if it had stopped. */
+            private void checkEnd(boolean over) {
+                if (done) return;
+                boolean exists = ChatHub.get(app).sessions.find(chat.id) == chat;
+                End state = end(exists && chat.running && !over && !outside(chat), exists ? chat.autoWaitAt : 0, answered);
+                if (state == End.RUNNING) return;
+                if (!handed && state != End.ANSWERED) {
+                    reply.text(app.getString(state == End.QUEUED ? R.string.memo_queued : R.string.memo_no_reply,
+                            chat.label()));
+                }
+                if (exists && notifyPhone(state, SystemClock.elapsedRealtime() - start, handed, reply.gone())) {
+                    KeepAwake.notifyEnded(app, chat);
+                }
+                release();
+            }
+
+            void release() {
+                if (done) return;
+                done = true;
+                if (!handed) reply.end();
+                main.removeCallbacks(this);
+                ChatHub.get(app).removeListener(this);
+                chat.watch = false;
+                turns.remove(chat.id, this);
+                if (wake != null && wake.isHeld()) wake.release();
+                wake = null;
+            }
         }
     }
 }

@@ -224,6 +224,8 @@ final class Sessions {
         int teamAt;
         /** How many messages the user has sent in this chat, ever (a helper's turn: see Helpers). */
         int said;
+        /** When the user last sent something here, 0 = never (see ChatHub.counts): Hi Memo answers in the newest. */
+        long usedAt;
         /** A member's chat: its instructions as it last got them (a hash), to send them again when they change. */
         int briefed;
         /** A member's chat, not saved: who told it what it works on now ("" = the user), and the words. */
@@ -463,6 +465,7 @@ final class Sessions {
             o.remove("last_team");
             o.remove("team_at");
             o.remove("said");
+            o.remove("used"); // (nothing was sent in the copy yet)
             o.remove("briefed");
             // files sent to the first chat's Linux tools are in its own folder, which the fork can't reach (and which goes
             // with that chat): their paths stay in the messages as text
@@ -678,7 +681,7 @@ final class Sessions {
                 .put("interrupted", s.interrupted).put("incognito", s.incognito).put("dev", s.dev).put("awake", s.awake).put("keep_files", s.keepFiles).put("folder", s.folder).put("own_folder", s.ownFolder).put("wants_own", s.wantsOwn).put("made_folder", s.madeFolder).put("edit_copy", s.editCopy).put("background", s.background).put("approvals", s.approvals).put("shell_ask", s.shellAsk).put("handover", s.handover == null ? "" : s.handover).put("reseed", s.reseed)
                 .put("next_agent", s.nextAgent).put("next_model", s.nextModel == null ? JSONObject.NULL : s.nextModel)
                 .put("handover_model", s.handoverModel).put("handover_effort", s.handoverEffort)
-                .put("pinned", s.pinned).put("archived", s.archived).put("updated", s.updated).put("cut", s.cut).put("parent", s.parent).put("slot", s.slot).put("works", s.works).put("round", s.round).put("turn", s.turn).put("member", s.member).put("team_at", s.teamAt).put("said", s.said).put("briefed", s.briefed).put("messages", msgs);
+                .put("pinned", s.pinned).put("archived", s.archived).put("updated", s.updated).put("cut", s.cut).put("parent", s.parent).put("slot", s.slot).put("works", s.works).put("round", s.round).put("turn", s.turn).put("member", s.member).put("team_at", s.teamAt).put("said", s.said).put("used", s.usedAt).put("briefed", s.briefed).put("messages", msgs);
         if (s.team != null) o.put("team", s.team.json());
         if (s.lastTeam != null) o.put("last_team", s.lastTeam.json());
         synchronized (s.apps) {
@@ -767,6 +770,7 @@ final class Sessions {
         s.member = o.optString("member");
         s.teamAt = o.optInt("team_at");
         s.said = o.optInt("said");
+        s.usedAt = o.optLong("used");
         s.briefed = o.optInt("briefed");
         s.team = Team.of(o.optJSONObject("team"));
         s.lastTeam = Team.of(o.optJSONObject("last_team"));

@@ -3847,6 +3847,7 @@
     <string name="memo_working">Working on it.</string>
     <string name="memo_card">Buddy needs your OK on the phone.</string>
     <string name="memo_handover">Still working. I\'ll notify you when it\'s done.</string>
-    <string name="memo_queued">Every agent is busy or at its limit. Your request is queued in the Glasses chat.</string>
-    <string name="memo_no_reply">Buddy finished without a reply. Check the Glasses chat on your phone.</string>
+    <string name="memo_queued">Every agent is busy or at its limit. Your request is queued in the chat “%s”.</string>
+    <string name="memo_no_reply">Buddy finished without a reply. Check the chat “%s” on your phone.</string>
+    <string name="memo_busy">The Glasses chat is busy with something else. Please try again later.</string>
 </resources>

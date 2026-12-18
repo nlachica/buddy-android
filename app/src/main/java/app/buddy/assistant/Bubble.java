@@ -1739,7 +1739,7 @@ final class Bubble implements ChatHub.Listener {
                     keepInBox(text);
                     return;
                 }
-                String e = hub.addNote(ses, text);
+                String e = hub.addNote(ses, text, true);
                 toast(e != null ? e : svc.getString(R.string.bubble_note_added, ses.brainName()));
             }
 
