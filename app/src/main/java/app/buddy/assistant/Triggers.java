@@ -718,8 +718,11 @@ final class Triggers implements ChatHub.Listener {
      * Asked on every redraw of a chat's header, so the saved map is read again only when it has changed.
      */
     static synchronized boolean ruleChat(Context c, String chat) {
-        if (chat == null) return false;
-        if (ruleRun(chat)) return true;
+        return chat != null && (ruleRun(chat) || keptChat(c, chat));
+    }
+
+    /** Kept for a rule's conversation: ruleChat without the running half (a user's chat a rule is bound to isn't). */
+    static synchronized boolean keptChat(Context c, String chat) {
         String saved = Prefs.ruleChats(c);
         if (!saved.equals(ruleChatsFrom)) {
             java.util.Set<String> ids = new java.util.HashSet<>();

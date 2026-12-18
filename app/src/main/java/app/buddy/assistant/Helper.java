@@ -127,6 +127,24 @@ final class Helper {
         });
     }
 
+    /**
+     * Is the chat's helper process still there? buddy-run's own test before it refuses a message as BUSY: a run that
+     * Buddy gave up on leaves the chat looking idle while its helper works on.
+     */
+    static boolean live(Context c, String chat) {
+        return live(new File(Linux.root(c), "root/.buddy/sessions/" + chat + "/pid"));
+    }
+
+    /** pidFile: what buddy-run writes for a run. */
+    static boolean live(File pidFile) {
+        try (InputStream in = new java.io.FileInputStream(pidFile)) {
+            String pid = new String(readAll(in), java.nio.charset.StandardCharsets.UTF_8).trim();
+            return pid.matches("[0-9]+") && new File("/proc/" + pid).exists();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** The user's App permissions choices, which buddy-run appends to the agent's instructions. */
     static void writePermissions(Context c) {
         // the background browser's instructions go along only while it's on (buddy-run looks for this file)
