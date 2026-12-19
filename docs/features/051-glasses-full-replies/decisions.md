@@ -89,3 +89,26 @@
   from U+1100 count as two columns. Tests state pages and bounds as literals. 5 x 30 stays; fit is unverified until
   the device check with numbered 30-character rows of digits and of `W`. (F4)
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - The reply's 60 s begin when its turn ends (refines "the shown answer is one message heard live")
+- Options: move the clock with every message of the turn; mark an answer heard while thinking as `pending` and stamp
+  it once when the chat stops thinking.
+- Choice: `pending` plus a pure `Glasses.settle`, called from the listener's `onChatsChanged` and from the look. A turn
+  can end with no message (a result after text, `buddy_done`) long after its last step, and Thinking hides the reply
+  until then. Stamped once, so later changes can't renew the expiry. (plan review round 2, F1)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - Plugin 0.1.1 changes `buddy.js`; re-import recommended, paging not gated on it (replaces "0.1.1 changes only its hint text")
+- Options: leave the plugin; fix it and page for any plugin; fix it and page only for a plugin that says it is 0.1.1.
+- Choice: fix it, no gate. 0.1.0 posts a click with the `v` of a state it failed to draw, so with page 1 still up a
+  click can talk or pass over a page; Buddy can't tell. 0.1.1: `drawnV` is what the display holds, a click posts it
+  or nothing while it is unknown, and a failed state write is tried again at once. A gate would leave paging off
+  until a re-import through Desktop Studio on a computer, for a case that needs three failed writes in a row and at
+  worst opens the microphone as a 039 click did. Question 3 for Nicholas, with the gate as the other option. (F2)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - No per-answer number in a page's `v`
+- Options: `v` from the page's text and count only; add a number per answer.
+- Choice: text and count. Two answers share a `v` only when their first page and count are identical; a delayed
+  click then turns to the page after the one on the display, and nothing unseen is skipped. (F3, rejected)
+- By: Planner (claude-fable-5-2)

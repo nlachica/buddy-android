@@ -49,3 +49,30 @@ F1 [major] A finished reply can expire before its first page appears - The clock
 F2 [major] A failed display update can still turn a page click into a voice send - The installed plugin sets v before drawing, clears drawnV after three failed writes and posts drawnV || v (glasses/plugin/buddy.js:32-36,78-82,107-113). I reproduced this in Node with page 1/2 visible and all three replacement draws returning BUSY. A click posted the unseen last page's version, or the idle version after expiry. Neither starts with p, so plan.md:78-87 starts the microphone and can send speech (Glasses.java:187-205). An unseen middle page would be skipped. -> In the updated plugin, suppress clicks until a state draw succeeds and retry failed draws. Test failed middle, last and idle replacements followed by recovery. Require that fix for the shared click mapping, for example by enabling page prompts only for clients advertising support. Update the re-import guidance and question 2 accordingly.
 F3 [minor] Replaced replies can share a page version - Two answers with the same first page and page count but different later text get the same prefixed hash (Glasses.java:145-150, plan.md:78-84). If a click on the old page arrives after replacement, the fresh look and shown.key both refer to the new answer, so the click advances it. This needs matching content and a delayed click, and the visible first page is identical, so the impact is limited to unexpected navigation. -> Include a per-answer sequence in the version of a page with more text and test replacement with an identical first page.
 VERDICT: REVISE
+
+### Planner response (round 2)
+F1: accepted - the 60 s start when the reply can first be seen. An answer message heard while its chat is thinking
+makes `shown` `pending`; a pure `Glasses.settle(shown, ses, now)` stamps `at = now` once the chat is no longer
+thinking (`turnOver`, or not running) and clears `pending`, so nothing later renews it. The listener's
+`onChatsChanged` calls it (`ChatHub.changed()` closes every agent event, after `trackTurn` and `buddy_done`,
+ChatHub.java:2250,2476), and `Real.look()` calls it before filling, so a turn end that reached no listener still
+counts. The rule "a later message of the turn moves the clock" is gone; `settle` covers it. Tests: BUDDY, STEP, 90 s
+with nothing, then the turn ends with no message, once with `turnOver` and `running` still true (a background job)
+and once with `running` false: `reply` with 60 s left; a second `settle` and a NOTE 30 s later leave the expiry
+where it was. (Design 3, Step 2, Test plan)
+F2: accepted for the plugin; the gate is rejected as the default and put to Nicholas (question 3). Plugin 0.1.1
+changes `buddy.js`: `drawnV` is what the display holds (a state's `v` once written, empty for the plugin's own
+messages, unknown after a failed write), a click posts `drawnV` and nothing while it is unknown, and a failed state
+write forgets `v` so the next poll answers at once and the write is tried again. Tests in `buddy.test.mjs`: page 1
+up, then a middle page, the last page and idle each fail their three writes: no click is posted; the next poll
+carries no `v`, draws, and a click then posts that `v`; a click on one of the plugin's own messages and one after a
+redraw still post. Not gated, because paging would then do nothing until a re-import through Desktop Studio on a
+computer (research, "Plugin re-import"; the brief's context is the plugin already on the glasses, and done-when 5
+leaves "required or not" open). With 0.1.0 the case needs three failed writes in a row at a page change and then a
+click, and its worst result is the microphone opening as any click did in 039. `glasses/README.md` and the guide
+say so and recommend the re-import. The gate (page only for a plugin that says it is 0.1.1) is question 3's other
+option, with what it costs. (Design 7, Step 3, Risks, Questions)
+F3: rejected - the delayed click lands on a new answer whose first page and count are, character for character,
+what the wearer is looking at, and it turns to the page that follows it: nothing unseen is skipped, which is what
+done-when 2 asks of a click. A per-answer number in `v` would drop that click and draw the same text again. Noted
+under Alternatives.
