@@ -183,3 +183,26 @@ Everything else in plan.md stands.
   step picture goes through; `BackgroundPanel` also blanks its last picture. A thumbnail drawn before the mode began
   keeps its old picture. Not covered: an agent with phone commands running `screencap` on the hidden display itself.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - Code review 1, F1: the Projects view is known by its toolbar heading too
+- Options: the tab's selected state; the same heading rule as the thread.
+- Choice: one rule (`CoreApp.title`): the only heading outside what scrolls, with no text above it. The Core row is
+  tapped only when it reads "Projects", the thread is Core only when it reads "Core". RISK: if the real app does not
+  mark either as a heading, or shows text above it, "start core" fails closed; `core shape` shows it (check C).
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - Code review 1, F2 and F3: what proves a send, and repeated text
+- Choice: a send needs the same field emptied, a change (as before) and, when something is under the newest copy,
+  the line that was last before sending above it. A look joins what was read only by its end (no more "found anywhere
+  in it"); a look after a scroll that joins in more than one way, or equals the one before it, is kept and the answer
+  is said to be cut off. A false "cut off" is preferred to a silent gap.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - Code review 1, F6: while the hold lasts the Claude app is off limits to every chat, on any screen
+- Options: protect only the held display; follow the Claude app wherever Android moves it.
+- Choice: follow it (`CoreMode.hides`). `open_app` and a link that resolves to the app are refused; a screen tool
+  whose screen shows the app is refused whole (so no blind tap either); no preview, screenshot or step picture of it.
+  This also holds when it is the user's own look at the app on the real screen: agents wait until they leave it.
+  Not covered: phone commands (`screencap`, `uiautomator`), the Claude app's own notifications, and paired devices
+  viewing the real phone screen (the user's eyes, no model of Buddy's).
+- By: Coder (claude-sonnet-5-5)

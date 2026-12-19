@@ -6,6 +6,9 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
 
@@ -50,6 +53,33 @@ final class CoreMode {
      */
     static boolean holds(String chat) {
         return chat != null && BuddyApp.context() != null && state().holds(chat);
+    }
+
+    static boolean holding() {
+        return BuddyApp.context() != null && state().held() != null;
+    }
+
+    /**
+     * Is this a Claude app window while Core mode holds the thread? Android moves the app's one task to whoever opens
+     * it (another chat, the user), so then no model or picture gets at it wherever it is.
+     */
+    static boolean hides(AccessibilityWindowInfo w) {
+        if (!holding()) return false;
+        AccessibilityNodeInfo root = w.getRoot();
+        return root != null && CoreApp.PACKAGE.contentEquals(String.valueOf(root.getPackageName()));
+    }
+
+    static boolean hides(BuddyService svc, int display) {
+        if (!holding()) return false;
+        List<AccessibilityWindowInfo> windows = svc.getWindowsOnAllDisplays().get(display);
+        if (windows != null) for (AccessibilityWindowInfo w : windows) if (hides(w)) return true;
+        return false;
+    }
+
+    /** No preview or picture of this chat's hidden screen: it is Core mode's, or the Claude app is on it. */
+    static boolean noPicture(String chat) {
+        BuddyService svc = BuddyService.get();
+        return holds(chat) || svc != null && hides(svc, Background.displayOf(chat));
     }
 
     /** May a chat's screen close now, a while after its run? */

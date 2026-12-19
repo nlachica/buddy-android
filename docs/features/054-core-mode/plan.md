@@ -340,6 +340,9 @@ run-time fallback (fail closed with a spoken error), so none blocks the build:
   "exit core": the agent sees an empty screen. During Core mode also ask that chat to point something out in an
   app (an `ask` with `highlight`): nothing moves to the real screen and Work in the background stays on. And force
   stop Buddy during Core mode, open it again, type into the Glasses chat: an empty screen, not the thread.
+  With synthetic content in a test "Core" thread: during Core mode ask a second chat to open the Claude app (refused);
+  then open the Claude app yourself and ask that chat to read the screen (`screen: "user"` too) and to take a
+  screenshot: both refused, and its step pictures show nothing of the thread.
 
 ## Risks
 

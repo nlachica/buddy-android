@@ -658,6 +658,13 @@ final class Tools {
         if (!userScreen && ("read_screen".equals(name) || "screenshot".equals(name)) && Lite.caller(svc) != null
                 && Background.onFor(svc, screenKey()) && ownScreenEmpty()) userScreen = true;
         USER_SCREEN.set(userScreen && Background.onFor(svc, screenKey()));
+        // 054: no reading or touching a screen that shows the Claude app while Core mode holds its thread
+        if (SCREEN.contains(name) && CoreMode.holding()) {
+            boolean hidden = !userScreen && Background.onFor(svc, screenKey());
+            int shows = hidden ? Background.displayOf(screenKey()) : Display.DEFAULT_DISPLAY;
+            // (a hidden screen not made yet shows nothing)
+            if (!(hidden && shows == Display.DEFAULT_DISPLAY) && CoreMode.hides(svc, shows)) return text(coreClaude());
+        }
         if (SCREEN.contains(name) && !userScreen && Background.onFor(svc, screenKey())) {
             if (CoreMode.holds(screenKey())) return text(coreHolds());
             if ("point_out".equals(name)) return text(toScreen("point_out marks things on the user's screen"));
@@ -1399,9 +1406,13 @@ final class Tools {
 
     private List<AccessibilityWindowInfo> windows() {
         int d = display();
-        if (d == Display.DEFAULT_DISPLAY) return svc.getWindows();
-        List<AccessibilityWindowInfo> l = svc.getWindowsOnAllDisplays().get(d);
-        return l == null ? new ArrayList<>() : l;
+        List<AccessibilityWindowInfo> l = d == Display.DEFAULT_DISPLAY ? svc.getWindows()
+                : svc.getWindowsOnAllDisplays().get(d);
+        if (l == null) return new ArrayList<>();
+        if (!CoreMode.holding()) return l;
+        List<AccessibilityWindowInfo> seen = new ArrayList<>(l);
+        seen.removeIf(CoreMode::hides); // 054: also when it got there in the middle of a call
+        return seen;
     }
 
     /** 054: the refusal while Core mode has the chat's hidden screen; a display still to be closed is retried. */
@@ -1409,6 +1420,13 @@ final class Tools {
         CoreMode.settle();
         return "Core mode is using this chat's hidden screen; the screen tools are off for this chat until the user "
                 + "says 'exit core'. Nothing was done.";
+    }
+
+    /** 054: the refusal for the Claude app itself, wherever it is and whichever chat asks. */
+    private static String coreClaude() {
+        CoreMode.settle();
+        return "Core mode is using the Claude app; no chat may open, read or touch it until the user says 'exit core'. "
+                + "Nothing was done.";
     }
 
     /**
@@ -3414,6 +3432,8 @@ final class Tools {
         }
         Intent launch = pm.getLaunchIntentForPackage(best);
         if (launch == null) return "App " + bestLabel + " cannot be launched.";
+        // 054: opening it would move its one task, Core's thread with it
+        if (CoreApp.PACKAGE.equals(best) && CoreMode.holding()) return coreClaude();
         // a team whose members take turns in an app: this one waits while another member has it
         String taken = Team.takeApp(svc, McpServer.CALLER_CHAT.get(), best);
         if (taken != null) return taken;
@@ -3771,6 +3791,8 @@ final class Tools {
             String no = openOwn();
             if (no != null) return no;
         }
+        if (to != null && to.activityInfo != null && CoreApp.PACKAGE.equals(to.activityInfo.packageName)
+                && CoreMode.holding()) return coreClaude(); // 054
         if (background()) {
             if (url.indexOf('\t') >= 0 || url.indexOf('\n') >= 0) return "That's not a link.";
             try {

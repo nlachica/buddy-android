@@ -400,11 +400,11 @@ final class Background {
 
     /** What the chat's display shows, as JPEG (maxWidth 0: full size); null when there's nothing to show. */
     static byte[] frame(Context c, String chat, int maxWidth, int quality) {
-        // 054: no preview or picture of a screen Core mode holds, for anyone; asked again when the frame is there
-        if (!displays.containsKey(chat) || CoreMode.holds(chat)) return null;
+        // 054: no preview or picture of Core's thread, for anyone; asked again when the frame is there
+        if (!displays.containsKey(chat) || CoreMode.noPicture(chat)) return null;
         try {
             byte[] b = request(c, "frame\t" + chat + "\t" + maxWidth + "\t" + quality);
-            return b.length == 0 || CoreMode.holds(chat) ? null : b;
+            return b.length == 0 || CoreMode.noPicture(chat) ? null : b;
         } catch (IOException e) {
             if (String.valueOf(e.getMessage()).contains("no display")) displays.remove(chat); // let go after idling
             return null;

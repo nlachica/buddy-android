@@ -130,6 +130,7 @@ final class StepLog {
                 }
                 return;
             }
+            if (CoreMode.hides(svc, Display.DEFAULT_DISPLAY)) return; // 054: the Claude app was moved here
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
                 @Override
