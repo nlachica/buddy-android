@@ -50,3 +50,13 @@ Java tests, local JUnit harness (not Gradle): 598 run, 2 failures, both `Unsatis
 (`BypassTest.everyShortLabelOfATapReachesTheDecision`, `SettingsCoverageTest.heyBuddyTakesOnAndOffAndIsRefusedWhereItIsNotOffered`;
 the latter also fails in feature 051's local run). `OnnxWakeEngineTest` and `WakeIdleTest` are left out of the harness.
 Helper tests not rerun: no helper file changed.
+
+## Round 3 - Code Reviewer (gpt-6.3-astra)
+
+No blocker or major code findings remain. F3 is fixed and tested in `d47ff66d`. The settings result distinguishes Buddy's next step from the agent's next run.
+
+I accept the Coder's rationale for F1 under plan option A. The flags apply only to runs that already have shell and file access. Dropping that condition would give phone-only runs new capabilities. Nicholas's answer to Q1 is still unrecorded in the brief, so this approval covers option A.
+
+Reviewed `main...HEAD` and isolated feature 053 against `origin/main` at `e93565be` because local main predates 048–051. All 235 helper cases passed under JDK 17. The local JUnit harness passed 25 of 26 tests, including all three new tests. I reproduced the missing Android native `Log.isLoggable` failure on the pre-feature Bypass test. Full Gradle and the real-agent P1/P2 checks remain for verification.
+
+VERDICT: APPROVE
