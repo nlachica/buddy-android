@@ -329,7 +329,7 @@
     <string name="control_title">Buddy bedient je telefoon</string>
     <string name="control_text">Raak het scherm niet aan tot Buddy klaar is, of tik op Stoppen om het over te nemen.</string>
     <string name="control_stop">Stoppen</string>
-    <string name="work_title">Buddy werkt op de achtergrond</string>
+    <string name="work_title">Werkt op de achtergrond</string>
     <string name="pause_call_ended_title">Gesprek beëindigd · Buddy is gepauzeerd</string>
     <string name="pause_call_ended_text">Tik om de taak te hervatten</string>
 

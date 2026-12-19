@@ -462,7 +462,7 @@
     <string name="control_text">Đừng chạm vào màn hình cho đến khi xong, hoặc nhấn Dừng để tự làm.</string>
     <!-- Notification button, verb: stops the agent and gives the phone back to the user. -->
     <string name="control_stop">Dừng</string>
-    <string name="work_title">Buddy đang làm việc trong nền</string>
+    <string name="work_title">Đang làm việc trong nền</string>
     <string name="pause_call_ended_title">Cuộc gọi đã kết thúc · Buddy đang tạm dừng</string>
     <string name="pause_call_ended_text">Nhấn để tiếp tục việc đang làm</string>
 

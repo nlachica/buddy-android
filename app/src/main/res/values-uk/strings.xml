@@ -459,7 +459,7 @@
     <string name="control_text">Не торкайтеся екрана, доки все не завершиться, або натисніть «Зупинити», щоб узяти керування на себе.</string>
     <!-- Notification button, verb: stops the agent and gives the phone back to the user. -->
     <string name="control_stop">Зупинити</string>
-    <string name="work_title">Buddy працює у фоні</string>
+    <string name="work_title">Робота у фоновому режимі</string>
     <string name="pause_call_ended_title">Дзвінок завершено · Buddy на паузі</string>
     <string name="pause_call_ended_text">Торкніться, щоб продовжити завдання</string>
 

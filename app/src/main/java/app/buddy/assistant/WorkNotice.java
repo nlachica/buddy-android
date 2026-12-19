@@ -90,6 +90,7 @@ final class WorkNotice implements ChatHub.Listener {
                 .setContentTitle(svc.getString(R.string.work_title))
                 .setContentText(android.text.TextUtils.join(", ", names))
                 .setOngoing(true)
+                .setLocalOnly(true)
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setContentIntent(open)

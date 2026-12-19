@@ -326,7 +326,7 @@
     <string name="control_title">Buddy आपका फ़ोन इस्तेमाल कर रहा है</string>
     <string name="control_text">काम पूरा होने तक स्क्रीन को न छुएं, या कंट्रोल वापस लेने के लिए “रोकें” पर टैप करें.</string>
     <string name="control_stop">रोकें</string>
-    <string name="work_title">Buddy बैकग्राउंड में काम कर रहा है</string>
+    <string name="work_title">बैकग्राउंड में काम जारी है</string>
     <string name="pause_call_ended_title">कॉल खत्म · Buddy पॉज़ है</string>
     <string name="pause_call_ended_text">काम फिर शुरू करने के लिए टैप करें</string>
 

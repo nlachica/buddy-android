@@ -324,7 +324,7 @@
     <string name="control_title">Buddy がスマートフォンを操作中</string>
     <string name="control_text">完了するまで画面に触れないでください。自分で操作する場合は「停止」をタップしてください。</string>
     <string name="control_stop">停止</string>
-    <string name="work_title">Buddy がバックグラウンドで作業中です</string>
+    <string name="work_title">バックグラウンドで作業中です</string>
     <string name="pause_call_ended_title">通話終了 · Buddy は一時停止中</string>
     <string name="pause_call_ended_text">タップしてタスクを再開</string>
 

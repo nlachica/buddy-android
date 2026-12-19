@@ -342,7 +342,7 @@
     <string name="control_title">يستخدم Buddy هاتفك</string>
     <string name="control_text">لا تلمس الشاشة حتى ينتهي، أو انقر على «إيقاف» لتتولى التحكم.</string>
     <string name="control_stop">إيقاف</string>
-    <string name="work_title">Buddy يعمل في الخلفية</string>
+    <string name="work_title">يعمل في الخلفية</string>
     <string name="pause_call_ended_title">انتهت المكالمة · Buddy متوقف مؤقتًا</string>
     <string name="pause_call_ended_text">اضغط لاستئناف المهمة</string>
 
