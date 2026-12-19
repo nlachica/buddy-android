@@ -220,3 +220,8 @@ Everything else in plan.md stands.
   answer that does not contain what was seen is said to be cut off. A passing status line under the answer therefore
   gives a false "cut off".
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 orchestrator: code loop ended at round 3 (REVISE, F1 blocker + F2 major)
+Both are real and small; one more loop with these binding:
+- F1: re-check the Core hold right before a team member launches/takes com.anthropic.claude (after Team.takeApp returns, not only before the wait); while Core mode holds the Claude app, any other launch of it is refused with a short message. Add a test for the queued-launch case.
+- F2: only clickable, enabled button nodes count as Send candidates; message text that reads "Send" is ignored, while a real competing button still stops the turn. Extend the fake with the review case.
