@@ -730,6 +730,8 @@ public class GlassesTest {
     @Test
     public void theReplyIsTheWholeTurnTypedOrSpoken() {
         Sessions.Session s = chat("g");
+        s.running = true;
+        s.turnOver = true; // its result is in
         say(s, Bubble.Kind.USER, "question", T);
         say(s, Bubble.Kind.BUDDY, "a", T);
         say(s, Bubble.Kind.STEP, "tapped", T);
@@ -746,6 +748,29 @@ public class GlassesTest {
         say(s, Bubble.Kind.USER, "another", T);
         assertEquals("", Glasses.answer(s.messages));
         assertEquals("idle", draw(s, T).state);
+    }
+
+    @Test
+    public void aFailedSendIsShownByItselfARunsErrorWithItsTurn() {
+        for (boolean restarted : new boolean[]{false, true}) {
+            Glasses.shown = null;
+            Sessions.Session s = chat("g");
+            say(s, Bubble.Kind.USER, "question", T);
+            say(s, Bubble.Kind.BUDDY, "old answer", T);
+            if (restarted) Glasses.shown = null;
+            say(s, Bubble.Kind.ERROR, "couldn't send", T + 120_000);
+            assertEquals("couldn't send", draw(s, T + 120_000).text);
+        }
+        Sessions.Session s = chat("g");
+        s.running = true;
+        say(s, Bubble.Kind.USER, "question", T);
+        say(s, Bubble.Kind.BUDDY, "a", T);
+        say(s, Bubble.Kind.ERROR, "e", T);
+        s.running = false;
+        Glasses.settle(Glasses.shown, s, false, T);
+        assertEquals("a\ne", draw(s, T).text);
+        say(s, Bubble.Kind.ERROR, "the run failed", T).cut = true; // as ChatHub.failRun: not running, marked after
+        assertEquals("a\ne\nthe run failed", draw(s, T).text);
     }
 
     @Test

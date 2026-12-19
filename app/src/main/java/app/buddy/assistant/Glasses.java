@@ -122,6 +122,8 @@ final class Glasses {
         /** Since when a card covers it (0: none does). */
         long coveredAt;
         int page;
+        /** An error that came to an idle chat: by itself (a send that failed), unless it ended a run ({@code cut}). */
+        boolean idleError;
         /** The answer's text made plain, once. */
         String plain;
 
@@ -202,7 +204,11 @@ final class Glasses {
     static Shown heard(Shown s, String glassesChat, Sessions.Session ses, Sessions.Msg msg, long now) {
         if (glassesChat == null || !glassesChat.equals(ses.id)) return s;
         if (msg.kind == Bubble.Kind.USER) return null; // a new question: the old pages are gone
-        return answers(msg) ? new Shown(msg, now, thinking(ses)) : s;
+        if (!answers(msg)) return s;
+        Shown next = new Shown(msg, now, thinking(ses));
+        // shortcut: an error Auto held back and adds after its run shows by itself too; mark it in ChatHub if that matters
+        next.idleError = msg.kind == Bubble.Kind.ERROR && !ses.running;
+        return next;
     }
 
     /**
@@ -238,11 +244,12 @@ final class Glasses {
         l.turnedAt = s.turnedAt;
         l.key = s.key;
         if (l.incognito) {
-            l.reply = answer(ses.messages); // view never sends it
+            l.reply = s.key.text; // view never sends it
             return;
         }
         if (s.plain == null && !l.running && l.card == null && now < Math.max(s.at, s.turnedAt) + REPLY_MS) {
-            s.plain = plain.apply(answer(ses.messages));
+            // a failed send is its own message: it must not bring the answer before it back (cut is set after heard())
+            s.plain = plain.apply(s.idleError && !s.key.cut ? s.key.text : answer(ses.messages));
         }
         if (s.plain != null) l.reply = s.plain;
     }
