@@ -145,3 +145,11 @@
   Nicholas can do, so it is a pending device check (C2), not a build gate. A sign-in screen fails closed and is tested.
 - By: Planner (claude-fable-5-2), after Plan Reviewer round 2; open until Nicholas answers
 
+
+## 2026-12-19 orchestrator: plan loop ended at round 3 (REVISE), binding for the coder
+- Q1 (where answers show): (a), the Hi Memo reply text only; nothing stored. (b) only as a later follow-up if device check G fails.
+- Q2 (work account): (a), by name, made strict per round 3 F1: READY only when the toolbar heading element (the heading node, not any top text) reads exactly "Core" AND the thread was reached through the Projects tab in this Core-mode session (re-verify after any re-open, never trust a parked screen alone).
+- F2 binding: type only into the composer whose hint/desc is exactly "Ask Claude" and tap only the button with desc "Send" in the same composer row; any other field or button layout = stop with the spoken error.
+- F3 binding: while Core mode holds the hidden screen, its live preview is not shown and screenshots/step pictures of that display are refused for every chat; read_screen text of Core content never goes to a model.
+- F4 binding: collect the whole answer (scroll the reply to its end); if the end can't be reached, speak/show what was read plus "answer cut off, see the phone" — never present a partial answer as complete.
+Everything else in plan.md stands.
