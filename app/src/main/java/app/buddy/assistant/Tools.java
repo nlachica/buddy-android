@@ -770,6 +770,10 @@ final class Tools {
                     return text("Give 2 to 4 options (you gave " + options.size() + "). The user can always type their "
                             + "own answer.");
                 }
+                // 052: without marks askTool takes it for a question the glasses may answer: refuse unreadable ones
+                if (badMarks(a.opt("highlight")) || badMarks(a.opt("browser_highlight"))) {
+                    return text("Give highlight as [{\"element\": 12}] (or x and y), browser_highlight as [{\"ref\": 12}].");
+                }
                 JSONArray inBrowser = a.optJSONArray("browser_highlight");
                 if (inBrowser != null && inBrowser.length() > 0) return text(askInBrowser(a.getString("question"), options, inBrowser));
                 JSONArray hl = a.optJSONArray("highlight");
@@ -1146,6 +1150,17 @@ final class Tools {
     private static final java.util.Set<String> ACTIONS = new java.util.HashSet<>(java.util.Arrays.asList(
             "tap", "long_press", "type_text", "scroll", "swipe", "press", "open_app", "open_url", "do_steps", "collect", "find",
             "routine"));
+
+    /** Marks were given but none can be read: not a list, or a list with no object or element number in it. */
+    static boolean badMarks(Object given) {
+        if (given == null || given == JSONObject.NULL) return false;
+        if (!(given instanceof JSONArray)) return true;
+        JSONArray a = (JSONArray) given;
+        for (int i = 0; i < a.length(); i++) {
+            if (a.opt(i) instanceof JSONObject || a.opt(i) instanceof Number) return false;
+        }
+        return a.length() > 0;
+    }
 
     /** point_out's marks or ask's highlight: elements from the last read_screen, or points on the screen. */
     private List<Marks.Mark> marks(JSONArray a) throws JSONException {

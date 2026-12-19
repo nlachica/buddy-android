@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Test;
@@ -476,6 +477,11 @@ public class GlassesLinkTest {
         assertEquals(0, choice("two", "Two", "One"));
         assertEquals(1, choice("B please", "A", "B"));
         assertEquals(1, choice("b", "A", "B"));
+        assertEquals(1, choice("5", "-5", "5"));
+        assertEquals(0, choice("-5", "-5", "5"));
+        assertEquals(GlassesLink.UNCLEAR, choice("5.", "-5", "5"));
+        assertEquals(GlassesLink.UNCLEAR, choice("yes", "Yes!", "Yes?"));
+        assertEquals(GlassesLink.NONE, choice("...", "?", "No"));
     }
 
     @Test public void onlyTheCardThatWasSaidIsAnswered() {
@@ -560,18 +566,18 @@ public class GlassesLinkTest {
             assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(null, voiceCard, options, "second"));
             assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(1000, false, true, false, false));
             // Live, also once the reply has ended
-            assertTrue(GlassesLink.phoneOnly("memo", voiceCard));
+            assertTrue(GlassesLink.phoneOnly(false, "memo", voiceCard));
             GlassesLink.mark("memo", false);
-            assertTrue(GlassesLink.phoneOnly("memo", voiceCard));
-            assertFalse(GlassesLink.phoneOnly("memo", new Object())); // the agent's own question
-            assertFalse(GlassesLink.phoneOnly("other", voiceCard)); // a chat without a Hi Memo run: as before
+            assertTrue(GlassesLink.phoneOnly(false, "memo", voiceCard));
+            assertFalse(GlassesLink.phoneOnly(false, "memo", new Object())); // the agent's own question
+            assertFalse(GlassesLink.phoneOnly(false, "other", voiceCard)); // a chat without a Hi Memo run: as before
         } finally {
             GlassesLink.mark("memo", null);
         }
         // and CodexLive asks before it could pick, type or approve
         String live = source("CodexLive.java");
         String card = live.substring(live.indexOf("private static boolean answerCard("));
-        int guard = card.indexOf("if (GlassesLink.phoneOnly(s.id, b.voiceCard())) {");
+        int guard = card.indexOf("if (GlassesLink.phoneOnly(b.keptOnPhone(), s.id, b.voiceCard())) {");
         assertTrue(guard > 0);
         String refusal = card.substring(guard, card.indexOf("}", guard));
         assertTrue(refusal.contains("on the phone's screen") && refusal.contains("return true;"));
@@ -579,5 +585,42 @@ public class GlassesLinkTest {
                 "b.answerFromApp("}) {
             assertTrue(answers, card.indexOf(answers) > guard);
         }
+    }
+
+    /** A member's approval still waits when the leader's turn is released: it stays on the phone. */
+    @Test public void anApprovalFromAHiMemoRunStaysOnThePhoneAfterIt() throws IOException {
+        GlassesLink.mark("lead", true);
+        GlassesLink.mark("lead", null);
+        assertTrue(GlassesLink.phoneOnly(true, "lead", null));
+        assertFalse(GlassesLink.phoneOnly(false, "other", null)); // control: another chat's approval, as before
+        String link = source("GlassesLink.java");
+        String release = link.substring(link.indexOf("void release() {"));
+        int keep = release.indexOf("b.keepOnPhone(chat.id)");
+        assertTrue(keep > 0 && keep < release.indexOf("mark(chat.id, null)"));
+        String bubble = source("Bubble.java");
+        assertTrue(bubble.contains("shownCard.phone = true") && bubble.contains("for (Card c : queued) if (chat.equals"));
+        assertTrue(bubble.contains("Prefs.voiceCards(svc) && !byHand(card)"));
+        assertEquals(3, bubble.split("byHand\\(card\\)", -1).length - 1); // speakCard, listening, and what it heard
+    }
+
+    /** Highlights that can't be read must not leave a screen step looking like a plain question. */
+    @Test public void unreadableHighlightsAreRefused() throws Exception {
+        assertTrue(Tools.badMarks("12"));
+        assertTrue(Tools.badMarks(new JSONArray("[\"12\"]")));
+        assertFalse(Tools.badMarks(new JSONArray("[{\"element\":12}]"))); // a screen step
+        assertFalse(Tools.badMarks(new JSONArray("[12]")));
+        assertFalse(Tools.badMarks(new JSONArray())); // an ordinary question
+        assertFalse(Tools.badMarks(null));
+        assertFalse(Tools.badMarks(JSONObject.NULL));
+        String tools = source("Tools.java");
+        assertTrue(tools.indexOf("if (badMarks(a.opt(\"highlight\"))") < tools.indexOf("svc.askTool("));
+    }
+
+    /** The answered turn is live again before the pick, which shows (and would read) a queued question. */
+    @Test public void aQueuedQuestionIsLeftToTheNewReply() throws IOException {
+        String link = source("GlassesLink.java");
+        String take = link.substring(link.indexOf("private boolean takesAnswer("));
+        int live = take.indexOf("mark(ses.id, true)");
+        assertTrue(live > 0 && live < take.indexOf("b.changeFromApp(") && live < take.indexOf("b.pickFromApp("));
     }
 }

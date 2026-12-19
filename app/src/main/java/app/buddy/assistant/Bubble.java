@@ -109,6 +109,8 @@ final class Bubble implements ChatHub.Listener {
         String key, from;
         /** 052: the agent's question in a live Hi Memo turn, which the glasses say and may answer (see voiceCard). */
         boolean voice;
+        /** 052: not a voice question and up during a Hi Memo run: never answered by voice, also after the run. */
+        boolean phone;
         final java.util.List<String> options;
         final ConfirmCallback cb;
         final boolean open;
@@ -2979,6 +2981,21 @@ final class Bubble implements ChatHub.Listener {
                 ? shownCard : null;
     }
 
+    /** 052: the chat's Hi Memo run is ending: its cards other than voice questions stay by hand, queued ones too. */
+    void keepOnPhone(String chat) {
+        if (shownCard != null && chat.equals(shownCard.chat) && !shownCard.voice) shownCard.phone = true;
+        for (Card c : queued) if (chat.equals(c.chat) && !c.voice) c.phone = true;
+    }
+
+    boolean keptOnPhone() {
+        return pendingConfirm != null && shownCard != null && pendingConfirm == shownCard.cb && shownCard.phone;
+    }
+
+    /** 052: not listened for: a Hi Memo run now, or one it saw. */
+    private static boolean byHand(Card c) {
+        return c.phone || GlassesLink.runs(c.chat);
+    }
+
     /** The panel shows the waiting card alone (one from another session): no chat, list, header or message box. */
     private boolean cardOnly;
     private View cardHide;
@@ -3096,7 +3113,7 @@ final class Bubble implements ChatHub.Listener {
         String said = card.options == null ? svc.getString(R.string.voice_card_approval, card.text)
                 : svc.getString(R.string.voice_card_question, card.text, android.text.TextUtils.join(", ", card.options));
         // 052: not listened for during a Hi Memo run: the glasses' microphone could hear a "yes" there
-        final boolean answer = Prefs.voiceCards(svc) && !GlassesLink.runs(card.chat);
+        final boolean answer = Prefs.voiceCards(svc) && !byHand(card);
         if (answer && card.options == null) said += " " + svc.getString(R.string.voice_card_hint);
         Voice.speak(svc, said);
         if (!answer) return;
@@ -3118,7 +3135,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void listenForCard(final Card card, final int tries) {
         final ConfirmCallback cb = card.cb;
-        if (pendingConfirm != cb || Triggers.locked(svc) || changing || GlassesLink.runs(card.chat)) return;
+        if (pendingConfirm != cb || Triggers.locked(svc) || changing || byHand(card)) return;
         if (Voice.listening()) { // Starting to listen would cancel the user's dictation
             root.postDelayed(() -> listenForCard(card, tries), 500);
             return;
@@ -3133,7 +3150,7 @@ final class Bubble implements ChatHub.Listener {
                 // cut off (the panel closed, the chat left) and half heard: no answer, the card waits for one by hand
                 // (052: a Hi Memo note may have come since the microphone opened)
                 if (Voice.takeInterrupted() || pendingConfirm != cb || Triggers.locked(svc)
-                        || GlassesLink.runs(card.chat)) return;
+                        || byHand(card)) return;
                 String heard = " " + text.toLowerCase(Ui.locale(svc)).replaceAll("[\\p{Punct}¿¡。、，！？]+", " ").replaceAll("\\s+", " ").trim() + " ";
                 if (card.options != null) { // an option by its words, or what was said as the user's own answer
                     for (String o : card.options) {

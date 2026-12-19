@@ -502,12 +502,23 @@ final class GlassesLink {
      */
     static int choice(List<String> options, String words) {
         String heard = plain(words);
-        for (int i = 0; i < options.size(); i++) if (plain(options.get(i)).equals(heard)) return i;
+        int found = NONE; // the whole utterance: as written first ("5" beside "-5"), then without punctuation
+        for (int i = 0; i < options.size(); i++) {
+            if (!options.get(i).equalsIgnoreCase(words.trim())) continue;
+            if (found != NONE) return UNCLEAR;
+            found = i;
+        }
+        if (found != NONE) return found;
+        for (int i = 0; i < options.size(); i++) {
+            if (heard.trim().isEmpty() || !plain(options.get(i)).equals(heard)) continue;
+            if (found != NONE) return UNCLEAR;
+            found = i;
+        }
+        if (found != NONE) return found;
         for (int i = 0; i < options.size() && i < POSITIONS.length; i++) {
             if (heard.trim().matches("(the )?(" + POSITIONS[i] + ")( one| option)?|(number |option )?("
                     + NUMBERS[i] + ")")) return i;
         }
-        int found = NONE;
         for (int i = 0; i < options.size(); i++) {
             String option = plain(options.get(i));
             if (option.trim().isEmpty() || !heard.contains(option)) continue;
@@ -545,10 +556,10 @@ final class GlassesLink {
 
     /**
      * In a Hi Memo run only a voice question (BuddyService.askTool) takes a spoken answer: an approval, an app's Trust
-     * or another of Buddy's own questions waits for the phone.
+     * or another of Buddy's own questions waits for the phone. kept: the card saw such a run (Bubble.keepOnPhone).
      */
-    static boolean phoneOnly(String chat, Object voiceCard) {
-        return runs(chat) && voiceCard == null;
+    static boolean phoneOnly(boolean kept, String chat, Object voiceCard) {
+        return kept || runs(chat) && voiceCard == null;
     }
 
     static End end(boolean running, long autoWaitAt, boolean answered) {
@@ -683,6 +694,7 @@ final class GlassesLink {
                 r.end();
                 return true;
             }
+            mark(ses.id, true); // live again before the pick shows a queued question, so the phone doesn't read it too
             String heard = pick == TYPED ? text : options.get(pick);
             if (pick == TYPED) {
                 Log.i("BuddyGlasses", "answer typed " + text.trim().split("\\s+").length + " words");
@@ -820,6 +832,10 @@ final class GlassesLink {
                 main.removeCallbacks(this);
                 ChatHub.get(app).removeListener(this);
                 chat.watch = false;
+                // a member may still wait on an approval after this: it stays by hand
+                BuddyService svc = BuddyService.get();
+                Bubble b = svc == null ? null : svc.bubble();
+                if (b != null) b.keepOnPhone(chat.id);
                 if (turns.remove(chat.id, this)) mark(chat.id, null);
                 if (wake != null && wake.isHeld()) wake.release();
                 wake = null;

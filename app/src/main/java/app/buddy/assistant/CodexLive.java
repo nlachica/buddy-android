@@ -451,7 +451,9 @@ final class CodexLive {
         if (o != null && o.length() > 0) {
             StringBuilder b = new StringBuilder();
             for (int i = 0; i < o.length(); i++) b.append(i == 0 ? "" : " / ").append(o.optString(i));
-            tell(AGENT + "I'm asking you: " + input.optString("question") + " Choices: " + b + ". Answer out loud or on the screen.");
+            // (052: in a Hi Memo run the card, not up yet, may be one for the phone: no invitation to answer out loud)
+            tell(AGENT + "I'm asking you: " + input.optString("question") + " Choices: " + b
+                    + (GlassesLink.runs(s.id) ? "." : ". Answer out loud or on the screen."));
         } else if (input != null && input.has("summary")) {
             tell(AGENT + "I need your OK for: " + input.optString("summary") + (GlassesLink.runs(s.id)
                     ? ". Answer on the phone's screen." : ". Say yes or no, or answer on the screen."));
@@ -630,7 +632,7 @@ final class CodexLive {
         Bubble b = svc == null ? null : svc.bubble();
         if (b == null || b.pendingChat() != s) return false;
         // 052: before either branch: a "second" must not pick Trust on a first-use card either
-        if (GlassesLink.phoneOnly(s.id, b.voiceCard())) {
+        if (GlassesLink.phoneOnly(b.keptOnPhone(), s.id, b.voiceCard())) {
             tell(AGENT + "That needs your OK on the phone's screen.");
             return true;
         }

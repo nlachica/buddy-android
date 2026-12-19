@@ -79,3 +79,8 @@ Round 3 F1 is binding for the coder: the phone-only guard (confirm/approval/app-
 - Choice: the one guard. It replaces the approval-branch check, and also covers Buddy's own questions, screen steps and questions raised after the glasses reply ended. Chats without a Hi Memo run are as before.
 - Test: `Bubble` and `CodexLive.answerCard` need Android, so `aSpokenOptionNeverAnswersAPermissionPrompt` checks the pure decisions and reads the source for the guard's place before the options branch. Behaviour on the device: P10 also says "second" to a first-use prompt and expects the card and the app setting unchanged.
 - By: Coder claude-sonnet-5-5
+
+## 2026-12-19 - A card keeps "phone only" after its Hi Memo run (code review 1, F1)
+- Options: stamp each card when it is raised during a run, and again the ones already waiting when a run starts; stamp the chat's cards once, when its turn is released.
+- Choice: at release (`Bubble.keepOnPhone`), shown and queued cards other than voice questions. One site covers cards raised before and during the run. A card a member raises after the release is not a Hi Memo run's card and is as before.
+- By: Coder claude-sonnet-5-5
