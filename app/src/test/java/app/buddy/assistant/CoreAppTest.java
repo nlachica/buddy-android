@@ -238,7 +238,7 @@ public class CoreAppTest {
         /** What Core answers to the next Send; null: Send does nothing. */
         List<String> answer = Arrays.asList("At nine.");
         boolean core, sends = true, follows, stuck, heading = true;
-        String draft = "", stop;
+        String draft = "", stop, refuses;
         long id = 1, time;
         int top, rows = 50;
         /** Core answers a second after the Send, as the real one takes its time. */
@@ -292,6 +292,10 @@ public class CoreAppTest {
         }
 
         @Override public boolean tap(Node n) {
+            if (refuses != null && n.is(refuses)) {
+                did("refused");
+                return false;
+            }
             if (n.is("Projects")) {
                 did("tab");
                 core = false;
@@ -581,6 +585,77 @@ public class CoreAppTest {
         assertNull(r.error);
         assertEquals("", r.reply);
         assertTrue(r.cut);
+    }
+
+    @Test public void aLostThreadIsReachedThroughProjectsAgain() {
+        Fake s = new Fake(false);
+        CoreApp app = new CoreApp();
+        s.change = nodes -> {
+            if (count(s.did, "field") == 1) nodes.get(0).text = "Sign in";
+        };
+        assertEquals("screen", app.ask(s, WORDS).error);
+        s.change = null;
+        s.did.clear();
+        assertNull(app.ask(s, WORDS).error);
+        assertEquals(Arrays.asList("back", "tab", "row", "field", "type", "send"), s.did);
+    }
+
+    @Test public void anotherComposerIsNeitherClearedNorReady() {
+        Fake s = new Fake(false);
+        s.answer = null;
+        CoreApp app = new CoreApp();
+        assertEquals("not-sent", app.ask(s, WORDS).error);
+        s.did.clear();
+        s.change = nodes -> {
+            for (Node n : nodes) if (n.editable) n.hint = "Message";
+        };
+        assertEquals("screen", app.ask(s, WORDS).error);
+        assertEquals("screen", app.prepare(s));
+        assertEquals(Arrays.asList(), s.did);
+    }
+
+    @Test public void lessOfTheSameDoesNotReplaceWhatWasRead() {
+        for (boolean screenGoes : new boolean[]{false, true}) {
+            Fake s = new Fake(false);
+            s.answer = Arrays.asList("one", "two", "three");
+            int[] seen = {0};
+            s.change = nodes -> {
+                if (s.thread.size() < 4 || ++seen[0] == 1) return; // all of it for one look
+                nodes.removeIf(n -> n.text.equals("three"));
+                if (screenGoes && seen[0] > 2) nodes.clear();
+            };
+            CoreApp.Result r = new CoreApp().ask(s, WORDS);
+            assertNull(r.error);
+            assertEquals("one\ntwo\nthree", r.reply);
+            assertTrue(r.cut);
+        }
+    }
+
+    @Test public void wordsOfControlsAndRepeatedRowsStayInTheAnswer() {
+        List<String> words = Arrays.asList("Do not click", "Send", "until approved.", "Ask Claude",
+                "It says Claude is typing when busy", "third", "third", "end");
+        for (int rows : new int[]{50, 6}) { // at once, and with the two equal rows across a scroll
+            Fake s = new Fake(false);
+            s.rows = rows;
+            s.answer = words.subList(rows == 6 ? 1 : 0, words.size());
+            // (a quoted typing line is waited out as if Core still typed, so that one is said to be cut off)
+            if (rows == 6) s.answer = Arrays.asList("a", "b", "c", "d", "third", "third", "end");
+            CoreApp.Result r = new CoreApp().ask(s, WORDS);
+            assertNull(r.error);
+            assertEquals(String.join("\n", s.answer), r.reply);
+            assertEquals(rows == 50, r.cut);
+        }
+    }
+
+    @Test public void aRefusedTapIsNotTriedAgain() {
+        for (String target : new String[]{"Projects", "Core"}) {
+            Fake s = new Fake(false);
+            s.core = false;
+            s.refuses = target;
+            assertEquals("screen", new CoreApp().ask(s, WORDS).error);
+            assertEquals(target, "refused", s.did.get(s.did.size() - 1));
+            assertEquals(target, 1, count(s.did, "refused"));
+        }
     }
 
     @Test public void stopBeforeAnyFurtherAction() {

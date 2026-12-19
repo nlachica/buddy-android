@@ -150,9 +150,12 @@ final class CoreApp {
     }
 
     private static void add(List<String> lines, Node n, boolean scrolls) {
-        if (n.editable || scrolls && !n.listed || n.text.trim().isEmpty() || n.text.contains(TYPING)
-                || n.text.equals(SEND) || n.text.equals(ASK)) return;
-        if (lines.isEmpty() || !lines.get(lines.size() - 1).equals(n.text)) lines.add(n.text);
+        if (n.editable || scrolls && !n.listed || n.text.trim().isEmpty()) return;
+        // a control is told by its node: in a message, its words are part of the answer
+        if (!n.listed && n.clickable && (n.text.equals(SEND) || n.text.equals(ASK))) return;
+        // the typing line itself (with its dots), not a sentence that quotes it
+        if (n.text.startsWith(TYPING) && n.text.length() <= TYPING.length() + 3) return;
+        lines.add(n.text);
     }
 
     private static boolean own(Node n, String sent) {
@@ -367,14 +370,15 @@ final class CoreApp {
         if (why != null) throw new Failed(why);
     }
 
-    private static List<Node> look(Screen s) {
+    private List<Node> look(Screen s) {
         go(s);
         List<Node> nodes = s.look();
+        if (!inCore(nodes)) reached = false; // left or lost: it has to be reached through Projects again
         go(s);
         return nodes;
     }
 
-    private static List<Node> core(Screen s) {
+    private List<Node> core(Screen s) {
         List<Node> nodes = look(s);
         if (!inCore(nodes)) throw new Failed("screen");
         return nodes;
@@ -429,7 +433,7 @@ final class CoreApp {
         while (true) {
             List<Node> nodes = look(s);
             if (nodes.isEmpty()) {
-                reached = tabTapped = rowTapped = false;
+                tabTapped = rowTapped = false;
                 if (!started) {
                     go(s);
                     if (!s.start()) throw new Failed("no-app");
@@ -437,19 +441,20 @@ final class CoreApp {
                     started = true;
                 }
             } else {
-                // a parked screen that stopped being the Core thread has to be reached anew
-                if (!rowTapped && !inCore(nodes)) reached = false;
-                switch (next(nodes, tabTapped, reached)) {
+                switch (next(nodes, tabTapped, reached || rowTapped)) {
                     case READY:
+                        // before anything is cleared or typed, and before a start says it is on
+                        if (!asks(field(nodes))) throw new Failed("screen");
+                        reached = true;
                         return nodes;
                     case ROW:
-                        go(s);
-                        if (s.tap(row(nodes))) reached = rowTapped = true;
+                        tap(s, row(nodes));
+                        rowTapped = true;
                         break;
                     case TAB:
                         reached = rowTapped = false;
-                        go(s);
-                        if (s.tap(tab(nodes))) tabTapped = true;
+                        tap(s, tab(nodes));
+                        tabTapped = true;
                         break;
                     case BACK:
                         if (backs < 3) {
@@ -484,7 +489,7 @@ final class CoreApp {
     }
 
     /** Waits until Core is done with what can be seen, then reads from under his message to the end of the thread. */
-    private static void read(Screen s, List<Node> now, String sent, long until, Result r) {
+    private void read(Screen s, List<Node> now, String sent, long until, Result r) {
         String seen = "";
         long changed = s.now();
         while (true) {
@@ -494,7 +499,11 @@ final class CoreApp {
                 changed = s.now();
             }
             List<String> view = after(now, sent);
-            if (view != null && !view.isEmpty()) r.reply = String.join("\n", view); // kept in case it can't be got back
+            if (view != null && !view.isEmpty()) {
+                // kept in case it can't be got back; a view with less of the same does not replace it
+                String text = String.join("\n", view);
+                if (!r.reply.startsWith(text)) r.reply = text;
+            }
             Node list = list(now);
             boolean something = view == null || !view.isEmpty() || list != null && list.down;
             if (something && (!typing(now) && s.now() - changed >= SETTLE_MS || s.now() >= until)) break;
@@ -516,7 +525,7 @@ final class CoreApp {
         }
         // (changed carries over, so a short answer that has been still long enough is not waited for twice)
         List<String> read = new ArrayList<>(), prior = new ArrayList<>();
-        String last = r.reply;
+        String kept = r.reply, last = r.reply;
         boolean gap = false, scrolled = false;
         while (true) {
             List<String> view = after(now, sent);
@@ -536,7 +545,7 @@ final class CoreApp {
             Node list = list(now);
             boolean more = list != null && list.down;
             if (!typing && !more && !read.isEmpty() && s.now() - changed >= SETTLE_MS) {
-                r.cut = gap || all.length() < r.reply.length();
+                r.cut = gap || !all.startsWith(kept); // what was seen has to be in it
                 return;
             }
             if (s.now() >= until && !read.isEmpty()) break;
