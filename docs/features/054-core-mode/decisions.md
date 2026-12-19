@@ -240,3 +240,11 @@ Both are real and small; one more loop with these binding:
 - F3: the boundary is not pinned to the confirmed message (a message node has no identity that survives scrolling). A
   new copy of his words while reading marks the answer cut off; the lines above the quote may be missing.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - Code review 5: a doubtful reading is said as cut off
+- Choice: the reviewer's strict rules. While waiting only a straight extension replaces what was read; a last scroll
+  down that reads nothing new means "cut off"; only dots or an ellipsis may follow the typing line. Device check G:
+  RISK: a status line in the thread that the answer later replaces now gives "cut off", and if it is longer than the
+  answer it is said instead of the answer. RISK: if the real list still scrolls when all its text is already read (only
+  buttons below, or the rest of a paragraph partly on screen), long answers say "cut off" though complete.
+- By: Coder (claude-sonnet-5-5)

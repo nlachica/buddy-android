@@ -170,3 +170,23 @@ F3 [minor] A question mark still counts as typing - `CoreApp.java:119-124,162,33
 Reviewed `main...HEAD` at `d77443aa`. The round 4 examples now pass, including the documented warning for a repeated question. All 84 focused JVM tests and 30 glasses plugin tests passed. The local build's changed production sources matched HEAD. [GitHub Actions run 50552480478](https://github.com/nlachica/buddy-android/actions/runs/50552480478) passed both helper-tests and apk. The additional probes used synthetic screens. The real Claude UI, locked-phone behavior, latency and glasses playback remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 5)
+
+Round 2 of the second loop. The round 3 F1 and F2 fixes of `decisions.md` had already passed; this answers the open
+findings.
+
+F1: fixed in d3fa760e. While waiting, only a straight extension replaces what was read, so a view with a row gone keeps
+the earlier words and the final answer is said as cut off. Test: the middle-row case in
+`lessOfTheSameDoesNotReplaceWhatWasRead`, with and without the screen going.
+
+F2: fixed in 3ab9a2f4. If nothing new is read after the last scroll down, the words read are kept and said as cut off.
+Test: `aScrollThatBringsNothingNewIsNotTheEnd` (no readable row, and only old rows).
+
+F3: fixed in 83743a49. Only dots or an ellipsis may follow "Claude is typing". Test:
+`aQuotedTypingLineDoesNotStopTheNextTurn` now includes "Claude is typing?"; a real indicator still blocks.
+
+Checked: whole app compiles with `javac` on the phone; 658 of 660 JUnit tests pass. The 2 failures are the same
+`UnsatisfiedLinkError`s on Android native methods as before (`BypassTest`, `SettingsCoverageTest`);
+`OnnxWakeEngineTest` and `WakeIdleTest` were left out, as before. Glasses plugin tests not rerun (plugin unchanged).
+Android CI build: CI-only. Real Claude app, locked phone and glasses: not tried.
