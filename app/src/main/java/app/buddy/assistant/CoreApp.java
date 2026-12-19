@@ -58,14 +58,25 @@ final class CoreApp {
         return field.text.trim().isEmpty() || ASK.equals(field.text);
     }
 
-    /** The thread's own heading says Core: a heading outside what scrolls, so no message can pass for it. */
-    static boolean inCore(List<Node> nodes) {
-        Node field = field(nodes);
-        if (field == null) return false;
+    /**
+     * The toolbar heading, which says where the app is: the only heading outside what scrolls (so no message can pass
+     * for it), with no text above it. null when that is not clear.
+     */
+    static Node title(List<Node> nodes) {
+        Node title = null;
         for (Node n : nodes) {
-            if (n.heading && !n.listed && !n.editable && CORE.equals(n.text) && n.y < field.top) return true;
+            if (!n.heading || n.listed || n.editable || n.text.isEmpty()) continue;
+            if (title != null) return null;
+            title = n;
         }
-        return false;
+        if (title == null) return null;
+        for (Node n : nodes) if (!n.listed && !n.editable && !n.text.isEmpty() && n.top < title.top) return null;
+        return title;
+    }
+
+    static boolean inCore(List<Node> nodes) {
+        Node field = field(nodes), title = title(nodes);
+        return field != null && title != null && CORE.equals(title.text) && title.y < field.top;
     }
 
     private static Node only(List<Node> nodes, String label) {
@@ -86,8 +97,10 @@ final class CoreApp {
         return tab;
     }
 
+    /** The Core row, only once the Projects view is the one showing: its tab is there on other views too. */
     static Node row(List<Node> nodes) {
-        return tab(nodes) == null ? null : only(nodes, CORE);
+        Node title = title(nodes);
+        return title == null || !PROJECTS.equals(title.text) || tab(nodes) == null ? null : only(nodes, CORE);
     }
 
     /**
@@ -146,10 +159,15 @@ final class CoreApp {
         return !n.editable && spaced(n.text).equals(spaced(sent));
     }
 
+    private static int newest(List<Node> nodes, String sent) {
+        int at = -1;
+        for (int i = 0; i < nodes.size(); i++) if (own(nodes.get(i), sent)) at = i;
+        return at;
+    }
+
     /** The lines under the newest copy of his message, or null when it is not on the screen. */
     static List<String> after(List<Node> nodes, String sent) {
-        int anchor = -1;
-        for (int i = 0; i < nodes.size(); i++) if (own(nodes.get(i), sent)) anchor = i;
+        int anchor = newest(nodes, sent);
         if (anchor < 0) return null;
         boolean scrolls = list(nodes) != null;
         List<String> lines = new ArrayList<>();
@@ -164,24 +182,37 @@ final class CoreApp {
         return lines;
     }
 
-    /** Adds a later look's lines to those read. False when nothing joins them: some may be missing in between. */
-    static boolean join(List<String> read, List<String> view) {
-        if (view.isEmpty() || Collections.indexOfSubList(read, view) >= 0) return true;
-        for (int k = Math.min(read.size(), view.size()); k > 0; k--) {
-            int from = read.size() - k;
-            boolean same = true;
-            for (int i = 0; same && i < k; i++) { // (the last one may have grown meanwhile)
-                String old = read.get(from + i), now = view.get(i);
-                same = i == k - 1 ? now.startsWith(old) : now.equals(old);
-            }
-            if (!same) continue;
-            read.set(read.size() - 1, view.get(k - 1));
-            read.addAll(view.subList(k, view.size()));
-            return true;
+    /** Do the last k lines read begin this view? (The last one may have grown meanwhile.) */
+    private static boolean overlaps(List<String> read, List<String> view, int k) {
+        for (int i = 0; i < k; i++) {
+            String old = read.get(read.size() - k + i), now = view.get(i);
+            if (i == k - 1 ? !now.startsWith(old) : !now.equals(old)) return false;
         }
-        boolean first = read.isEmpty();
-        read.addAll(view);
-        return first;
+        return true;
+    }
+
+    /**
+     * Adds a look's lines to those read. prior: the lines of the look before; scrolled: the driver moved the list in
+     * between, so the same words are a new place. False when some may be missing: nothing joins them, or repeated text
+     * joins them in more than one way (then the least is taken as read).
+     */
+    static boolean join(List<String> read, List<String> view, List<String> prior, boolean scrolled) {
+        if (view.isEmpty() || !scrolled && Collections.indexOfSubList(prior, view) >= 0) return true;
+        int most = Math.min(read.size(), view.size()), overlap = 0, ways = 0;
+        if (!scrolled && !prior.isEmpty() && prior.size() <= most && overlaps(read, view, prior.size())) {
+            overlap = prior.size(); // the same place, grown
+            ways = 1;
+        } else {
+            for (int k = most; k > 0; k--) {
+                if (!overlaps(read, view, k)) continue;
+                overlap = k;
+                ways++;
+            }
+        }
+        boolean sure = read.isEmpty() || ways == 1 && !(scrolled && view.equals(prior));
+        if (overlap > 0) read.set(read.size() - 1, view.get(overlap - 1));
+        read.addAll(view.subList(overlap, view.size()));
+        return sure;
     }
 
     private static int copies(List<Node> nodes, String sent) {
@@ -190,11 +221,16 @@ final class CoreApp {
         return n;
     }
 
-    /** Is the message just sent on screen? An unchanged screen is never proof. */
+    /**
+     * Is the message just sent on screen? An unchanged screen is never proof. Nor is an older copy of it that a larger
+     * view brought in: with something under it, what was last before sending has to be above it.
+     */
     static boolean shown(List<Node> before, List<Node> now, String sent) {
-        if (copies(now, sent) > copies(before, sent)) return true;
-        List<String> tail = after(now, sent), old = after(before, sent);
-        return tail != null && tail.isEmpty() && !(old != null && old.isEmpty());
+        List<String> tail = after(now, sent), old = after(before, sent), was = listed(before);
+        if (tail == null) return false;
+        if (!tail.isEmpty() && !was.isEmpty()
+                && !listed(now.subList(0, newest(now, sent))).contains(was.get(was.size() - 1))) return false;
+        return copies(now, sent) > copies(before, sent) || tail.isEmpty() && !(old != null && old.isEmpty());
     }
 
     /** The screen for the log: positions, flags and lengths, never a word of it (labels known here by name). */
@@ -313,7 +349,9 @@ final class CoreApp {
             while (true) {
                 pause(s, 250);
                 now = core(s);
-                if (shown(before, now, sent)) break;
+                Node f = field(now);
+                // the same field emptied (Send took it), and his message newly there
+                if (f.live.equals(focused.live) && empty(f) && shown(before, now, sent)) break;
                 if (s.now() - sentAt >= SHOWN_MS) throw new Failed("not-sent");
             }
             left = "";
@@ -437,6 +475,14 @@ final class CoreApp {
         return b.toString();
     }
 
+    /** The screen went while reading: what was read is still said, as cut off. */
+    private static boolean gone(List<Node> nodes, Result r) {
+        if (inCore(nodes)) return false;
+        if (r.reply.isEmpty()) throw new Failed("screen");
+        r.cut = true;
+        return true;
+    }
+
     /** Waits until Core is done with what can be seen, then reads from under his message to the end of the thread. */
     private static void read(Screen s, List<Node> now, String sent, long until, Result r) {
         String seen = "";
@@ -448,11 +494,13 @@ final class CoreApp {
                 changed = s.now();
             }
             List<String> view = after(now, sent);
+            if (view != null && !view.isEmpty()) r.reply = String.join("\n", view); // kept in case it can't be got back
             Node list = list(now);
             boolean something = view == null || !view.isEmpty() || list != null && list.down;
             if (something && (!typing(now) && s.now() - changed >= SETTLE_MS || s.now() >= until)) break;
             pause(s, 250);
-            now = core(s);
+            now = look(s);
+            if (gone(now, r)) return;
         }
         // the thread may have followed the answer down past his message: back up to it
         for (int ups = 0; after(now, sent) == null; ups++) {
@@ -462,39 +510,46 @@ final class CoreApp {
                 return;
             }
             pause(s, 400);
-            now = core(s);
+            now = look(s);
+            if (gone(now, r)) return;
+            changed = s.now();
         }
-        List<String> read = new ArrayList<>();
-        boolean gap = false;
-        changed = s.now();
+        // (changed carries over, so a short answer that has been still long enough is not waited for twice)
+        List<String> read = new ArrayList<>(), prior = new ArrayList<>();
+        String last = r.reply;
+        boolean gap = false, scrolled = false;
         while (true) {
             List<String> view = after(now, sent);
-            if (!join(read, view != null ? view : listed(now))) gap = true;
+            if (view == null) view = listed(now);
+            if (!join(read, view, prior, scrolled)) gap = true;
+            if (!view.isEmpty()) {
+                prior = view;
+                scrolled = false;
+            }
             String all = String.join("\n", read);
-            if (!all.equals(r.reply)) {
-                r.reply = all;
+            if (!all.equals(last)) {
+                last = all;
                 changed = s.now();
             }
+            if (all.length() >= r.reply.length()) r.reply = all; // never less than was seen before going back up
             boolean typing = typing(now);
             Node list = list(now);
             boolean more = list != null && list.down;
             if (!typing && !more && !read.isEmpty() && s.now() - changed >= SETTLE_MS) {
-                r.cut = gap;
+                r.cut = gap || all.length() < r.reply.length();
                 return;
             }
             if (s.now() >= until && !read.isEmpty()) break;
             if (!typing && more) {
                 if (!scroll(s, list, true)) break;
+                scrolled = true;
                 changed = s.now(); // the new place gets as long to draw as the first
                 pause(s, 400);
             } else {
                 pause(s, 250);
             }
             now = look(s);
-            if (!inCore(now)) {
-                if (read.isEmpty()) throw new Failed("screen");
-                break;
-            }
+            if (gone(now, r)) return;
         }
         r.cut = true;
     }

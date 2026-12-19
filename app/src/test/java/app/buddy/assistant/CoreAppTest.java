@@ -187,16 +187,37 @@ public class CoreAppTest {
         assertTrue(CoreApp.shown(answered, thread("", SENT, "At nine.", SENT), SENT));
         assertTrue(CoreApp.shown(thread("", "x"), unanswered, SENT));
         assertTrue(CoreApp.shown(answered, unanswered, SENT));
+        assertFalse("an older copy come into view", CoreApp.shown(thread("", "Old answer"),
+                thread("", SENT, "Old answer"), SENT));
+        assertTrue(CoreApp.shown(thread("", "Old answer"), thread("", "Old answer", SENT, "At nine."), SENT));
+    }
+
+    private static boolean join(List<String> read, List<String> prior, boolean scrolled, String... view) {
+        boolean sure = CoreApp.join(read, Arrays.asList(view), new ArrayList<>(prior), scrolled);
+        prior.clear();
+        prior.addAll(Arrays.asList(view));
+        return sure;
     }
 
     @Test public void joiningLooks() {
-        List<String> read = new ArrayList<>();
-        assertTrue(CoreApp.join(read, Arrays.asList("a", "b", "c")));
-        assertTrue(CoreApp.join(read, Arrays.asList("b", "c", "d")));
-        assertTrue("grown", CoreApp.join(read, Arrays.asList("d and more", "e")));
-        assertTrue("seen", CoreApp.join(read, Arrays.asList("a", "b")));
+        List<String> read = new ArrayList<>(), prior = new ArrayList<>();
+        assertTrue(join(read, prior, false, "a", "b", "c"));
+        assertTrue(join(read, prior, true, "b", "c", "d"));
+        assertTrue("grown", join(read, prior, true, "d and more", "e"));
+        assertTrue("a smaller view of the same place", join(read, prior, false, "d and more"));
         assertEquals(Arrays.asList("a", "b", "c", "d and more", "e"), read);
-        assertFalse("a gap", CoreApp.join(read, Arrays.asList("x")));
+        assertFalse("a gap", join(read, prior, true, "x"));
+    }
+
+    @Test public void repeatedTextIsNotTakenAsRead() {
+        List<String> read = new ArrayList<>(), prior = new ArrayList<>();
+        join(read, prior, false, "a", "b");
+        assertTrue("same place, grown", join(read, prior, false, "a", "b", "a", "b"));
+        assertEquals(Arrays.asList("a", "b", "a", "b"), read);
+        assertFalse("scrolled onto the same words", join(read, prior, true, "a", "b", "a", "b"));
+        read = new ArrayList<>(Arrays.asList("p", "x", "y"));
+        prior = new ArrayList<>(Arrays.asList("x", "y"));
+        assertFalse(join(read, prior, true, "x", "y"));
     }
 
     @Test public void shapeHasNoWords() {
@@ -440,6 +461,84 @@ public class CoreAppTest {
             if (count(s.did, "send") == 1) nodes.get(0).text = "Holiday plans";
         };
         assertEquals("screen", new CoreApp().ask(s, WORDS).error);
+    }
+
+    @Test public void aStaleViewAfterTheTabTapIsNotTheProjects() {
+        Fake s = new Fake(false);
+        s.change = nodes -> {
+            if (nodes.get(0).text.equals("Projects")) nodes.get(0).text = "Chats"; // Core row and tab still there
+        };
+        assertEquals("no-core", new CoreApp().ask(s, WORDS).error);
+        assertEquals(0, count(s.did, "row"));
+        assertEquals(0, count(s.did, "type"));
+        assertEquals(0, count(s.did, "send"));
+    }
+
+    @Test public void onlyTheToolbarHeadingSaysWhereItIs() {
+        for (boolean isHeading : new boolean[]{true, false}) {
+            Fake s = new Fake(false);
+            s.change = nodes -> {
+                if (!nodes.get(0).text.equals("Core")) return;
+                Node other = at("Holiday plans", 10, 40);
+                other.heading = isHeading;
+                nodes.add(0, other); // another title, with a Core heading under it
+            };
+            assertEquals("no-core", new CoreApp().ask(s, WORDS).error);
+            assertEquals(0, count(s.did, "type"));
+            assertEquals(0, count(s.did, "send"));
+        }
+    }
+
+    @Test public void anOlderCopyComingIntoViewIsNotTheSend() {
+        for (boolean clears : new boolean[]{false, true}) {
+            Fake s = new Fake(false);
+            s.thread.addAll(Arrays.asList(SENT, "Old answer"));
+            s.top = 1; // the old question is above the view
+            s.answer = null;
+            s.after = what -> {
+                if (what.equals("look") && count(s.did, "send") == 1) {
+                    s.top = 0;
+                    if (clears) s.draft = "";
+                }
+            };
+            CoreApp.Result r = new CoreApp().ask(s, WORDS);
+            assertEquals("not-sent", r.error);
+            assertEquals("", r.reply);
+        }
+    }
+
+    @Test public void repeatedLinesAcrossPagesAreKeptAndSaidToBeUnsure() {
+        Fake s = new Fake(false);
+        s.rows = 4;
+        s.answer = Arrays.asList("A", "B", "C", "D", "E", "C", "D", "E", "C");
+        CoreApp.Result r = new CoreApp().ask(s, WORDS);
+        assertNull(r.error);
+        assertEquals(String.join("\n", s.answer), r.reply);
+        assertTrue(r.cut);
+    }
+
+    @Test public void whatWasSeenBeforeItScrolledAwayIsStillSaid() {
+        for (boolean screenGoes : new boolean[]{false, true}) {
+            Fake s = new Fake(false);
+            s.answer = Arrays.asList("one", "two", "three");
+            int[] seen = {0};
+            s.change = nodes -> {
+                if (s.thread.size() < 4 || ++seen[0] == 1) return; // the answer is on screen for one look
+                if (screenGoes) nodes.clear();
+                else nodes.removeIf(n -> n.listed); // his message and the answer left, with no way back
+            };
+            CoreApp.Result r = new CoreApp().ask(s, WORDS);
+            assertNull(r.error);
+            assertEquals("one\ntwo\nthree", r.reply);
+            assertTrue(r.cut);
+        }
+    }
+
+    @Test public void aShortAnswerSettlesOnce() {
+        Fake s = new Fake(false);
+        assertEquals("At nine.", new CoreApp().ask(s, WORDS).reply);
+        // drawing, the answer a second after Send, then one second still
+        assertTrue("" + s.time, s.time < 3500);
     }
 
     private static List<String> twenty() {
