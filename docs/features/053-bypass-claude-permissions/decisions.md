@@ -66,3 +66,30 @@
 - Choice: leave it: the brief says "from the chat's next run (like the folder setting)". A process kept alive by
   background jobs keeps the mode it started with; the GUIDE says so, and Stop ends it.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-19 - No retry when an agent refuses the flags (supersedes "A refused bypass start falls back...")
+- Options: keep the retry, tightened to a confirmed pre-start failure (a marker that no agent event came out, in two
+  stream functions, plus a stand-in for a late failure); drop it and use the existing error path.
+- Choice: drop it (plan review round 1, F3). The error log covers the whole run, so a text match can't prove nothing
+  had begun, and proving it is more code than the brief asks for. A refused start shows the agent's own words
+  (`buddy-run:2323-2332`); any other approvals mode starts the chat as before, and the GUIDE says so. In exchange the
+  real-agent checks P1 and P2 are blocking for the Verifier before merge.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F3
+
+## 2026-12-19 - The "only runs with a shell and files" condition is put to Nicholas (Q1), plan written on "yes"
+- Options: decide it in the plan (round 0); meet the clarification's "every chat on Bypass" with the same
+  capabilities; ask.
+- Choice: ask (plan review round 1, F1), recommending the condition. Same capabilities can't be kept exactly: in
+  bypass mode Claude Code ignores the allow list (deny rules could stop Bash/Write/Edit, but not reads outside the
+  run's folder), and Codex's flag removes the read-only sandbox. T6 and the `rule` half of T4 are acceptance criteria
+  once his answer is in the brief.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F1; answer pending from Nicholas
+
+## 2026-12-19 - The words go in the sheet's summary line and name the rules switch
+- Options: `chat_approvals_bypass_info` (round 0; read nowhere); a tag in `chat_approvals_bypass_goes`; the summary
+  `chat_approvals_bypass_sum`.
+- Choice: the summary line, plus the `buddy_settings` card and the GUIDE, one sentence that states the condition as
+  "a run that has a shell and files" and names both ways a run gets them (the chat's Linux tools; the rules screen's
+  "Shell and files in a rule's run", whatever the chat's Linux tools say). A tag is too short to carry the rule case.
+  `_info` is left as it is.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F2

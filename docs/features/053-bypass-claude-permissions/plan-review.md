@@ -14,3 +14,45 @@ F4 [minor] The saved-service test cannot reach the intended launch as written - 
 F5 [minor] The tests miss the Glasses argument combination - T10 counts calls and T1-T7 leave argument 13 empty (`plan.md:90,116`). Swapping or dropping a placeholder can pass those checks. The reported path supplies `quick` in slot 13 (`ChatHub.java:448-452,897-900`), and the current quick tests run with Linux tools off (`linux/test/run.sh:277-281`). -> Add one Linux-enabled `quick bypass` case to the existing quick tests. Check phone-only initial MCP configuration and the bypass flag together, including the resumed launch in the existing reload case.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - the exception goes to Nicholas as Q1 (new `## Questions for Nicholas` in `plan.md`), recommendation
+first: the flags only in runs that have a shell and files. The plan is written on that answer; T6 and the `rule` half
+of T4 are marked as acceptance criteria only once the orchestrator has his answer in the brief, and Q1 says what
+flips if he picks otherwise (one condition in the helper's `YOLO` line, two tests, the words). Not taken: "meet the
+launch requirement with the same capabilities". Checked, it can't be done exactly: in bypass mode Claude Code ignores
+the allow list, so a Linux-off chat would need deny rules for Bash/Write/Edit/NotebookEdit, and its Read/Glob/Grep
+(today held to the run's folder plus the listed paths only because nothing else is allowed) would open to all of
+Buddy's Linux, with no deny pattern for "outside this folder"; Codex's flag removes the `read-only` sandbox that
+`buddy-run:1008-1013` relies on. And it would remove no prompt: all the agent is refused in such a run is the shell
+and files themselves. That is option C in Q1.
+
+F2: accepted - confirmed: `chat_approvals_bypass_info` has no reader (`grep` finds it only in `strings.xml`); the
+sheet shows `chat_approvals_bypass_sum` / `_goes` / `_asks`. Step 3 (was 4) now edits `chat_approvals_bypass_sum`,
+leaves `_info` alone, and the sentence in all three places (sheet, `buddy_settings` card, GUIDE) names the condition
+as "a run that has a shell and files", spells out both cases (the chat's and its team's runs with Linux tools on; a
+notification rule's run with "Shell and files in a rule's run" on, whatever the chat's Linux tools say) and says
+"from the chat's next run". The plan has the sentence checked against both opposite combinations (Design, "Words"),
+T12 keeps the three texts from drifting, and the Risks bullet on rule runs now names the Linux-off + rule-switch-on
+case.
+
+F3: accepted - the fallback is gone (old step 2, T8, P3, the `BUDDY_FAKE_REFUSE` stand-in). A refused start shows the
+agent's own words through the existing error path (`buddy-run:2323-2332`); nothing is run twice. What replaces it:
+P1 and P2 (the real Claude Code and Codex accept the launch, as root, in Buddy's Linux) are the Verifier's blocking
+checks before merge, not after release, and the GUIDE gets one clause on what to do if a later agent update refuses
+the start (set the chat to another approvals mode until Buddy is updated). Recorded in `decisions.md` as superseding
+the fallback entry.
+
+F4: accepted - `as_agent` takes an optional model (7th word) and T2 uses `@ant/a1` (`run.sh:490`). The capture
+stand-in also writes `ANTHROPIC_BASE_URL=` and `IS_SANDBOX=`; T2 asserts the relay address, `--model a1`, the flag
+and `IS_SANDBOX=1` together, and the same launch without the word (relay address there, `IS_SANDBOX=` empty), so an
+ordinary launch can't pass it. Found while checking: pipeline runs have `IS_SANDBOX=1` in their own environment (it
+is set in this run), so `as_agent` and `quick` start the helper with `env -u IS_SANDBOX`; otherwise T5/T6 would fail
+on the phone and pass in CI.
+
+F5: accepted - `quick` takes an optional dev and bypass word, and T11 adds two cases to the quick tests: Linux tools
+on + `quick` + `bypass` (initial MCP config is `phone` only, the flag and `Bash` are both there), and the existing
+legacy reload case run the same way (2 launches; the resumed one has `--resume`, all the servers and the flag). On
+the app side T10 no longer only counts: at each of the three `"ask"` sites the call must end `ses.folder, <the quick
+argument or "">, Bypass.agentArg(...)`, so a dropped or swapped placeholder fails.
