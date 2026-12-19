@@ -67,3 +67,45 @@
 - Choice: the same minute a chat's screen gets after a run, unless the mode is on again or the chat runs. Work
   content does not sit on a hidden screen for long.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-19 - The mode is on from an accepted "start core"; a failed start counts as failure 1 (replaces "a failed start leaves the mode off")
+- Options: on only after the thread is open, a failed start leaves it off; on at once, the start is an operation
+  like a turn.
+- Choice: on at once (plan review F4). While it prepares, other speech gets "Core is busy" instead of going to
+  Buddy's model, and "exit core" cancels the start. A failed start says the error and "Still in Core mode."; the next
+  utterance retries; a second failure exits (`brief.md:28`). "Core mode on." is still said only once the thread is
+  open. The rules live in a pure `CoreMode.State` so the sequences are tested.
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 1
+
+## 2026-12-19 - Core mode reserves the Glasses chat's hidden screen and closes it on exit (replaces "rests and closes a minute later")
+- Options: only refuse Core turns while the chat runs; end the mode when the chat starts a run; reserve the screen.
+- Choice: reserve (F2). While `CoreMode.holds` the chat's screen tools are refused in `Tools.call`, `StepLog` takes
+  no picture and `runEnded` leaves the screen alone. Exit closes the display (`Background.closeNow`) before the hold
+  ends, so no later run can read the thread. Live thumbnails Nicholas opens himself are not blocked: nothing is
+  stored and no model reads them.
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 1
+
+## 2026-12-19 - The driver's screen rules fail closed; the account check stays "Core is found"
+- Options: add a work-account marker now; tighten what is already read.
+- Choice: tighten (F1). Top application window only and only the Claude app's; the header is the topmost text and
+  says exactly "Core"; "Core" is tapped only right after the driver's own "Projects" tap; the field must be empty
+  (a draft is not overwritten); exactly one enabled Send, not above the field, checked on a fresh look after typing.
+  No account marker: how the app shows the account is unknown and may not be looked up in this run; `brief.md:25`
+  accepts "Core can't be found" as the test. Device check C looks for a marker.
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 1
+
+## 2026-12-19 - The reply is read only under a newly shown copy of his message; the before/after difference is dropped (replaces the fallback in "The reply is what follows his own message")
+- Options: keep the difference fallback; require proof of the new message.
+- Choice: proof (F3): more copies of the sent text than before sending, or the last copy with nothing after it.
+  Without an anchor nothing is read. A reply so long that his message scrolls off is said as "too long" and is not
+  a failure.
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 1
+
+## 2026-12-19 - One 60 s timer on the main thread ends an operation; the driver checks `stop()` around every action
+- Options: trust the worker's own deadline and an interrupt; a main-thread timer plus a stop check; shorter helper
+  socket timeouts.
+- Choice: timer plus check (F5). A helper call can block 70 s and cannot be interrupted, so the reply is ended by
+  the timer and a late worker finds `stop()` set before it can tap. One thread per operation. The driver runs
+  against a small `Screen` interface so this is tested with a fake. Idle time is `elapsedRealtime` and is checked
+  when an utterance arrives, since the timer stands still in deep sleep (F6).
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 1

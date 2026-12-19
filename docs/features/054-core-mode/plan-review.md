@@ -19,3 +19,99 @@ F7 [major] The display check never proves a longer reply is readable - `brief.md
 F8 [minor] The proposed privacy check rejects the planned parser - The grep in `plan.md:185` matches the required `send(nodes)` declaration at line 101. -> Match the actual chat dispatch calls, such as `hub.sendGlasses(`, and check logging and persistence sinks separately.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+Code citations checked; all eight findings describe real gaps. Fixes are kept to conditions on what the driver already
+reads, one pure state object and one small seam for tests. Section names below are in the revised `plan.md`.
+
+F1: accepted in part - what changed ("CoreApp", "Safety rules"):
+- `look` reads only the topmost application window of the display, and only when it is the Claude app's. A dialog,
+  sheet or another app on top leaves no composer, so the turn fails `screen`; nothing is searched "across windows".
+- Header: `inCore` needs the exact-`Core` node to be the topmost text of that window (no text above it), not any
+  "Core" before the field. A personal chat that mentions Core does not pass.
+- Navigation: `Core` is tapped only as the step after the driver's own `Projects` tap in the same `prepare`, never
+  from a chat list or home screen.
+- Field and Send: the composer must be empty (or hold the driver's own unsent text) before typing; a draft fails
+  `screen` and is not overwritten. After typing, one fresh look must still be `inCore`, hold exactly the typed text,
+  and show exactly one enabled `Send` that is not above the composer; that node is tapped once. Two Sends, a Send in
+  a card above the field, a disabled Send: fail closed.
+- Negative cases are tests on synthetic nodes (Test plan, "screen" and "driver" rows).
+- Rejected part: a "verified work-account signal". Nobody has seen how the app shows the account (research
+  "Constraints": unverified; opening the app in this run would pull work content in), and `brief.md:25` names the
+  test itself: "not on the work account or Core can't be found", which is the skill's proxy too. Inventing a marker
+  blind would be a guess. Device check C now records which marker (by name and position, no content) tells the
+  accounts apart; if one sits on the Projects -> Core path it becomes one more constant. The remaining hole (the app
+  switched to a personal account that has its own chat or project titled exactly "Core", left open) is in Risks.
+
+F2: accepted - what changed ("Reserving the screen"):
+- `CoreMode.holds(chat)` is true from an accepted "start core" until the display is closed. While it holds:
+  `Tools.call` refuses the Glasses chat's screen tools (one condition where the hidden display is picked, so
+  `read_screen`, `screenshot`, `do_steps` and the rest never reach that display); `StepLog.shoot` takes no picture
+  for that chat (it shoots after every tool, also non-screen ones); `ChatHub.runEnded` neither rests nor closes it.
+- Exit closes the display at once (`Background.closeNow`, the helper call made on the calling thread) and only then
+  clears the hold. The rest-for-a-minute after exit is gone, so no image or thread is left for the next run. A failed
+  start now keeps the mode on (F4), so its display is closed by the same exit.
+- Background access is rechecked before every action (`Screen.stop()` returns `setup` when `Background.on` is false).
+- "Turns are refused while the Glasses chat runs" is dropped (the reservation replaces it); "start core" is still
+  refused while that chat is running, since its agent may be mid-step on the screen.
+- Proof: `CoreModeTest` (hold from start to closed, through exit, failure exit and idle); the three one-line call
+  sites by grep and review (`Tools.call` has no unit seam); device check H (a message typed into the Glasses chat
+  during Core mode and right after exit).
+- Not changed: the live thumbnails Nicholas can open himself (`Bubble`, `MonitorActivity`, paired devices) still
+  show the screen. They are his own eyes, stored nowhere and read by no model; the brief's rule is about the model,
+  chat history, memory and the vault.
+
+F3: accepted - what changed ("ask"):
+- The `fresh` before/after fallback is removed. No anchor means no reply.
+- New pure `shown(before, now, sent)`: the sent message counts as seen only when the screen has more copies of it
+  than before sending, or the last copy has nothing after it. An old identical question with its old answer under it
+  is neither, so the driver waits for the new bubble (5 s, else `not-sent`).
+- Every poll must still be `inCore` (same top window, same header); otherwise `screen` at once.
+- Tests: repeated question with a delayed new bubble (old answer never returned); a late answer with no anchor
+  (nothing read); the header changing mid-poll.
+- Consequence, stated in the plan: a reply so long that his message scrolls off the hidden screen can no longer be
+  read through the fallback. It is said as `core_err_long` and is not counted as a failure (Core did answer).
+
+F4: accepted - what changed ("CoreMode", `State`):
+- The mode is on from the moment "start core" is accepted (`on`, `busy`, hold set), not from the end of `prepare`.
+  While it prepares: "exit core" exits and invalidates the start (a late success is `STALE`); a second "start core"
+  and any other utterance get `core_busy` and never reach `hub.sendGlasses`.
+- A failed start is failure 1 and the mode stays on (`brief.md:28`); the next utterance retries through `ask`'s own
+  `prepare`; a second failure exits. Every first failure now ends with "Still in Core mode.", the second with "Core
+  mode off.", so the state is always announced. This reverses my earlier decision "a failed start leaves the mode
+  off" (new entry in `decisions.md`).
+- The mode's rules move into a pure `CoreMode.State` (`take`, `begin`, `end`, `off`), so these sequences are tested
+  through completion in `CoreModeTest`.
+
+F5: accepted - what changed ("CoreMode" turn, "CoreApp" driver):
+- Each start or turn is one operation with an id. A main-thread timer at 60 s ends it once (`end(op, false)`: the
+  reply is finished, the wake lock released, the failure counted); `end` answers `STALE` to any second result.
+- The driver calls `Screen.stop()` after every blocking call and before every action (open, start app, tap, type).
+  It returns a reason when the operation is no longer current (exit, timeout), when `controlRevoked()` is set (Stop,
+  now checked throughout, not only at entry) or when background access is off. A worker that comes back late from a
+  70 s helper read therefore cannot tap Send.
+- One thread per operation instead of one queue, so a stuck old operation does not hold up the next turn.
+- To test this, `prepare`/`ask` run against a small `CoreApp.Screen` interface (look, open, start, tap, type, sleep,
+  now, stop); the Android implementation is thin. `CoreAppTest` drives it with a scripted fake: stop, exit and
+  timeout arriving during a blocked call, asserting no tap follows.
+- Not done: a shorter socket timeout for helper calls. With the timer and the checks a long block is harmless.
+
+F6: accepted - what changed ("CoreMode", idle):
+- `lastAt` is `SystemClock.elapsedRealtime()` (counts deep sleep). `State.take` expires the mode before routing
+  every utterance, so a request after the deadline goes the normal way even if the timer has not fired. The timer
+  stays for the spoken "Core mode off" when nothing is said.
+- The announcement happens once: `take` flags the expiry, the glue says `core_off` on that utterance's reply, and
+  the late timer finds the mode off and does nothing. Tested in `CoreModeTest`.
+
+F7: accepted in part - what changed (Test plan check G, Questions for Nicholas):
+- Device check G: ask Core for a reply of about ten lines that ends with a known last word; note whether MemoMind's
+  AI page shows the end (scrolls or pages), and what the driver read on the phone side.
+- Option (c) (messages in the Glasses chat) is removed from the question; it contradicts the work-content rule.
+- Rejected part: building the transient 051 path now. `brief.md:27` says the display plugin is "fine, but not
+  required", each message carries "Keep it short.", and whether the AI page pages by itself is exactly what G
+  finds out. The question to Nicholas stays, with the transient path as the follow-up if G fails.
+
+F8: accepted - the check is now three greps: chat dispatch (`sendGlasses\(|hub\.send\(|noteInChat\(`), persistence
+(`StepLog\.|Prefs\.set|FileOutputStream|Sessions\.Msg`) and a listing of every `Log.` call for review. None matches
+`send(nodes)`.
