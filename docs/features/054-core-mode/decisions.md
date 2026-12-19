@@ -225,3 +225,9 @@ Everything else in plan.md stands.
 Both are real and small; one more loop with these binding:
 - F1: re-check the Core hold right before a team member launches/takes com.anthropic.claude (after Team.takeApp returns, not only before the wait); while Core mode holds the Claude app, any other launch of it is refused with a short message. Add a test for the queued-launch case.
 - F2: only clickable, enabled button nodes count as Send candidates; message text that reads "Send" is ignored, while a real competing button still stops the turn. Extend the fake with the review case.
+
+## 2026-12-19 - Code review 3, F2: a "button node" is one that is clickable, itself or through a parent
+- Options: require Android's Button class; clickable as everywhere else in the driver.
+- Choice: clickable. The app's Send is not known to report a class. RISK: if a message row in the real app is itself
+  clickable, a line that reads only "Send" still stops the turn (fails closed); `core shape` shows it (check C).
+- By: Coder (claude-sonnet-5-5)

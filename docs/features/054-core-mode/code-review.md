@@ -110,3 +110,19 @@ F2 [major] A reply line reading “Send” disables follow-up turns - `CoreApp.j
 Reviewed `main...HEAD` at `77515cce`. All 80 focused JVM tests and 30 glasses plugin tests passed. The existing JVM build's changed production sources matched HEAD. F1 is from tracing the launch and close paths. F2 was reproduced with synthetic data. Android CI, the real Claude UI, locked-phone behavior, latency and glasses playback remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 3)
+
+F1: fixed in 0cc586a6. `Tools.openApp` looks at the hold again after `Team.takeApp` returns, right before the launch
+(`CoreMode.afterWait`); on refusal the member's claim is released and it gets the short Claude-app message. The other
+agent launch of the app, `open_url`, already checks the hold right before it launches and never waits. Test:
+`aQueuedLaunchIsRefusedWhenCoreModeBeganDuringTheWait` (the helper, not `openApp` itself, which needs a phone).
+Device check H has the queued team launch.
+
+F2: fixed in 0f5daf90. Only enabled, clickable nodes are Send candidates, so a message line reading "Send" is ignored and a
+card's own "Send" button still stops the turn. Test: `aLineReadingSendDoesNotStopTheNextTurn` (the review's lines, a
+second turn with one Send, then a competing button).
+
+Checked: whole app compiles with `javac` on the phone; 655 of 657 JUnit tests pass. The 2 failures are the same
+`UnsatisfiedLinkError`s on Android native methods as in rounds 1 and 2 (`BypassTest`, `SettingsCoverageTest`).
+All 30 glasses plugin tests pass. Not run: the Android CI build (CI-only) and anything on the real Claude app.
