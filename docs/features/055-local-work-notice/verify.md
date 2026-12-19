@@ -2,13 +2,12 @@
 
 | Done-when item | Evidence | Result |
 |---|---|---|
-| Only WorkNotice requests local delivery | `WorkNoticeTest.onlyWorkNoticeRequestsLocalDelivery` checks the flag and scans the rest of the assistant Java package, including completion, approval, pause and control notifications. | PASS (source) |
-| Short title, chat list and Stop | `workTitlesLeaveTheAppNameToAndroid` and `ongoingNoticeStillListsChatsAndOffersStop` passed. All 19 XML titles matched the English target and the translations in decisions.md. | PASS (source and resources) |
-| Locked phone and paired displays | Android's local-only flag is advisory. Actual forwarding, the posted notification and Stop need the device check below. | PENDING |
+| Only WorkNotice requests local delivery | I checked the diff against 1545a71b and searched app/src/main/java. The only setLocalOnly call is WorkNotice.java line 93. Other builders are unchanged. | PASS |
+| Title, chat list and Stop | I checked the 19 resource diffs. Only work_title changed. English is “Working in the background”. The chat list and Stop action remain in the builder. | PASS |
+| Regression checks | I compiled and ran WorkNoticeTest with JDK 17 and JUnit 4.13.2. All three tests passed. git diff --check passed. [CI 50552868972](https://github.com/nlachica/buddy-android/actions/runs/50552868972) passed at 72156b06, including APK reproducibility. | PASS |
+| Paired displays | The Android hint cannot guarantee MemoMind behavior. Confirm on the devices below. | PENDING |
 
-The coder ran all three WorkNoticeTest checks directly with JDK 17 and JUnit 4.13.2 from the app module. The previous WorkNotice and resources failed the flag and title checks as expected.
-
-WorkNotice.java compiled in isolation against a cached Android jar and previously compiled Buddy classes. The full Gradle test and release build stopped before running tasks because this host lacks an Android SDK. Branch CI is pending.
+Claude approved round 1. F1 is resolved by the independent checks above. For F2 we kept the existing source-test style despite its sensitivity to formatting. F3 is an accepted watch tradeoff covered by step 3.
 
 ## Device check after an authorized install
 
