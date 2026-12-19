@@ -138,3 +138,23 @@ F3 [minor] An exact quotation can move the message boundary - `CoreApp.java:162-
 Both round 3 fixes passed review. GitHub reports [run 50550764377](https://github.com/nlachica/buddy-android/actions/runs/50550764377) succeeded on attempt 1 at `8495fd8f`, including helper-tests and apk. The supplied red status is no longer a blocker. I reviewed `main...HEAD`, recompiled the round 3 changes and focused tests against the existing local JVM build, and ran all 82 focused JVM tests and 30 glasses plugin tests successfully. The additional probes used synthetic data. The real Claude UI, locked-phone behavior, latency and glasses playback remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 4)
+
+This is round 1 of the second loop. The two round 3 fixes it was scoped to had passed; these are the new findings.
+
+F1: fixed in 3e2e0b77. A view with only part of what was seen (start, middle or end) no longer replaces it, and with no
+answer row left the saved words are said as cut off before the 50 s deadline. Test:
+`lessOfTheSameDoesNotReplaceWhatWasRead` (end gone, start gone, all gone; each with and without the screen going).
+
+F2: fixed in c8763ae8. Only the typing line itself (with up to 3 trailing characters) counts, and the reply filter uses
+the same rule. Test: `aQuotedTypingLineDoesNotStopTheNextTurn` (follow-up passes; a real indicator still blocks).
+
+F3: fixed in f7b5deb5, the warning only: a new copy of his message while reading marks the answer cut off. The boundary
+is not kept at the first copy, so the lines above the quote are not said (`decisions.md`). Test:
+`anAnswerQuotingHisMessageIsSaidToBeCut`.
+
+Checked: whole app compiles with `javac` on the phone; 657 of 659 JUnit tests pass. The 2 failures are the same
+`UnsatisfiedLinkError`s on Android native methods as before (`BypassTest`, `SettingsCoverageTest`);
+`OnnxWakeEngineTest` and `WakeIdleTest` were left out, as before. Android CI build: CI-only. Real Claude app, locked
+phone and glasses: not tried. All glasses plugin tests pass.

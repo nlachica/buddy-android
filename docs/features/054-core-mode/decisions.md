@@ -231,3 +231,12 @@ Both are real and small; one more loop with these binding:
 - Choice: clickable. The app's Send is not known to report a class. RISK: if a message row in the real app is itself
   clickable, a line that reads only "Send" still stops the turn (fails closed); `core shape` shows it (check C).
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - Code review 4 (round 1 of the second loop): answered although the loop was scoped to round 3
+- Choice: the loop's "round 3 F1 and F2" were already in and passed review; the next round's three findings got the
+  smallest fixes, one commit each.
+- F2: Core is "typing" only for a line or description that is "Claude is typing" plus at most 3 characters. RISK: if the
+  real indicator says more, a half-written answer that stands still for 1 s is read as complete (device check C).
+- F3: the boundary is not pinned to the confirmed message (a message node has no identity that survives scrolling). A
+  new copy of his words while reading marks the answer cut off; the lines above the quote may be missing.
+- By: Coder (claude-sonnet-5-5)
