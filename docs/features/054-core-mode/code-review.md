@@ -158,3 +158,15 @@ Checked: whole app compiles with `javac` on the phone; 657 of 659 JUnit tests pa
 `UnsatisfiedLinkError`s on Android native methods as before (`BypassTest`, `SettingsCoverageTest`);
 `OnnxWakeEngineTest` and `WakeIdleTest` were left out, as before. Android CI build: CI-only. Real Claude app, locked
 phone and glasses: not tried. All glasses plugin tests pass.
+
+## Round 5 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] Losing a middle line can reverse the answer without a warning - `CoreApp.java:507-511,534-556` replaces the saved answer whenever the new view is not a contiguous substring of it. In the fake, the question stayed visible and the first look showed “Action:” / “Do not” / “approve this request.” Removing only the middle row on subsequent looks returned “Action:” / “approve this request.” with `cut=false`. The final check compares against the already shortened copy. -> Keep the confirmed text when a later view drops rows. Accept a straight extension, and flag an unresolved gap if the final view cannot account for what was read. Add the middle-row case to `lessOfTheSameDoesNotReplaceWhatWasRead` and expect the original words with `cut=true`.
+
+F2 [major] A scroll that yields no new readable text can pass as the end - `CoreApp.java:207-223,539-556` accepts an empty view or a unique overlap covering the whole new view. With six answer rows A through F and four rows per screen, I left the heading, list and composer intact but removed the message nodes after the down-scroll. The fake returned A through C with `cut=false`. With five rows per screen and only the overlapping B through D readable at the bottom, it returned A through D with `cut=false`. Both miss the cutoff requirement in `decisions.md:154`. -> After a down-scroll, require readable progress before reporting completion. If the view settles empty or shows only old rows, keep the words read and set `cut=true`. Test both final views.
+
+F3 [minor] A question mark still counts as typing - `CoreApp.java:119-124,162,332` allows any three trailing characters. A synthetic answer starting with the standalone line “Claude is typing?” waited 50.2 s, omitted that line and blocked the next turn with `still-answering`. This needs that unusual wording to stay visible. -> Limit the suffix to dots or an ellipsis. Extend the follow-up test with the question mark and keep the real indicator case.
+
+Reviewed `main...HEAD` at `d77443aa`. The round 4 examples now pass, including the documented warning for a repeated question. All 84 focused JVM tests and 30 glasses plugin tests passed. The local build's changed production sources matched HEAD. [GitHub Actions run 50552480478](https://github.com/nlachica/buddy-android/actions/runs/50552480478) passed both helper-tests and apk. The additional probes used synthetic screens. The real Claude UI, locked-phone behavior, latency and glasses playback remain unverified.
+
+VERDICT: REVISE
