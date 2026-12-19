@@ -55,3 +55,18 @@
 - Options: speak the retry and wait for the speech before ending the reply; text only.
 - Choice: text only, in the glasses' text pane. Nothing of Buddy's is spoken for MemoMind to hear, so the limit of two retries is dropped.
 - By: Planner claude-fable-5-2
+
+## 2026-12-19 - A Live voice call does not approve a Hi Memo request either (plan review round 2 F1)
+- Options: leave `CodexLive.answerCard` alone (a call started in that chat takes a spoken "yes" as the approval, as in any chat); for an approval of a chat with a Hi Memo run, have Live point to the phone's screen.
+- Choice: the second, with the same `GlassesLink.runs` check as "Answer cards by voice", because the brief says these approvals are never given by voice. Two lines in `CodexLive`; questions in Live and other chats are as today.
+- By: Planner claude-fable-5-2
+
+## 2026-12-19 - Matcher order: whole name, then position, then names inside (round 2 F3; amends the glasses matcher)
+- Options: names first (round 1: "the second one" picks an option named One); positions first (an option named Two in first place loses to its number); whole name, then a whole choice phrase, then names inside the utterance.
+- Choice: the third. Names inside use `listenForCard`'s comparison, single characters included ("B please"). Two or more names are `UNCLEAR` on the glasses only.
+- By: Planner claude-fable-5-2
+
+## 2026-12-19 - Once the reply has ended for a question, the turn claims no further question (round 2 F4)
+- Options: let the poll say a later question on the ended reply (spoken, never shown, yet answerable); stop being "live" at that reply end.
+- Choice: the second: `RUNS` goes false there, as at the handover. A later question is read by the phone as any card. A voice answer starts a new turn and reply, where the next question is said.
+- By: Planner claude-fable-5-2
