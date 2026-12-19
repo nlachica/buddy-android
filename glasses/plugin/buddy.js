@@ -26,6 +26,7 @@ export const sdkStore = (s) => ({
 });
 
 export function createBuddy({ base, fetch, draw, sleep, store, alive = () => true, onCode = () => {} }) {
+  // drawnV is what the display holds: a state's v, '' for a message of our own, null when unknown (a failed write).
   let token = null, v = '', drawnV = null, cur = null, msg = null, tries = 0, wake = null, pairing = false;
   let chain = Promise.resolve();
 
@@ -35,14 +36,17 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
       try { await draw(status, body); return true; } catch { if (i === 2) return false; await sleep(1000); }
     }
   };
-  const show = (status, body) => {
-    cur = [status, body];
-    return (chain = chain.then(() => write(status, body)));
+  const show = (status, body, ver = '') => {
+    cur = [status, body, ver];
+    return (chain = chain.then(async () => {
+      const ok = await write(status, body);
+      drawnV = ok ? ver : null; // only here, when the write ends: until then the display holds the old one
+      return ok;
+    }));
   };
   // A message of our own; the same message twice is drawn once.
   const says = async (body) => {
     if (msg === body) return;
-    drawnV = null;
     if (await show('Buddy', body)) msg = body; // cached only once drawn, so an identical answer retries a failed draw
   };
   const api = async (path, init = {}) => {
@@ -54,7 +58,7 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
     return { status: r.status, body: await r.json().catch(() => ({})) };
   };
   // Storage may time out; the in-memory state is what matters, so a failed removal is ignored (a stale token 401s again).
-  const lose = async () => { token = null; v = ''; drawnV = null; try { await store.remove('token'); } catch {} };
+  const lose = async () => { token = null; v = ''; try { await store.remove('token'); } catch {} };
 
   async function run() {
     token = (await store.get('token').catch(() => null)) || null; // a failed read is an unpaired start
@@ -66,7 +70,7 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
       }
       let res;
       const t = token;
-      try { res = await api('/glasses/state?v=' + encodeURIComponent(v)); } catch { res = null; }
+      try { res = await api('/glasses/state?v=' + encodeURIComponent(v) + '&pages=1'); } catch { res = null; }
       if (token !== t) continue; // paired again meanwhile: this answer belongs to the old token
       if (res && res.status === 401) { await lose(); continue; }
       if (res && res.status === 403 && res.body.error === 'off') { await says(OFF); await sleep(30000); continue; }
@@ -76,15 +80,13 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
         continue;
       }
       tries = 0; msg = null; v = res.body.v;
-      if (v !== drawnV) {
-        const ok = await show(...screen(res.body));
-        drawnV = ok ? v : null;
-      }
+      // A failed write: forget v, so Buddy answers the next poll at once and the write is tried again.
+      if (v !== drawnV && !(await show(...screen(res.body), v))) v = '';
     }
   }
 
   // Draw what is on the glasses again (the glasses reconnected or the page woke up).
-  const redraw = () => { drawnV = null; return cur && show(...cur); };
+  const redraw = () => cur && show(...cur);
 
   async function pair() {
     if (pairing) return;
@@ -95,7 +97,7 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
       await show('Pairing', `Code ${code}\nApprove it on the phone.`);
       const res = await api('/glasses/pair', { method: 'POST', body: JSON.stringify({ code }) });
       if (res.status === 200 && res.body.token) {
-        token = res.body.token; msg = null; drawnV = null;
+        token = res.body.token; msg = null;
         try { await store.set('token', token); } catch {} // unsaved, it lasts until the page reloads
         if (wake) wake();
       } else {
@@ -107,10 +109,11 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
   async function press(e) {
     if (!e || e.button !== TALK.button || e.action !== TALK.action) return;
     if (!token) return pair();
+    if (drawnV === null) return; // a click is only about what the display holds (Buddy pages by it)
     let res;
     const t = token;
     try {
-      res = await api('/glasses/event', { method: 'POST', body: JSON.stringify({ event: 'button', action: TALK.action, v: drawnV || v }) });
+      res = await api('/glasses/event', { method: 'POST', body: JSON.stringify({ event: 'button', action: TALK.action, v: drawnV }) });
     } catch { return; }
     if (token !== t) return;
     if (res.status === 401) await lose();
