@@ -566,6 +566,24 @@ public class CoreAppTest {
         }
     }
 
+    @Test public void aScrollThatBringsNothingNewIsNotTheEnd() {
+        // after the scroll down: no readable row at all, or only rows already read
+        for (int rows : new int[]{4, 5}) {
+            Fake s = new Fake(false);
+            s.rows = rows;
+            s.answer = Arrays.asList("A", "B", "C", "D", "E", "F");
+            s.change = nodes -> {
+                if (s.did.contains("down")) {
+                    nodes.removeIf(n -> n.listed && (rows == 4 || n.text.equals("E") || n.text.equals("F")));
+                }
+            };
+            CoreApp.Result r = new CoreApp().ask(s, WORDS);
+            assertNull(r.error);
+            assertEquals(rows == 4 ? "A\nB\nC" : "A\nB\nC\nD", r.reply);
+            assertTrue("" + rows, r.cut);
+        }
+    }
+
     @Test public void anAnswerWithoutAReachableEndIsSaidToBeCut() {
         Fake s = new Fake(false);
         s.stuck = true; // the list never says it is at its end

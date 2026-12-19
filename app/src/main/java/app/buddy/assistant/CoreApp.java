@@ -532,7 +532,8 @@ final class CoreApp {
         // (changed carries over, so a short answer that has been still long enough is not waited for twice)
         List<String> read = new ArrayList<>(), prior = new ArrayList<>();
         String kept = r.reply, last = r.reply;
-        boolean gap = false, scrolled = false;
+        // stalled: nothing new was read since the last scroll down, so the rows there may not be readable
+        boolean gap = false, scrolled = false, stalled = false;
         while (true) {
             // an answer that repeats his message moves where it is read from
             if (copies(now, sent) > asked) gap = true;
@@ -547,19 +548,20 @@ final class CoreApp {
             if (!all.equals(last)) {
                 last = all;
                 changed = s.now();
+                stalled = false;
             }
             if (all.length() >= r.reply.length()) r.reply = all; // never less than was seen before going back up
             boolean typing = typing(now);
             Node list = list(now);
             boolean more = list != null && list.down;
             if (!typing && !more && !r.reply.isEmpty() && s.now() - changed >= SETTLE_MS) {
-                r.cut = gap || !all.startsWith(kept); // what was seen has to be in it
+                r.cut = gap || stalled || !all.startsWith(kept); // what was seen has to be in it
                 return;
             }
             if (s.now() >= until && !r.reply.isEmpty()) break;
             if (!typing && more) {
                 if (!scroll(s, list, true)) break;
-                scrolled = true;
+                scrolled = stalled = true;
                 changed = s.now(); // the new place gets as long to draw as the first
                 pause(s, 400);
             } else {
