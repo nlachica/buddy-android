@@ -115,9 +115,9 @@ final class CoreApp {
         return !reached && field != null && (asks(field) || inCore(nodes)) ? Step.BACK : Step.WAIT;
     }
 
-    /** The typing line itself (with its dots), not a sentence that quotes it. */
+    /** The typing line itself (with its dots), not a sentence that quotes or asks about it. */
     private static boolean typingLine(String s) {
-        return s.startsWith(TYPING) && s.length() <= TYPING.length() + 3;
+        return s.matches(TYPING + "[.…]{0,3}");
     }
 
     static boolean typing(List<Node> nodes) {

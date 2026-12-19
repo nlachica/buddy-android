@@ -685,9 +685,11 @@ public class CoreAppTest {
 
     @Test public void aQuotedTypingLineDoesNotStopTheNextTurn() {
         Fake s = new Fake(false);
-        s.answer = Arrays.asList("It says Claude is typing when busy");
+        s.answer = Arrays.asList("It says Claude is typing when busy", "Claude is typing?");
         CoreApp app = new CoreApp();
-        assertFalse(app.ask(s, WORDS).cut);
+        CoreApp.Result quoted = app.ask(s, WORDS);
+        assertEquals(String.join("\n", s.answer), quoted.reply);
+        assertFalse(quoted.cut);
         assertNull(app.ask(s, "and why?").error); // the line is still on the screen
         s.did.clear();
         s.change = nodes -> nodes.add(line("Claude is typing…", 1700)); // Core really is still typing
