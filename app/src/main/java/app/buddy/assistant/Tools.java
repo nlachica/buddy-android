@@ -659,6 +659,7 @@ final class Tools {
                 && Background.onFor(svc, screenKey()) && ownScreenEmpty()) userScreen = true;
         USER_SCREEN.set(userScreen && Background.onFor(svc, screenKey()));
         if (SCREEN.contains(name) && !userScreen && Background.onFor(svc, screenKey())) {
+            if (CoreMode.holds(screenKey())) return text(coreHolds());
             if ("point_out".equals(name)) return text(toScreen("point_out marks things on the user's screen"));
             // the user has this chat's app on their own screen: the step waits until they give it back (TakeOver)
             String held = TakeOver.hold(screenKey(), McpServer.CALLER_GONE.get());
@@ -1403,11 +1404,19 @@ final class Tools {
         return l == null ? new ArrayList<>() : l;
     }
 
+    /** 054: the refusal while Core mode has the chat's hidden screen; a display still to be closed is retried. */
+    private static String coreHolds() {
+        CoreMode.settle();
+        return "Core mode is using this chat's hidden screen; the screen tools are off for this chat until the user "
+                + "says 'exit core'. Nothing was done.";
+    }
+
     /**
      * A step that needs the user's eyes or fingers on the app (ask's highlight, point_out): the app comes to the real
      * screen and the chat works there from now on. What the agent is told to do next.
      */
     private String toScreen(String why) {
+        if (CoreMode.holds(screenKey())) return coreHolds(); // (ask's highlight comes straight here)
         if (Background.outside(screenKey())) {
             String app = Background.bringOutsideToScreen(svc, screenKey());
             DISPLAY.remove();

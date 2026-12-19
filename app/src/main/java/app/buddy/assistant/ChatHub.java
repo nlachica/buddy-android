@@ -2920,13 +2920,13 @@ final class ChatHub {
         Team.releaseApps(ses.id);
         if (!ses.parent.isEmpty() && ses.member.isEmpty()) { // a sub-agent has one run: its screen closes at once
             Background.close(app, ses.id);
-        } else if (ses.background) { // (a team's member is told more later, as a chat is)
+        } else if (ses.background && !CoreMode.holds(ses.id)) { // (a team's member is told more later, as a chat is)
             Background.rest(app, ses.id); // its apps aren't "on screen" between runs
             // and a minute later, unless the chat works again, its screen goes and its apps with it: an app left
             // there isn't on the user's screen either, and the chat kept showing it as if it still worked there
             final int run = ses.runId;
             main.postDelayed(() -> {
-                if (!ses.running && ses.runId == run) {
+                if (CoreMode.screenGoes(ses.running, ses.runId == run, CoreMode.holds(ses.id))) {
                     Background.close(app, ses.id);
                     changed();
                 }

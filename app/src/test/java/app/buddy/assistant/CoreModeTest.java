@@ -129,4 +129,11 @@ public class CoreModeTest {
         s.closed(true);
         assertFalse(s.holds("g"));
     }
+
+    @Test public void aChatsScreenStaysWhileCoreModeHoldsIt() {
+        assertTrue(CoreMode.screenGoes(false, true, false));
+        assertFalse("a close scheduled before the start", CoreMode.screenGoes(false, true, true));
+        assertFalse(CoreMode.screenGoes(true, true, false));
+        assertFalse(CoreMode.screenGoes(false, false, false));
+    }
 }

@@ -36,6 +36,15 @@ final class Prefs {
         sp(c).edit().putString("glasses_chat", id).apply();
     }
 
+    /** 054: the chat whose hidden screen Core mode holds until it is closed; an id, nothing of the thread. */
+    static String coreHeld(Context c) {
+        return sp(c).getString("core_held", null);
+    }
+
+    static void setCoreHeld(Context c, String chat) {
+        sp(c).edit().putString("core_held", chat).apply();
+    }
+
     /** 049: which chat answers Hi Memo, "last_used" or "glasses" (glasses_chat above is that chat's id). */
     static String glassesTarget(Context c) {
         return sp(c).getString("glasses_target", "last_used");

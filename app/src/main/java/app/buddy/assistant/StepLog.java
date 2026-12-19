@@ -121,6 +121,7 @@ final class StepLog {
     private static void shoot(BuddyService svc, String chat, File out) {
         try {
             Thread.sleep(600);
+            if (CoreMode.holds(chat)) return; // 054: no picture of the Core thread
             if (Background.on(svc, chat) && Background.displayOf(chat) != Display.DEFAULT_DISPLAY) {
                 // a background chat's steps happen on its own display: the picture comes from there
                 byte[] jpg = Background.frame(svc, chat, SHORT_SIDE, 60);

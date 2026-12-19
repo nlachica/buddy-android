@@ -3852,4 +3852,13 @@
     <string name="memo_queued">Every agent is busy or at its limit. Your request is queued in the chat “%s”.</string>
     <string name="memo_no_reply">Buddy finished without a reply. Check the chat “%s” on your phone.</string>
     <string name="memo_busy">The Glasses chat is busy with something else. Please try again later.</string>
+    <string name="core_on">Core mode on.</string>
+    <string name="core_off">Core mode off.</string>
+    <string name="core_stays">Still in Core mode.</string>
+    <string name="core_busy">Core is busy. Try again in a moment.</string>
+    <string name="core_err_setup">Core mode can\'t use the Glasses chat\'s hidden screen. Check Work in the background.</string>
+    <string name="core_err_app">I can\'t find Core in the Claude app. It needs your work account.</string>
+    <string name="core_err_screen">The Claude app didn\'t do what I expected.</string>
+    <string name="core_err_timeout">Core hasn\'t answered yet.</string>
+    <string name="core_cut">Answer cut off, see the phone.</string>
 </resources>

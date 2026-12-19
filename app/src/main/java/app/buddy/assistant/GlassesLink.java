@@ -620,6 +620,18 @@ final class GlassesLink {
         return outside(ses) || msg.kind == Bubble.Kind.USER && (!ses.running || ChatHub.liveInput(ses));
     }
 
+    /** The Glasses chat, made if there is none; null when it can't take a question now. */
+    static Sessions.Session glassesChat(Context app, ChatHub hub) {
+        Sessions.Session ses = saved(hub.sessions.find(Prefs.glassesChat(app)));
+        if (ses == null) {
+            ses = hub.sessions.create(Prefs.backend(app), false, Prefs.devMode(app));
+            Prefs.setGlassesChat(app, ses.id);
+            hub.rename(ses, app.getString(R.string.memo_chat));
+            return ses;
+        }
+        return refuses(ses, Helper.live(app, ses.id)) ? null : ses;
+    }
+
     static GlassesLink phone() {
         return Phone.link;
     }
@@ -643,6 +655,7 @@ final class GlassesLink {
                 r.end();
                 return;
             }
+            if (CoreMode.take(text, r)) return; // 054, before takesAnswer: in Core mode nothing answers another chat
             if (takesAnswer(text, r)) return;
             ChatHub hub = ChatHub.get(app);
             Sessions.Session ses = target("last_used".equals(Prefs.glassesTarget(app)), hub.sessions.all,
@@ -650,12 +663,8 @@ final class GlassesLink {
             String where = "last used";
             if (ses == null) {
                 where = "Glasses chat";
-                ses = saved(hub.sessions.find(Prefs.glassesChat(app)));
+                ses = glassesChat(app, hub);
                 if (ses == null) {
-                    ses = hub.sessions.create(Prefs.backend(app), false, Prefs.devMode(app));
-                    Prefs.setGlassesChat(app, ses.id);
-                    hub.rename(ses, app.getString(R.string.memo_chat));
-                } else if (refuses(ses, Helper.live(app, ses.id))) {
                     Log.i("BuddyGlasses", "refused");
                     r.text(app.getString(R.string.memo_busy));
                     r.end();
