@@ -7,12 +7,14 @@ import static org.junit.Assert.*;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -525,5 +527,22 @@ public class GlassesLinkTest {
             assertTrue(GlassesLink.notifyPhone(done, 1, true, false));
             assertTrue(GlassesLink.notifyPhone(done, 1, false, true));
         }
+    }
+
+    private static String source(String name) throws IOException {
+        return new String(Files.readAllBytes(new File("src/main/java/app/buddy/assistant/" + name).toPath()), UTF_8);
+    }
+
+    /** Only the ask tool marks a voice question: never first use (Trust), the takeover reminder or the pairing code. */
+    @Test public void onlyTheAskToolRaisesAVoiceQuestion() throws IOException {
+        int calls = 0;
+        for (File file : new File("src/main/java/app/buddy/assistant").listFiles()) {
+            calls += source(file.getName()).split("\\.askTool\\(", -1).length - 1;
+        }
+        assertEquals(1, calls);
+        String tools = source("Tools.java");
+        int ask = tools.indexOf("case \"ask\":");
+        String body = tools.substring(ask, tools.indexOf("case \"", ask + 10));
+        assertTrue(body.contains("svc.askTool("));
     }
 }

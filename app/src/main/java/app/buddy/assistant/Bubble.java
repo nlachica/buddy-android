@@ -107,6 +107,8 @@ final class Bubble implements ChatHub.Listener {
         final String text, chat;
         /** For a card from outside Buddy: the session's key (Background.outside) and, from a paired computer, its name. */
         String key, from;
+        /** 052: the agent's question in a live Hi Memo turn, which the glasses say and may answer (see voiceCard). */
+        boolean voice;
         final java.util.List<String> options;
         final ConfirmCallback cb;
         final boolean open;
@@ -2951,8 +2953,9 @@ final class Bubble implements ChatHub.Listener {
      * and opens when they tap it. key, from: see Card.
      */
     void askQuestion(String question, java.util.List<String> options, String chat, boolean handsOn, ConfirmCallback cb,
-                     String key, String from) {
+                     String key, String from, boolean voice) {
         Card c = new Card(question, options, chat, cb, !handsOn, 0);
+        c.voice = voice && GlassesLink.says(chat); // (now: one already waiting when a Hi Memo note comes is not)
         showFrom(c, key, from);
     }
 
@@ -2965,6 +2968,15 @@ final class Bubble implements ChatHub.Listener {
     /** The chat the waiting card belongs to (null: none, or another session). */
     Sessions.Session pendingChat() {
         return pendingConfirm == null ? null : cardChat;
+    }
+
+    /**
+     * 052: the shown card when it is a question the glasses may say and answer, else null. The object is the question's
+     * identity: another card with the same words is another object.
+     */
+    Object voiceCard() {
+        return pendingConfirm != null && shownCard != null && pendingConfirm == shownCard.cb && shownCard.voice
+                ? shownCard : null;
     }
 
     /** The panel shows the waiting card alone (one from another session): no chat, list, header or message box. */

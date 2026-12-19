@@ -787,7 +787,7 @@ final class Tools {
                     if (auto && r.startsWith("DONE")) stepDone.set(r);
                 }));
                 try {
-                    return text(svc.askQuestion(a.getString("question"), options, !marks.isEmpty(), stepDone::get));
+                    return text(svc.askTool(a.getString("question"), options, !marks.isEmpty(), stepDone::get));
                 } finally {
                     if (!marks.isEmpty()) svc.runOnMain(() -> svc.marks().clear());
                 }
