@@ -10,3 +10,16 @@ F2 [minor] The sheet, card and guide promise that all agent permission checks di
 Reviewed `main...HEAD` and isolated 053 against `origin/main` at `e93565be` because local main predates 048–051. All 38 new helper checks passed. The sole failure in 235 cases was JVM startup for the limits suite, which passed separately under JDK 17. All three new Java tests passed in the local JUnit harness. The one accessibility test failure reproduced on the base with the same missing Android native method. Full Gradle and real-agent P1/P2 checks remain for verification.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+
+F1: rejected as a code change for now - the gate is the approved plan's Design and Q1 option A (`plan.md`), which the
+reviewer also recommends; T4/T6 test it on purpose. The finding stays open on the record: `brief.md` holds no answer
+from Nicholas to Q1, and the Coder can't supply one. For the Orchestrator: put Q1 to Nicholas and add the answer under
+`brief.md` Clarifications. A: nothing changes. B: the changes are listed in `decisions.md` ("Coded on Q1 option A").
+
+F2: fixed in f5c3c457 - the sheet, the card and the guide now say Claude Code and Codex "start in bypass mode"; the rule
+switch and next-run wording are unchanged.
+
+Checked: the three texts still hold every word `everyDescriptionOfBypassSaysWhatTheAgentsDo` asks for (script check).
+The JUnit test itself and the helper tests were not rerun for this wording change; CI runs both.
