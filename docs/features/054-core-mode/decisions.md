@@ -153,3 +153,33 @@
 - F3 binding: while Core mode holds the hidden screen, its live preview is not shown and screenshots/step pictures of that display are refused for every chat; read_screen text of Core content never goes to a model.
 - F4 binding: collect the whole answer (scroll the reply to its end); if the end can't be reached, speak/show what was read plus "answer cut off, see the phone" — never present a partial answer as complete.
 Everything else in plan.md stands.
+
+## 2026-12-19 - F1: a parked thread is left with Back, then reached through Projects
+- Options: close and reopen the display at each session (the app may restore the same thread); press Back.
+- Choice: when the screen is a thread not yet reached in this session (field "Ask Claude", no Projects tab), the driver
+  sends the Back key to the hidden screen, at most 3 times. Back is a key, not a tap. Reached = Projects tab, Core row,
+  then a heading node outside what scrolls reading "Core" (this replaces the plan's "topmost text" rule). It is
+  forgotten when the display id changes, the app had to be started, the screen stops being that thread, or the user
+  had taken the app over.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - F2: "the same composer row" means the Send button overlaps the field vertically
+- Options: overlap; also allow a row of buttons under the field.
+- Choice: overlap only, the strict reading. RISK: if the real app puts Send in a row below the field, every turn fails
+  closed with "didn't do what I expected"; the `core shape` log line shows the positions (device check C).
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - F4: the answer is read by scrolling the list; "long" is gone (replaces `core_err_long`)
+- Options: gesture swipes; accessibility scroll actions.
+- Choice: the list's own scroll actions (no pointer, nothing can be tapped). Back up to his message if the thread
+  followed the answer down, then down until it cannot scroll further. Said as "Answer cut off, see the phone" after
+  what was read when: the end is not reached by 50 s, his message cannot be got back, two looks share no line, the
+  screen changes under it, or the text passes 3000 characters. None of these counts as a failure.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - F3: held screens give no frame to anyone
+- Options: a check at each preview and picture; one in `Background.frame`.
+- Choice: `Background.frame` (before and after the helper call), which every preview, paired device, screenshot and
+  step picture goes through; `BackgroundPanel` also blanks its last picture. A thumbnail drawn before the mode began
+  keeps its old picture. Not covered: an agent with phone commands running `screencap` on the hidden display itself.
+- By: Coder (claude-sonnet-5-5)
