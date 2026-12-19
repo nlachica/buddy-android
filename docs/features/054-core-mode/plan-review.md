@@ -136,3 +136,85 @@ F8 [major] A previously scheduled close can destroy an active turn - The guard i
 F9 [minor] A refused restart after expiry strands the hold - If the idle timer is late and “start core” arrives while the Glasses chat is running, `take` expires the mode but skips cleanup for ENTER, then ENTER refuses (`plan.md:55-65,72-78`). The mode is off with its screen tools still blocked until a later successful session. -> Skip expiry cleanup only when the same key is successfully reserved again. Test a refused re-entry after the deadline.
 
 VERDICT: REVISE
+
+### Planner response (round 2)
+
+Citations checked against the code; all nine describe real gaps. The branch was cut before 052 and 053 were merged
+(`git merge-base HEAD main` is `e93565be`), so the plan now starts with a merge of `main` (step 0). Section names
+below are in the revised `plan.md`.
+
+F1: accepted in part - what changed ("CoreApp", Test plan, check C2, question 2):
+- A sign-in screen is a named, tested case: one field, no "Core" header, no Projects tab; `inCore` is false, `next`
+  is `UNKNOWN`, the turn ends `no-core` and says the app needs the work account. Nothing is typed.
+- Check C could not find an unknown label from `shape`; that is right. New check C2: Nicholas looks at the app
+  himself and says whether the Core thread or the Projects tab shows the account, and where. If it does, the label
+  becomes a constant required on every turn, the parked path included.
+- The choice is now put to Nicholas (question 2): account by name as the brief and the skill do, or hold sending
+  back until he has shown both accounts.
+- Rejected part: a required account cue and a "Personal" test now. No one has seen such a label; a guessed constant
+  either never matches or stops real turns (an exact "Personal" can be a line of Core's own answer). Telling the
+  accounts apart needs the app signed in to the other account, which only Nicholas can do, so by the playbook rule
+  (device-gates-become-fallbacks) it is a pending device check with a fail-closed run time, not a gate on the
+  build. `brief.md:25` names two stops; "Core can't be found" is the one with a known shape on screen. The hole that
+  remains needs a personal chat or project that he himself named exactly "Core" (Risks).
+
+F2: accepted - what changed ("CoreApp" pure functions and `ask`, `Screen.tap`):
+- Projects: `tab(nodes)` is the one clickable node labelled exactly `Projects` in the bottom row. Message text
+  "Projects" is not clickable and not at the bottom, so it is never tapped.
+- Core: `row(nodes)` is the one clickable node labelled exactly `Core`, only while the tab is on screen, and still
+  only as the step after the driver's own tab tap.
+- One field: `composer` needs exactly one editable, non-password node. A second field: no composer, `screen`.
+- Send belongs to the field by behaviour, not position: before typing, with the field empty, there must be no
+  enabled Send anywhere (else `screen`, nothing typed); after typing, exactly one enabled, clickable Send, not above
+  the field. That Send was switched on by the driver's own text. An unrelated Send, lower or higher, is enabled
+  before typing and stops the turn. Position and shared-parent rules were considered and dropped: both guess at an
+  unseen layout (Alternatives).
+- After the focus tap the driver looks again (still Core, still one empty field) and types into that look's node.
+- Hit test: `Screen.tap` uses `Guard.nodeAt` over the display's windows, as `Tools` does; the topmost thing at the
+  point must be the target (or inside it, or under the same clickable ancestor). Covered or moved: no gesture,
+  `screen`.
+- Tests added for each: a lower unrelated Send, a second field, a refused (covered) tap, a field changed after focus.
+- Consequence, stated in Risks: while Core shows a card with its own "Send" button, voice turns fail on purpose.
+
+F3: accepted - `Tools.toScreen` gets the same `CoreMode.holds` refusal on its first line, which covers `ask` with
+`highlight` (and `point_out`, already refused earlier). An `ask` without `highlight` is untouched. Check H now
+includes a highlighted ask: nothing moves, background mode stays on. Not changed: "Show on my screen" in the chat's
+own panel (`BackgroundPanel.java:78`) is Nicholas's own tap, like opening the Claude app himself; the next turn then
+fails `setup`.
+
+F4: accepted - what changed ("Reserving the screen", `State`):
+- `Background.closeNow` always asks the helper (also with no local entry) and returns whether the display is known
+  to be gone: the helper answered, or nothing listens on its port (no helper, so no display). Otherwise false, and
+  the hold stays.
+- The held chat id is stored (`Prefs` `core_held`, an id only), written at an accepted start and cleared when the
+  close is confirmed. After a restart `CoreMode` starts off but holding, so the chat's screen tools and step
+  pictures stay refused, and `settle()` (run at service start, at each Hi Memo and after each refused call) closes
+  the surviving display.
+- Tests on `State`: a failed close keeps the hold and asks for another close; a state created from the marker holds
+  until `closed(true)`. Check H adds a force stop of Buddy during Core mode.
+
+F5: accepted - `shown` no longer accepts an unchanged screen. A send is proven by more copies of the message than
+before, or by the last copy having nothing after it when that was not already so before sending. Tests: unchanged
+unanswered tail (false), the Send that does nothing followed by the first turn's late answer (`not-sent`, answer not
+returned), the retry that works (new answer). Cost, in Risks: a real send can read as `not-sent` when an old
+identical question scrolls off as the new one appears.
+
+F6: accepted - the voice EXIT now does two separate things: `off()` returns the reply of the request it cut short,
+which is ended with no words, and `say(r, core_off)` speaks and ends the exit request's own reply. `State` carries
+the in-flight reply (`pending`) so this is tested with two distinct fake replies, idle and mid-turn, with the
+worker's late result `STALE`.
+
+F7: accepted - every spoken Core reply goes through `say`, which ends the reply only when 052's
+`askOver(ms, Voice.isSpeaking())` holds (2 s and silent, or 30 s), under a timed wake lock. `askOver` is already
+tested for speaking, finished and stuck. In `deliver`, `take` is placed before `takesAnswer`, so a question pending
+in another chat cannot take a Core utterance (`State` test: on means `TURN`; the order is a review check). Limit, in
+Risks: speech longer than 30 s.
+
+F8: accepted - the delayed close in `ChatHub.runEnded` checks the hold when it fires, through a small static
+`screenGoes(running, sameRun, held)`, tested for a close scheduled before the start.
+
+F9: accepted - the "unless the route is ENTER" exception is gone. One rule, `settle()`, runs after every route,
+outcome and timer: off with a hold and no close under way means close now. A "start core" refused after the deadline
+leaves exactly that state, so the display is closed and the hold ends. Tested: refused re-entry after the deadline
+needs a close; an accepted one does not.
+

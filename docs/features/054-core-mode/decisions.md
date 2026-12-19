@@ -109,3 +109,39 @@
   against a small `Screen` interface so this is tested with a fake. Idle time is `elapsedRealtime` and is checked
   when an utterance arrives, since the timer stands still in deep sleep (F6).
 - By: Planner (claude-fable-5-2), after Plan Reviewer round 1
+
+## 2026-12-19 - Send belongs to the field when the driver's own text switched it on
+- Options: tie Send to the field by position (same row or the one below); by a shared parent node; by behaviour.
+- Choice: behaviour (plan review 2, F2). With the field empty there must be no enabled Send (else nothing is
+  typed); after typing, exactly one. No layout is guessed. Also: exactly one field, the Projects tab must be a
+  clickable node in the bottom row, the Core row clickable and only beside that tab, a fresh look after the focus
+  tap, and `Tools`' hit test before every tap. While Core shows a card with its own "Send", voice turns fail.
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 2
+
+## 2026-12-19 - The hold ends only on a confirmed close and is stored across restarts
+- Options: trust `close`; close the Glasses chat's display at every Buddy start; store the held chat id.
+- Choice: store it (F4): `Prefs` `core_held`, an id only. `Background.closeNow` reports whether the helper confirmed
+  (or is not running). One rule, `settle()`, closes whenever the mode is off with a hold; it also covers a refused
+  restart after the idle deadline (F9). A close at every start leaves nothing to retry from when it fails.
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 2
+
+## 2026-12-19 - An unchanged screen never proves a send (tightens "The reply is read only under a newly shown copy")
+- Options: keep "the last copy has nothing after it"; require a change against the screen before sending.
+- Choice: a change (F5): more copies than before, or an empty tail that was not there before. A retry of an
+  unanswered question whose Send did nothing can no longer take the first one's late answer.
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 2
+
+## 2026-12-19 - A spoken Core reply ends when the speech is over; a voice exit answers on its own reply
+- Options: end the reply as soon as speech is queued; wait for the speech as 052 does for questions.
+- Choice: wait, with 052's `askOver` (2 s and silent, or 30 s) (F7), so Continuous Conversation does not hear
+  Buddy's voice and send it to Core. The branch merges `main` first to have it. "Exit core" ends the cut-short
+  request silently and says "Core mode off." on the exit request's own reply (F6).
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 2
+
+## 2026-12-19 - The account check stays "by name" unless Nicholas picks otherwise (asked in plan.md, question 2)
+- Options: require an account label now (none is known); hold sending back until both accounts were shown on the
+  device; by name, with a device check for a label.
+- Choice: by name (F1, second time). Telling the accounts apart needs the app on the other account, which only
+  Nicholas can do, so it is a pending device check (C2), not a build gate. A sign-in screen fails closed and is tested.
+- By: Planner (claude-fable-5-2), after Plan Reviewer round 2; open until Nicholas answers
+
