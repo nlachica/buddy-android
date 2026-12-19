@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
@@ -70,6 +71,11 @@ public class GlassesTest {
 
         @Override
         public Glasses.Look look() {
+            Glasses.Shown s = Glasses.shown; // a page turn shows in the next look, as with Real
+            if (look != null && s != null && s.key == look.key) {
+                look.page = s.page;
+                look.turnedAt = s.turnedAt;
+            }
             return look;
         }
 
@@ -102,6 +108,7 @@ public class GlassesTest {
         Glasses.forget();
         Glasses.note = null;
         Glasses.noteAt = 0;
+        Glasses.shown = null;
         Glasses.pollMs = 25_000;
     }
 
@@ -498,5 +505,181 @@ public class GlassesTest {
         }
         assertEquals(400, call(ph, "POST", "/glasses/event", null, token, ORIGIN, "junk").code);
         assertEquals(0, ph.talk.started);
+    }
+
+    // ---------------------------------------------------------------- 051: pages
+
+    /** n lines "1", "2", ... : n rows. */
+    private static String lines(int n) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 1; i <= n; i++) b.append(i).append('\n');
+        return b.toString().trim();
+    }
+
+    private static String times(String s, int n) {
+        StringBuilder b = new StringBuilder();
+        for (int i = 0; i < n; i++) b.append(s);
+        return b.toString();
+    }
+
+    @Test
+    public void aShortReplyIsOnePageAndALongOneIsSplitByRows() {
+        assertEquals(Arrays.asList(lines(5)), Glasses.pages(lines(5)));
+        assertEquals(Arrays.asList("aa bb\ncc"), Glasses.pages("aa   bb\n\n\ncc")); // blank lines take no row
+        assertEquals(Arrays.asList("1\n2\n3\n4", "5\n6\n7\n8", "9\n10\n11\n12"), Glasses.pages(lines(12)));
+    }
+
+    @Test
+    public void noWordIsLostAndNoPageIsTooLong() {
+        String text = times("word ", 400).trim();
+        List<String> words = new ArrayList<>();
+        for (String page : Glasses.pages(text)) {
+            assertTrue(page, page.length() <= 120);
+            words.addAll(Arrays.asList(page.split("\\s+")));
+        }
+        assertEquals(Arrays.asList(text.split(" ")), words);
+    }
+
+    @Test
+    public void aLongWordIsCutOnlyAtAPageEnd() {
+        String hundred = times("0123456789", 10), twoHundred = times("0123456789", 20);
+        assertEquals(Arrays.asList(hundred), Glasses.pages(hundred));
+        assertEquals(Arrays.asList(twoHundred.substring(0, 120), twoHundred.substring(120)), Glasses.pages(twoHundred));
+        String emoji = "a" + times("\uD83D\uDE00", 100);
+        List<String> p = Glasses.pages(emoji);
+        assertTrue(p.size() > 1);
+        StringBuilder joined = new StringBuilder();
+        for (String page : p) {
+            assertFalse(Character.isLowSurrogate(page.charAt(0)));
+            assertFalse(Character.isHighSurrogate(page.charAt(page.length() - 1)));
+            joined.append(page);
+        }
+        assertEquals(emoji, joined.toString());
+    }
+
+    @Test
+    public void wideCharactersCountTwice() {
+        String line = times("\uFF21", 16); // 32 columns: two rows
+        String two = line + "\n" + line;
+        assertEquals(Arrays.asList(two, two, two, two), Glasses.pages(times(line + "\n", 8)));
+    }
+
+    @Test
+    public void thePageCountIsTheFirstLineAndOnlyAPageWithMoreAsksForAClick() {
+        long now = 1_000_000;
+        Glasses.Look l = reply(lines(12), now);
+        Glasses.View first = Glasses.view(l, true, now);
+        assertEquals("1/3 - click for more\n1\n2\n3\n4", first.text);
+        assertTrue(first.v.startsWith("p"));
+        l.page = 2;
+        Glasses.View last = Glasses.view(l, true, now);
+        assertEquals("3/3 - end\n9\n10\n11\n12", last.text);
+        assertFalse(last.v.startsWith("p"));
+        l.page = 7; // beyond the pages: the last one
+        assertEquals(last.text, Glasses.view(l, true, now).text);
+        assertEquals("Hi", Glasses.view(reply("Hi", now), true, now).text);
+    }
+
+    @Test
+    public void aPageTurnRestartsTheSixtySeconds() {
+        long at = 5_000_000;
+        Glasses.Look l = reply(lines(12), at);
+        l.page = 1;
+        l.turnedAt = at + 50_000;
+        Glasses.View v = Glasses.view(l, true, at + 70_000);
+        assertEquals("reply", v.state);
+        assertEquals(40_000, v.expiresIn);
+        assertEquals("idle", Glasses.view(l, true, at + 110_000).state);
+    }
+
+    @Test
+    public void anIncognitoReplyHasNoPagesAndItsClickTalks() {
+        long now = 1_000_000;
+        Glasses.Look l = reply(times("secret ", 300), now);
+        l.incognito = true;
+        Glasses.View v = Glasses.view(l, true, now);
+        assertEquals("The reply is on the phone", v.text);
+        assertEquals("talk", Glasses.turn(l, v.v, now));
+    }
+
+    /** The phone shows a fresh answer of the Glasses chat. */
+    private static void answered(FakePhone ph, String text) {
+        long now = System.currentTimeMillis();
+        ph.look = reply(text, now);
+        ph.look.key = new Sessions.Msg(Bubble.Kind.BUDDY, text);
+        Glasses.shown = new Glasses.Shown(ph.look.key, now, false);
+    }
+
+    private static JSONObject state(FakePhone ph, String token, String query) throws Exception {
+        Glasses.Reply r = call(ph, "GET", "/glasses/state", query, token, ORIGIN, null);
+        assertEquals(r.body, 200, r.code);
+        return new JSONObject(r.body);
+    }
+
+    private static String clickOn(FakePhone ph, String token, String v) throws Exception {
+        return new JSONObject(click(ph, token, "{\"event\":\"button\",\"action\":\"single\",\"v\":\"" + v + "\"}"))
+                .getString("result");
+    }
+
+    @Test
+    public void onlyAPluginThatAsksGetsPages() throws Exception {
+        FakePhone ph = new FakePhone();
+        String token = pairUp(ph);
+        answered(ph, times("word ", 400));
+        for (String query : new String[]{"v=", "v=&pages=0"}) {
+            JSONObject o = state(ph, token, query);
+            assertEquals("reply", o.getString("state"));
+            assertEquals(Glasses.MAX_TEXT, o.getString("text").length());
+            assertTrue(o.getString("text").endsWith("…"));
+            assertFalse(o.getString("text").contains("click for more"));
+            assertFalse(o.getString("v").startsWith("p"));
+        }
+        assertEquals("listening", clickOn(ph, token, state(ph, token, "v=").getString("v")));
+        assertEquals(1, ph.talk.started);
+        assertEquals(0, Glasses.shown.page);
+        assertTrue(state(ph, token, "v=&pages=1").getString("text").startsWith("1/17 - click for more\n"));
+    }
+
+    @Test
+    public void aClickTurnsThePageAndTalksAfterTheLast() throws Exception {
+        FakePhone ph = new FakePhone();
+        String token = pairUp(ph);
+        List<String> logged = new ArrayList<>();
+        Glasses.logger = logged::add;
+        answered(ph, lines(12));
+        String v1 = state(ph, token, "v=&pages=1").getString("v");
+        assertEquals("{\"result\":\"page\"}", click(ph, token, "{\"event\":\"button\",\"action\":\"single\",\"v\":\"" + v1 + "\"}"));
+        assertEquals(Arrays.asList("click: page 2/3"), logged);
+        JSONObject two = state(ph, token, "v=" + v1 + "&pages=1");
+        assertEquals("2/3 - click for more\n5\n6\n7\n8", two.getString("text"));
+        assertEquals("ignored", clickOn(ph, token, v1)); // a double press
+        assertEquals(1, Glasses.shown.page);
+        assertEquals("page", clickOn(ph, token, two.getString("v")));
+        JSONObject three = state(ph, token, "v=" + two.getString("v") + "&pages=1");
+        assertEquals("3/3 - end\n9\n10\n11\n12", three.getString("text"));
+        assertEquals("ignored", clickOn(ph, token, two.getString("v"))); // a click made before the last page was drawn
+        assertEquals(0, ph.talk.started);
+        assertEquals("listening", clickOn(ph, token, three.getString("v")));
+        assertEquals(1, ph.talk.started);
+    }
+
+    @Test
+    public void aClickForAPageThatIsGoneNeverOpensTheMicrophone() throws Exception {
+        FakePhone ph = new FakePhone();
+        String token = pairUp(ph);
+        answered(ph, lines(12));
+        String v1 = state(ph, token, "v=&pages=1").getString("v");
+        ph.look.replyAt -= Glasses.REPLY_MS + 1; // expired
+        assertEquals("ignored", clickOn(ph, token, v1));
+        ph.look.replyAt += Glasses.REPLY_MS + 1;
+        ph.look.card = "Send the mail?";
+        assertEquals("ignored", clickOn(ph, token, v1));
+        answered(ph, lines(20)); // a new reply
+        assertEquals("ignored", clickOn(ph, token, v1));
+        assertEquals(0, ph.talk.started);
+        assertEquals(0, Glasses.shown.page);
+        assertEquals("listening", clickOn(ph, token, "0123456789abcdef")); // an idle or thinking screen's click
+        assertEquals(1, ph.talk.started);
+        assertEquals(0, Glasses.shown.page);
     }
 }
