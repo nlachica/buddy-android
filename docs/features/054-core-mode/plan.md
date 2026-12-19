@@ -343,6 +343,8 @@ run-time fallback (fail closed with a spoken error), so none blocks the build:
   With synthetic content in a test "Core" thread: during Core mode ask a second chat to open the Claude app (refused);
   then open the Claude app yourself and ask that chat to read the screen (`screen: "user"` too) and to take a
   screenshot: both refused, and its step pictures show nothing of the thread.
+  Then pause Buddy on the Home screen, have the second chat ask for a screenshot, open the synthetic Core thread on
+  the phone and resume within 45 s: refused, no picture in the chat or its steps.
 
 ## Risks
 

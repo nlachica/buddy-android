@@ -73,3 +73,30 @@ F6 [minor] Navigation retries a refused tap - `CoreApp.java:445-453` bypasses th
 Reviewed `main...HEAD` at `72ad1ffe`. All 75 focused JVM tests passed using the existing local build, whose changed production sources matched HEAD. All 30 glasses plugin tests passed. The additional probes used synthetic screens outside the repo. The screenshot finding is from tracing the code. Android CI, the real Claude UI, lock behavior, latency and glasses playback remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 2)
+
+F1: fixed in d840fac6. `screenshotOnce` (so also its retry) looks right before the capture and again with the picture in
+hand, and drops it; a step picture that the Claude app came into is not saved. Every screen tool also looks again after
+the unlock or resume wait. No unit test (window lists only exist on a phone): device check H has the paused-screenshot
+steps.
+
+F2: fixed in db329bc1. Any look that is not the Core thread ends the proof, also a partial return; it is set only when
+the thread is on screen. Tested: after "Sign in", the retry goes Back, Projects, Core before typing.
+
+F3: fixed in db329bc1. A thread whose field is not "Ask Claude" is not ready: nothing is cleared or typed and a start
+fails.
+
+F4: fixed in db329bc1. A view that is only the start of what was read does not replace it, and a final answer that does
+not contain it comes with the cut-off warning. Tested with and without the screen then going.
+
+F5: fixed in db329bc1. "Send" and "Ask Claude" are left out only as clickable nodes outside the list, the typing line
+only as that line by itself, and equal neighbouring rows are no longer merged (`decisions.md`). An answer quoting
+"Claude is typing" is kept, but waited out and said as cut off.
+
+F6: fixed in db329bc1. The tab and the row use the same checked tap: one refusal ends the turn with no later action.
+
+Checked: whole app compiles with `javac` on the phone; 653 of 655 JUnit tests pass. The 2 failures are the same
+`UnsatisfiedLinkError`s on Android native methods as in round 1 (`BypassTest`, `SettingsCoverageTest`);
+`OnnxWakeEngineTest` and `WakeIdleTest` were left out, as before. Glasses plugin tests not rerun (plugin unchanged).
+Gradle build of both flavours: CI-only. Real Claude app, locked phone and glasses: not tried.

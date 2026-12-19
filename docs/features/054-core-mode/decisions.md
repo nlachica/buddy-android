@@ -206,3 +206,17 @@ Everything else in plan.md stands.
   Not covered: phone commands (`screencap`, `uiautomator`), the Claude app's own notifications, and paired devices
   viewing the real phone screen (the user's eyes, no model of Buddy's).
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - Code review 2, F5: every message row is kept, also an equal one right after another
+- Options: drop equal neighbours when their bounds overlap; drop none.
+- Choice: none. A control is told by its node (clickable and outside the list), not by its words. RISK: if the real
+  app exposes one line twice (parent and child), it is read twice; device check G shows it.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - Code review 2, F3 and F4: refuse another composer; a smaller view never replaces what was read
+- Choice: the composer must say "Ask Claude" before the thread counts as ready, so before a clear, a type or
+  "Core mode on". RISK: if the real app drops that hint while a draft is in the field, an unsent draft is not cleared
+  and turns fail until the screen is closed (exit). A view that is only the start of what was read is ignored, and an
+  answer that does not contain what was seen is said to be cut off. A passing status line under the answer therefore
+  gives a false "cut off".
+- By: Coder (claude-sonnet-5-5)
