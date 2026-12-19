@@ -599,7 +599,7 @@ public class GlassesTest {
         l.incognito = true;
         Glasses.View v = Glasses.view(l, true, now);
         assertEquals("The reply is on the phone", v.text);
-        assertEquals("talk", Glasses.turn(l, v.v, now));
+        assertEquals("talk", Glasses.turn(Glasses.view(l, true, now), v.v));
     }
 
     /** The phone shows a fresh answer of the Glasses chat. */

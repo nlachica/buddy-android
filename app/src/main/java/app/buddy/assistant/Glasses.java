@@ -260,6 +260,8 @@ final class Glasses {
         final String state, text, v;
         /** A page of a reply that says "click for more". Its v starts with "p" (a hash is hex, so no other v does). */
         final boolean more;
+        /** How many pages the reply has, when it is drawn as pages (else 0). */
+        int pages;
         /** Milliseconds until what is shown changes by itself (a reply or note expires), or -1. */
         final long expiresIn;
 
@@ -298,7 +300,9 @@ final class Glasses {
         if (p.size() == 1) return new View("reply", p.get(0), left);
         int i = Math.min(l.page, p.size() - 1);
         boolean more = i < p.size() - 1;
-        return new View("reply", (i + 1) + "/" + p.size() + (more ? " - click for more\n" : " - end\n") + p.get(i), left, more);
+        View w = new View("reply", (i + 1) + "/" + p.size() + (more ? " - click for more\n" : " - end\n") + p.get(i), left, more);
+        w.pages = p.size();
+        return w;
     }
 
     /**
@@ -430,8 +434,7 @@ final class Glasses {
      * "ignored": such a page that no longer is (turned already, expired, replaced): never opens the microphone.
      * "talk": anything else.
      */
-    static String turn(Look l, String v, long now) {
-        View w = view(l, true, now);
+    static String turn(View w, String v) {
         if (w.more && w.v.equals(v)) return "page";
         return v.startsWith("p") ? "ignored" : "talk";
     }
@@ -439,14 +442,15 @@ final class Glasses {
     /** The click on a shown {@link Look}: the next page, nothing, or a turn. {result, reason, page}. Main thread. */
     private static String[] press(Look l, String v, Talk t) {
         long now = System.currentTimeMillis();
-        String what = turn(l, v, now);
+        View w = view(l, true, now);
+        String what = turn(w, v);
         if ("talk".equals(what)) return tap(t);
         Shown s = shown;
         if (!"page".equals(what) || s == null || s.key != l.key) return new String[]{"ignored", null};
         s.page = l.page + 1; // from the look, so the same click twice turns one page
         s.turnedAt = now;
         changed();
-        return new String[]{"page", null, " " + (s.page + 1) + "/" + pages(l.reply).size()};
+        return new String[]{"page", null, " " + (s.page + 1) + "/" + w.pages};
     }
 
     // ---------------------------------------------------------------- the calls
