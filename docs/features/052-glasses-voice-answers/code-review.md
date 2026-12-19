@@ -26,3 +26,13 @@ F4: fixed in 9a40e4c5. In a Hi Memo run Live reads the question and choices with
 F5: fixed in 9a40e4c5. `takesAnswer` marks the chat live before the pick or typed answer, so `speakCard` leaves the queued voice question to the new turn. Test: `aQueuedQuestionIsLeftToTheNewReply` (source order only); one actual reading is device check P9.
 
 Tests (local `java -Xint` harness with `android.jar`, not Gradle): 149 run in `GlassesLinkTest`, `GlassesTest`, `GlassesTargetTest`, `BypassTest`, `ComputerBypassTest`, `SettingsCoverageTest`; 147 pass. The two failures (`everyShortLabelOfATapReachesTheDecision`, `heyBuddyTakesOnAndOffAndIsRefusedWhereItIsNotOffered`) are `UnsatisfiedLinkError` from native methods of the plain `android.jar`. Gradle build: CI-only.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] A new Hi Memo request can answer an Incognito chat and read back its contents - `ChatActivity.java:2778-2779` and `ChatHub.java:1823-1826` let the user switch on Incognito while a question waits. The turn survives that change (`GlassesLink.java:805-809`). During the five-minute wait, saying “yes or no” to a Yes/No question sends the options back to the glasses, and “yes” resolves it and streams the rest of the private chat's answer. `takesAnswer` runs before both Incognito checks and starts a new reply without either check (`GlassesLink.java:590-599,646,683-713`). The poll can also expose a question first raised after the switch (:770-789). -> When Incognito turns on, end the glasses reply, stop forwarding that chat's messages and questions, and clear its pending voice answer. Keep the approval guard until the run ends. Test switching before the question and after it was read, including an ambiguous answer and a normal chat as a control.
+
+F2 [minor] Speech cleanup can make two different choices look identical - `GlassesLink.java:783-786` passes the result of `Voice.spoken` to both the text pane and speech. For example, `foo_bar` and `foobar` both display as `foobar` because `Voice.java:744-747` strips underscores. Saying that visible label picks the second option. -> Send the original formatted question and labels to `reply.text`. Pass the same string to `Voice.speak`, which already calls `spoken` at `Voice.java:726`. Check that both labels survive in the pane.
+
+Round 1 F1–F5 are addressed. Reviewed `main...HEAD` at `835457b6` and isolated 052 against `origin/main` (`e93565be`) because local main is 85 commits behind. All 82 targeted JUnit tests passed with Java 17 and local Android stubs, and all 30 glasses plugin tests passed. The unchanged writer timing test exceeded two seconds with `-Xint` only. Gradle builds and device checks P1–P10 remain unverified.
+
+VERDICT: REVISE
