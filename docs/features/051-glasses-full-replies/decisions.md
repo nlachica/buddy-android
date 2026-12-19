@@ -5,3 +5,48 @@
 - Choice: ... because ...
 - By: <role/model or Nicholas>
 -->
+
+## 2026-12-18 - The glasses show one chat: the Glasses chat, else the current one
+- Options: the Glasses chat only (nothing shown when there is none); the Glasses chat with the current chat as the
+  fallback; the chat `glasses_chat = last_used` would pick, as Hi Memo does.
+- Choice: the fallback. The brief names `glasses_chat`; a phone with no Glasses chat yet keeps 039's behaviour for one
+  line of code. `last_used` would make the shown chat move with every typed message. An incognito Glasses chat is still
+  the shown chat and gives "The reply is on the phone" (039's rule), not a fallback to another chat.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - A glasses click talks to the chat the glasses show (changes 039 "a click sends like hey buddy")
+- Options: click to the shown chat; click stays on the current chat (its reply shows only if that is the Glasses chat);
+  the view also follows the click's chat.
+- Choice: the shown chat, through `ChatHub.sendTalk(ses, text, spoken)`. Otherwise done-when 1 fails for a click made
+  with another chat open, or the glasses show another chat's reply (a non-goal). Put to Nicholas as question 1.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - "The whole thing" is every BUDDY and ERROR message since the last USER message
+- Options: `Session.lastReply` (last text block, cleared at run start, empty after an error); all of the turn's
+  answer messages (`GlassesLink.forGlasses`), joined by a blank line.
+- Choice: the turn. A long answer followed by a tool step and "Done." would otherwise show only "Done.". It is what
+  Hi Memo gets already. Cost: narration between steps is paged too.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - Paging is done by Buddy; a single click turns the page while pages are left
+- Options: single click pages (Buddy only, installed plugin 0.1.0 works); double click pages (plugin change, re-import
+  through Desktop Studio, double/single behaviour on the glasses unverified); nod or shake (needs a new subscription
+  and a guard against false triggers).
+- Choice: single click. The click's `v` decides: the shown page's `v` turns it (last page: talk), another page's `v`
+  of the same reply is ignored (a double press must not open the microphone), any other `v` talks (a click never
+  skips an unseen page). Put to Nicholas as question 2.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - Page size 5 rows x 30 characters, count on the first line, as constants
+- Options: constants; a `buddy_settings` key; measure on the glasses before coding.
+- Choice: constants `PAGE_LINES = 5`, `LINE_CHARS = 30`, the small end of what a 580 x 260 box holds for 24 to 40 px
+  fonts (display 600 x 350 per the SDK's HUD_PROTOCOL.md; the font is the firmware's and can't be read). Too small
+  costs clicks, too large loses text silently. The count line is first so a clipped bottom doesn't hide it. A ruler
+  reply in verify gives the real numbers; they go into the constants, so no setting.
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - Plugin 0.1.1 changes only its hint text; no re-import required
+- Options: no plugin change at all; version bump with the hint; page count in the status line (needs a re-import).
+- Choice: bump to 0.1.1 with the hint on the plugin's phone page (done-when 5 asks for the bump). `buddy.js` is not
+  touched; a new test pins what paging relies on (the click carries the drawn `v`, a `page` result draws nothing).
+- By: Planner (claude-fable-5-2)
