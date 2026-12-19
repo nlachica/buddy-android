@@ -1,6 +1,6 @@
 # Plan: 052-glasses-voice-answers
 
-Planner claude-fable-5-2, 2026-12-19. J = `app/src/main/java/app/buddy/assistant`, T = `app/src/test/java/app/buddy/assistant`.
+Planner claude-fable-5-2, 2026-12-19 (revised after plan review round 1). J = `app/src/main/java/app/buddy/assistant`, T = `app/src/test/java/app/buddy/assistant`.
 
 ## Goal
 
@@ -19,30 +19,40 @@ Done-when:
 
 Non-goals:
 - Answering approval cards by voice.
-- Changing "Answer cards by voice" (`Bubble.listenForCard`) or read-aloud for other chats.
+- Changing "Answer cards by voice" (`Bubble.listenForCard`) or read-aloud for chats without a Hi Memo run.
+- Questions Buddy itself asks (first use of an app, the takeover reminder, the pairing code): they set permissions or hand the screen back, so they stay on the phone.
 - Questions with a step on the phone's screen (`ask` with `highlight`, `browser_highlight`): the user holds the phone anyway, and a spoken "done" must not close a password step. They are announced as cards are today.
-- Questions raised when no glasses turn is live: a typed turn, or after the 2-minute handover (see Questions for Nicholas).
+- Questions raised when no glasses turn is live: a typed turn (also when a Hi Memo note arrives while its question waits), or after the 2-minute handover (see Questions for Nicholas).
 - The glasses display plugin (039/051): it keeps showing the card's text without options.
 - The click-to-talk path of the plugin (`Glasses.tap`).
 
 ## Design
 
-All in the Hi Memo path (`J/GlassesLink.java`, `Phone` and `Turn`), plus one shared matcher and a three-line change in `Bubble`.
+All in the Hi Memo path (`J/GlassesLink.java`, `Phone` and `Turn`), plus a mark on the card (`Tools`, `BuddyService`,
+`Bubble`) and two guards in `Bubble`'s cards-by-voice.
 
-**1. Saying the question (`Turn.run`, the 1 s poll).** Each tick the turn looks at the bubble's shown card. It is a
-*voice question* when `b.pendingChat() == chat`, `b.pendingOptions() != null` and it is not hands-on (new accessor
-`Bubble.pendingHandsOn()`). A voice question whose text differs from `asked` (the one this turn already said) gives a new
-`Phrase.QUESTION`, which outranks `CARD`. The turn then:
+**1. Which card is a voice question (decided when it is raised).** Only the agent's own `ask` without a step on the
+screen, raised while its chat has a live Hi Memo turn. Not decided from the card's shape: Buddy's own questions look
+the same (first use of an app, `Tools.java:1256`, where "Trust" is kept as the app's permission; the takeover reminder,
+`TakeOver.java:415`; the pairing code, `Background.java:1785`).
+- `BuddyService.askTool(question, options, handsOn, stepDone)`: new, called only by `case "ask"` (`Tools.java:790`). `askQuestion` keeps its signature and its other callers. Both run today's body; `askTool` passes `!handsOn` on as `voice`, `askQuestion` passes false.
+- `Bubble.askQuestion(…, boolean voice)` (one caller): sets `Card.voice = voice && GlassesLink.says(chat)` before `showFrom`, so before the card is shown or queued. A question that was already waiting when a Hi Memo note arrives is therefore not a voice question.
+- `Bubble.voiceCard()`: the shown `Card` as an `Object` when it is still waiting (`pendingConfirm == shownCard.cb`) and `voice`, else null. This object is the question's identity for reading and for answering.
+- `GlassesLink.RUNS`, a static `Map<String, Boolean>` (main thread only, so `Bubble` never initialises `Phone`): chat id → is the reply still live. `Turn.listen` puts true, the handover puts false, `release` removes it. `says(chat)`: true (a live turn). `runs(chat)`: present (a Hi Memo run, handed over or not).
+
+**2. Saying the question (`Turn.run`, the 1 s poll).** Each tick: `q = b.pendingChat() == chat ? b.voiceCard() : null`.
+A `q` that is not `asked` (the one this turn already said) gives a new `Phrase.QUESTION`, which outranks `CARD`. The
+turn then:
 - builds the words with the existing string `voice_card_question` ("Buddy asks: %1$s Options: %2$s", options joined with ", ") through `Voice.spoken`,
 - `reply.text(words)` and `Voice.speak(app, words, true)` (the same pair `onMessage` uses for a reply),
-- sets `asked` = the card's text, `askedAt` = now, `said = true`.
+- sets `asked = q`, `askedAt` = now, `said = true`.
 
-Everything else keeps today's path: an approval, a hands-on question, or a question queued behind another chat's card
-gives `CARD` ("Buddy needs your OK on the phone.") once. A queued question is said when it becomes the shown card.
-`cardWaiting` counts as waiting only once the bubble shows some card, so the one tick between the tool thread's count
-and the bubble's `showCard` can't say "on the phone" for a question.
+Everything else keeps today's path: an approval, any other question, or a voice question queued behind another chat's
+card gives `CARD` ("Buddy needs your OK on the phone.") once. A queued voice question is said when it becomes the shown
+card. `cardWaiting` counts as waiting only once the bubble shows some card, so the one tick between the tool thread's
+count and the bubble's `showCard` can't say "on the phone" for a question.
 
-**2. Ending the reply so MemoMind listens.** MemoMind listens again only after the reply ends (research: inferred from
+**3. Ending the reply so MemoMind listens.** MemoMind listens again only after the reply ends (research: inferred from
 its strings, not checked on the device). So the turn ends the reply once the question is read: on a later tick, when
 `askOver(now - askedAt, Voice.isSpeaking())` holds (at least 2 s since it was said and nothing speaking, or 30 s at
 most), it calls `reply.end()`. Waiting for the speech keeps MemoMind's microphone from opening over Buddy's own voice.
@@ -53,71 +63,70 @@ the rest of `Turn` needs no change:
 - never answered: `ask` returns NO ANSWER after 5 minutes, the run ends, same notification;
 - the 120 s handover applies as today.
 
-**3. Taking the answer (`Phone.deliver`, before `target()`).** After the empty/Buddy-off check:
-`cs = bubble.pendingChat()`, `t = turns.get(cs.id)`, then the pure
-`answer(t.asked, b.pendingConfirmText(), b.pendingOptions(), text)`:
-- `NOT_ASKED` when `asked` is null, the shown text is not `asked`, or options are null (an approval). The utterance takes today's path unchanged.
+**4. Taking the answer (`Phone.deliver`, before `target()`).** After the empty/Buddy-off check:
+`cs = b.pendingChat()`, `t = turns.get(cs.id)`, then the pure
+`answer(t.asked, b.voiceCard(), b.pendingOptions(), text)`:
+- `NOT_ASKED` when `asked` is null or is not the very object `voiceCard()` returns now (answered, replaced by another card even with the same words, an approval, a question that is not a voice question), or options are null. The utterance takes today's path unchanged.
 - an option index: `b.pickFromApp(option)`.
-- `TYPED` (no option matched): `b.changeFromApp(text)`, which for a question is the typed answer ("ANSWER (typed by the user)"). Only reached with non-null options, so it can never answer an approval.
-- `UNCLEAR` (two or more options matched): the card stays. `r.text` + speak "I didn't catch which one. Options: …" and `r.end()`. At most twice per question (as `listenForCard` asks twice); after that the reply is the text "Buddy needs your OK on the phone." without speech, so Buddy can never talk to itself in a loop.
+- `TYPED` (no option matched): `b.changeFromApp(text)`, which for a question is the typed answer ("ANSWER (typed by the user)").
+- `UNCLEAR` (two or more options named): the card stays. `r.text` "I didn't catch which one. Options: …" and `r.end()`, **text only**: nothing is spoken, so MemoMind's microphone has nothing of Buddy's to hear and no retry count is needed.
 
 After a pick or typed answer: `r.text` + speak "Got it: <option or the words, clipped at 80>." (so a mishearing is
 noticed), `t.release()` (its reply has ended; nothing is notified), then a new `Turn(cs, r)` in `turns` with `listen(hub)`, exactly
 as `deliver` does after `sendGlasses`. It carries the rest of the run on the new reply. Nothing is sent to the chat, so
 no note and no new turn. Because the check is by the asking chat's own `Turn`, it also works with
 `glasses_chat = last_used`, where `target()` would skip the running chat. All of this is on the main thread, as the
-bubble calls and `Turn` already are, so card state can't change between the check and the answer.
+bubble calls and `Turn` already are, so the card can't change between the check and the answer.
 
-An utterance answers a card only if this glasses turn said that exact question (`asked` equals the shown text) and the
-card is still up (5 minutes at most). There is no cancel word: "never mind" or an unrelated sentence becomes the typed
-answer, which the agent reads in context. Today the same words would reach it as a note after the question.
+An utterance answers a card only if this glasses turn said that very card and it is still up (5 minutes at most).
+There is no cancel word: "never mind" or an unrelated sentence becomes the typed answer, which the agent reads in
+context. Today the same words would reach it as a note after the question.
 
-**4. The matcher.** The brief names "Answer cards by voice", but that matcher (`Bubble.listenForCard`) is inline in a
-listener and has no ordinals; "the second one" exists only in `CodexLive.answerCard`, where it matches two options
-("one" and "second") and re-asks. Extract the option loop of `CodexLive.answerCard` (`CodexLive.java:640-655`) into a
-pure package-private `static int choice(List<String> options, String words)`: the option's index, `NONE` (-1) or
-`UNCLEAR` (-2). Same normalising and same rules (an option's words contained, or its number when the utterance has
-at most 4 words; exactly one option must match), with one fix: number words are two tiers, ordinals
-(`first|1st`, `second|2nd`, …) and cardinals (`1|one`, `2|two`, …), and cardinals count only when no ordinal word was
-said. "The second one" then picks option 2. `CodexLive.answerCard` calls `choice` and keeps its own rule that a single
-unmatched word re-asks; the glasses take `NONE` as the typed answer whatever its length, as the brief and
-`listenForCard` do. `listenForCard` is not touched.
+**5. The matcher.** Pure `static int choice(List<String> options, String words)` in `GlassesLink`: the option's index,
+`NONE` (-1) or `UNCLEAR` (-2). `answer` turns `NONE` into `TYPED`. Text normalised as `Bubble.listenForCard` and
+`CodexLive.answerCard` do (lower case, punctuation to spaces).
+- Names, as "Answer cards by voice" matches them: the options whose words (more than one character) are in the utterance. One: that option. Two or more: `UNCLEAR`.
+- Else a position, only when the **whole** utterance is a choice phrase: `(the )?(first|1st|second|2nd|third|3rd|fourth|4th)( one| option)?` or `(number |option )?(1|one|2|two|3|three|4|four)`, and the card has that many options.
+- Else `NONE`: "in two weeks", "at 2 pm" and "I'd take the second one" are the user's own words, which the agent reads.
 
-**5. No second reading by the phone.** With "Read replies aloud" on, `Bubble.speakCard` would read the same card and,
-with "Answer cards by voice", open the phone's microphone. `speakCard` returns early for a question
-(`card.options != null && card.open`) whose chat has a live, not handed-over Hi Memo turn: `GlassesLink.says(chatId)`,
-a plain static set of chat ids in `GlassesLink` (added in `Turn.listen`, removed in `release` and at handover; main
-thread only), so `Bubble` never initialises `Phone`. Approvals and every other chat are read as today.
+`CodexLive` and `listenForCard` are not touched: both matchers are inline in Android code, and `CodexLive`'s number rule
+(a number anywhere in four words) is the one that turns "in two weeks" into option 2.
+
+**6. The phone's own card voice during a Hi Memo run (`Bubble`).**
+- `speakCard` returns early for `card.voice && GlassesLink.says(card.chat)`: the glasses turn reads it, so no second reading.
+- For a chat with a Hi Memo run (`GlassesLink.runs(card.chat)`), "Answer cards by voice" does not listen: `speakCard` leaves out the "Say approve or deny" hint and schedules no listening, and `listenForCard` returns on entry and ignores `onFinal` (callbacks scheduled, or a microphone opened, before the Hi Memo note arrived). The phone's listening can use the glasses' microphone (`AudioRoute.java:430-444`), so without this a "yes" said to the glasses could approve. The card is still read aloud with "Read replies aloud" on. Other chats are as today.
 
 Alternatives considered:
 - Keep the reply open until the answer comes: MemoMind would not listen again, so no hands-free answer.
 - Listen with the phone's microphone (`listenForCard`): refuses on a locked phone, competes with MemoMind's microphone, and is the global behaviour the brief leaves alone.
-- A second matcher written in `GlassesLink`: duplicates `CodexLive`'s, against "reuse that matcher".
-- Move `listenForCard` to the shared matcher too: changes "Answer cards by voice" for other chats, out of scope.
+- Tell a voice question by its shape (options, not hands-on): Buddy's own questions have the same shape (review F1).
+- Compare the question's text at delivery: a replacement card can have the same text (review F4).
+- Share one matcher with `CodexLive` (round 1's plan): its number rule must stay for Live, so the shared part would be one line of normalising (review F5).
+- Speak the retry and wait for the speech again: more state; the text pane is enough for a retry (review F6).
 - Send the utterance as a note and let the agent read it: that is today's behaviour; the card never closes.
 - Add the options to the display plugin's waiting view: a different surface, not needed for the brief.
 
 ## Steps
 
-1. **Matcher.** `J/CodexLive.java`: extract `choice(options, words)` with the two-tier number words; `answerCard` uses it. `T/CodexLiveTest.java`: tests (see Test plan).
-2. **Pure decisions.** `J/GlassesLink.java`: `Phrase.QUESTION` and a `question` parameter on `phrase`; `askOver(long ms, boolean speaking)`; `answer(String asked, String shown, List<String> options, String words)` with `NOT_ASKED`, `TYPED` and `CodexLive.choice`'s values. `T/GlassesLinkTest.java`: update `progressCardAndHandover` for the new parameter and add tests.
-3. **Bubble.** `J/Bubble.java`: `boolean pendingHandsOn()` (`pendingConfirm != null && handsOn`); the early return in `speakCard`. `J/GlassesLink.java`: the static set and `says(String chat)`.
-4. **Wiring.** `J/GlassesLink.java` `Turn`: fields `asked`, `askedAt`, `unclear`; the question branch and the reply end in `run`; set upkeep in `listen`/`release`/handover. `Phone.deliver`: the answer path before `target()`. `app/src/main/res/values/strings.xml`: `memo_picked` ("Got it: %s."), `memo_unclear` ("I didn’t catch which one. Options: %s"), English only like the other `memo_*`. Log lines on tag `BuddyGlasses`, never the spoken words: `question`, `question reply end <ms> speaking=<bool>`, `answer option <i>/<n>`, `answer typed <k> words`, `answer unclear <try>`.
-5. **Docs.** `docs/GUIDE.md` Hi Memo section (`:144`): replace "Answer cards on the phone." with: a question from the answering chat is read out with its options and the next thing you say answers it (an option, its number, or your own words), also with the phone locked; approvals and questions with a step on the screen are answered on the phone; anyone who can speak to your glasses can answer a question. One line in the 052 `decisions.md` for anything decided while coding.
+1. **Pure decisions.** `J/GlassesLink.java`: `choice(options, words)`; `answer(Object asked, Object shown, List<String> options, String words)` with `NOT_ASKED`, `TYPED` and `choice`'s values; `Phrase.QUESTION` and a `question` parameter on `phrase`; `askOver(long ms, boolean speaking)`; `RUNS` with `says(chat)`, `runs(chat)` and a package-private setter. `T/GlassesLinkTest.java`: update `progressCardAndHandover` for the new parameter and add tests.
+2. **Mark at the source.** `J/BuddyService.java`: `askTool`; `askQuestion` and it share the body with a `voice` flag passed to the bubble. `J/Tools.java:790`: `case "ask"` calls `svc.askTool`. `J/Bubble.java`: `Card.voice` (a field set after construction, as `key` and `from` are), the `voice` parameter of `askQuestion`, `voiceCard()`. `T/GlassesLinkTest.java`: the source-read test (see Test plan).
+3. **Phone's card voice.** `J/Bubble.java`: the early return and the `runs` check in `speakCard`; the `runs` check in `listenForCard`'s entry guard and in its `onFinal` guard.
+4. **Wiring.** `J/GlassesLink.java` `Turn`: fields `asked` (Object), `askedAt`; the question branch and the reply end in `run`; `RUNS` upkeep in `listen`, at the handover and in `release` (only when this turn is still the chat's, as `turns.remove(chat.id, this)`). `Phone.deliver`: the answer path before `target()`. `app/src/main/res/values/strings.xml`: `memo_picked` ("Got it: %s."), `memo_unclear` ("I didn’t catch which one. Options: %s"), English only like the other `memo_*`. Log lines on tag `BuddyGlasses`, never the spoken words: `question`, `question reply end <ms> speaking=<bool>`, `answer option <i>/<n>`, `answer typed <k> words`, `answer unclear`.
+5. **Docs.** `docs/GUIDE.md` Hi Memo section (`:144`): replace "Answer cards on the phone." with: a question the agent asks is read out with its options and the next thing you say answers it (an option, its number, or your own words), also with the phone locked; approvals, Buddy's own questions and questions with a step on the screen are answered on the phone, and "Answer cards by voice" does not listen while a Hi Memo request runs; anyone who can speak to your glasses can answer a question. One line in the 052 `decisions.md` for anything decided while coding.
 
 ## Test plan
 
 CI is the gate (`./gradlew testGithubDebugUnitTest assembleGithubRelease assembleFdroidRelease` and the other jobs of
 `build.yml`, on the PR); `java` does not run in the phone's Linux (research), so the Coder pushes and reads the PR
-checks. `Phone`/`Turn` need Android, so their decisions are the pure functions of step 2.
+checks. `Phone`/`Turn`/`Bubble` need Android, so their decisions are the pure functions of step 1.
 
 | Done-when | Proof |
 |---|---|
 | D1 | `GlassesLinkTest`: `phrase` gives `QUESTION` for a fresh voice question, also when `card` is already true (queued then shown), not again once said, `HANDOVER` still wins at 120 s, and every old assertion holds with `question=false`. `askOver`: false at 1.9 s; false at 5 s while speaking; true at 2 s silent; true at 30 s speaking. Device check P1. |
-| D2 | `CodexLiveTest` `choice` on `[Yes, No]`, `[Monday, Tuesday, Friday]`: "yes" → 0; "the second one", "number two", "2", "second" → 1; "the first one" → 0; "one" → 0; "Tuesday please" → 1; "next Thursday" → `NONE`; "Buddy asks send it options yes no" → `UNCLEAR`; an ordinal in a sentence of 5+ words → `NONE`. `GlassesLinkTest` `answer`: index, `TYPED` for one unmatched word, `NOT_ASKED` when `asked` is null or differs from the shown text. Code review: the answer path returns before `sendGlasses`. Device checks P2, P3. |
-| D3 | `GlassesLinkTest`: `answer(asked, shown, null, w)` is `NOT_ASKED` for "yes", "approve", "deny", "the first one" and a long sentence; `phrase` still gives `CARD` with `question=false`. Code review: `changeFromApp`/`pickFromApp` are called only behind non-null options; `answerFromApp` is not called. Device check P5. |
+| D2 | `GlassesLinkTest` `choice` on `[Yes, No]`, `[Monday, Tuesday, Friday]`: "yes" → 0; "the second one", "number two", "option 2", "2", "second" → 1; "the first one", "one" → 0; "Tuesday please" → 1; "in two weeks", "at 2 pm", "next Thursday", "I'd take the second one", "the fourth one" (three options) → `NONE`; "Buddy asks send it options yes no", "yes or no" → `UNCLEAR`. `answer`: the index; `TYPED` for one unmatched word and for "in two weeks". Code review: the answer path returns before `sendGlasses`. Device checks P2, P3. |
+| D3 | `GlassesLinkTest` `answer`: `NOT_ASKED` for "yes", "approve", "deny", "the first one" and a long sentence when `shown` is null (an approval, Buddy's own question, a screen step, a question raised before the turn), when `asked` is null, when `shown` is another object than `asked` (a replacement card, same options or changed), and when options are null. `phrase` still gives `CARD` with `question=false`. Source-read test (as `ComputerBypassTest`): in `J/*.java`, `.askTool(` occurs once, in `Tools.java` between `case "ask":` and the next `case`; so first use, the takeover reminder, the pairing code and `askInBrowser` can't be marked. `RUNS`: nothing before a turn; `says` and `runs` after `listen`; only `runs` after the handover; nothing after `release`. Code review: `Card.voice` is set only in `Bubble.askQuestion` before `showFrom`; `pickFromApp`/`changeFromApp` are called only behind `answer`; `answerFromApp` is not called; the three `runs` checks in `Bubble`. Device checks P5, P8. |
 | D4 | No lock check in the path; `Bubble.answerFromNotice` already answers a question on the lock screen through the same `answerOption`. Device check P4. |
-| Out of scope untouched | `git diff main -- J/Bubble.java` shows only `pendingHandsOn` and the `speakCard` early return. |
+| Out of scope untouched | `git diff main -- J/CodexLive.java` is empty; `git diff main -- J/Bubble.java` shows only `Card.voice`, the `askQuestion` parameter, `voiceCard()` and the lines of step 3. |
 
 This is not a streaming audio detector (no threshold, no wake word): the negative-corpus rule does not apply.
 
@@ -125,24 +134,26 @@ This is not a streaming audio detector (no threshold, no wake word): the negativ
 can't speak to the glasses. Each is read off `logcat -s BuddyGlasses`:
 - P1. "Hi Memo, ask me a question with two options" in the Glasses chat: the question and options are heard and shown; log `question`, then `question reply end`.
 - P2. Without "Hi Memo" (Continuous Conversation): "the second one". Log `answer option 2/2`; "Got it: …" and the rest of the reply are heard; the chat shows "answered", no new user message.
-- P3. A free answer ("next Tuesday"): log `answer typed`. Also once with "Hi Memo, …" after letting the listening lapse.
+- P3. A free answer ("in two weeks"): log `answer typed`. Also once with "Hi Memo, …" after letting the listening lapse.
 - P4. P1 and P2 with the phone locked.
-- P5. A request that needs a `confirm`: the reply says "needs your OK on the phone"; saying "yes" does not approve it (the card is still up on the phone).
-- P6. No self-answer: no `answer` line appears before he speaks (MemoMind did not hear Buddy reading the question).
+- P5. A request that needs a `confirm`, phone unlocked, "Read replies aloud" and "Answer cards by voice" both on: the reply says "needs your OK on the phone", no "Say approve or deny" is heard, and saying "yes" and "approve" leaves the card up on the phone. Once more with the phone locked.
+- P6. No self-answer: no `answer` line appears before he speaks (MemoMind did not hear Buddy reading the question). Then an unclear reply ("yes or no") followed by silence: one `answer unclear`, the retry shows as text, nothing is spoken and no further `answer` line appears.
 - P7. With Read replies aloud on: the question is read once.
+- P8. Type a request in the Glasses chat that makes it ask a question; with that card up say "Hi Memo, yes": the reply says "needs your OK on the phone", the card stays, and the words arrive in the chat as a note.
 
 Run-time fallbacks if the device behaves otherwise: MemoMind does not listen again → he says "Hi Memo, <answer>"
 within the card's 5 minutes, same path. It hears Buddy's own reading → a full echo names two or more options and is
-`UNCLEAR`, asked again twice at most, then silent. Voice fails altogether → the card is still on the phone and in its
-notification, as today.
+`UNCLEAR`, answered in text only, so nothing more is heard and it can't loop. Voice fails altogether → the card is
+still on the phone and in its notification, as today.
 
 ## Risks
 
-- **MemoMind's listening is unverified.** If it opens the microphone before the reply ends and hears only the tail of the options, that echo could pick the last option. The wait for the speech to end and the two-or-more-options rule cover the likely cases; P6 checks it. A wrong pick on a question is recoverable (the agent still needs `confirm` for anything outward-facing), but see the next point.
+- **MemoMind's listening is unverified.** If it opens the microphone before the reply ends and hears only the tail of the options, that echo could pick the last option by its name. The wait for the speech to end and the two-or-more-options rule cover the likely cases; P6 checks it. A wrong pick on a question is recoverable (the agent still needs `confirm` for anything outward-facing), but see the next point.
 - **`ask` used as an approval.** An agent may ask "Send it? Yes / No" and act on "yes" in a Bypass chat. Anyone who can speak to the glasses, or holds the Hi Memo key, can then answer it. The key holder can already write to that chat; the GUIDE line says so plainly.
 - **An unrelated next sentence becomes the answer.** Accepted: only right after the question was said on the glasses, and the agent reads it in context.
-- **`CodexLive` behaviour changes** for "the second one"-style answers only (they now pick instead of re-asking). Covered by the `choice` tests.
-- **A hands-on or queued question says "needs your OK on the phone"**, wording made for approvals. Today's wording, left alone.
+- **"Answer cards by voice" goes quiet during a Hi Memo run.** Someone with both voice switches on can no longer say "approve" to an approval of a Hi Memo request on an unlocked phone. Wanted by the brief ("never approved by voice"); the GUIDE says it.
+- **A position can differ from a name**: with options "2 pm" and "3 pm", "two" picks the second. "Got it: 3 pm." makes it heard.
+- **A non-voice question says "needs your OK on the phone"**, wording made for approvals. Today's wording, left alone.
 
 ## Open questions
 

@@ -35,3 +35,23 @@
 - Options: (A) questions raised during the live reply (first 2 minutes); (B) also after the handover, as long as the run goes on.
 - Choice: A, as the brief says "during a glasses turn"; asked in plan.md "Questions for Nicholas".
 - By: Planner claude-fable-5-2
+
+## 2026-12-19 - A voice question is marked where it is raised, and known by its card, not its text (plan review F1, F3, F4)
+- Options: (a) tell it by the shown card's shape (options, not hands-on) and compare the text at delivery; (b) mark it at the source and keep the card object as its identity.
+- Choice: (b). Only the `ask` tool (new `BuddyService.askTool`, one caller) without a screen step marks a card `voice`, and only if its chat has a live Hi Memo turn when it is raised. Buddy's own questions (first use of an app, which stores "Trust"; the takeover reminder; the pairing code) and a question that was already waiting when a Hi Memo note arrives are never voice questions. The turn keeps the `Card` object it read; an utterance answers only that same object, so a replacement with the same words is not answered.
+- By: Planner claude-fable-5-2
+
+## 2026-12-19 - "Answer cards by voice" does not listen during a Hi Memo run (plan review F2)
+- Options: leave the phone's card listening alone (with both voice switches on and the phone unlocked, a "yes" through the glasses' microphone approves); switch it off for the chat's cards while its Hi Memo turn is live; or for the whole run that Hi Memo started.
+- Choice: the whole run (until the `Turn` is released), because the brief says approvals are never approved by voice and a late approval is the common case for longer work. The card is still read aloud. Other chats unchanged.
+- By: Planner claude-fable-5-2
+
+## 2026-12-19 - The matcher is local to the glasses; `CodexLive` is not touched (plan review F5; replaces the first decision)
+- Options: (c) of the first decision, a shared `CodexLive.choice` with its number rule (a number anywhere in up to four words); a glasses-only pure `GlassesLink.choice`.
+- Choice: glasses-only. Names as "Answer cards by voice" matches them; a position only when the whole utterance is a choice phrase ("two", "number two", "the second one"). "In two weeks" stays the user's own answer. Live keeps its behaviour, so nothing is shared but one line of normalising.
+- By: Planner claude-fable-5-2
+
+## 2026-12-19 - The "which one?" retry is text only (plan review F6; amends "What counts as an answer")
+- Options: speak the retry and wait for the speech before ending the reply; text only.
+- Choice: text only, in the glasses' text pane. Nothing of Buddy's is spoken for MemoMind to hear, so the limit of two retries is dropped.
+- By: Planner claude-fable-5-2
