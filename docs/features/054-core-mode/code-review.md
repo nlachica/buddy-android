@@ -55,3 +55,21 @@ Checked: whole app compiles with `javac` on the phone; 648 of 650 JUnit tests pa
 `UnsatisfiedLinkError` on Android native methods (`BypassTest`, `SettingsCoverageTest`), outside this change's files;
 `OnnxWakeEngineTest` and `WakeIdleTest` were left out, as before. Gradle build of both flavours: CI-only. Real Claude
 app, locked phone and glasses: not tried.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+F1 [blocker] A waiting screenshot can still send Core to another model - `Tools.java:662-667,691-716,3818-3863` checks the real screen before waiting for unlock or resume. A second chat can request a screenshot while paused on Home, the user can open Claude and resume within the 45 s wait (`BuddyService.java:1058-1085`), and the pending call returns the Claude image without checking again. The retry also skips the check. `StepLog.java:133-148` checks only before the asynchronous capture. -> Check the actual display immediately before each capture and discard protected results before returning or saving them. Extend device check H with a paused screenshot, moving the synthetic Core thread to the phone before resuming.
+
+F2 [major] A screen change leaves the previous project's verification valid - `CoreApp.java:323-361,417-448,479-484` resets `reached` only during navigation. I changed the heading to “Sign in” after focus and got `screen`. On the same display with a Core heading again, the retry went straight to `field, type, send`. This contradicts the recheck after losing the thread in `decisions.md:151,160-163`. -> Invalidate verification when a later look loses the thread, including partial returns. Mark it verified only after reaching the expected thread. Test that retry goes through Projects before typing.
+
+F3 [major] Retry can clear a field that is no longer Ask Claude - `CoreApp.java:77-80,325-330,409-413` checks the hint only after clearing unsent text. After a failed Send I kept the field identity and draft but changed the hint to “Message”. The retry recorded `clear`, emptied the draft, then returned `screen`. A start on that layout also reported success. -> Require the Ask Claude hint or description before accepting the composer for preparation or cleanup. Test both cases with no edits on the changed layout.
+
+F4 [major] A smaller view still loses part of a reply - `CoreApp.java:496-504,519-539` replaces the saved prefix on every nonempty look. In the fake, three anchored lines followed by just the first two and a stable screen returned two lines with `cut=false`. Losing the screen after the smaller view also discarded the third line. -> Preserve the longest confirmed prefix through both loops. If the final view cannot account for it, return what was read with the cutoff warning. Test shrinking views with and without a subsequent screen change.
+
+F5 [major] Message text is silently removed as if it were a control - `CoreApp.java:152-155,169-182` filters by wording and collapses adjacent equal lines regardless of the node. The fake answer “Do not click” / “Send” / “until approved.” became “Do not click” / “until approved.” with `cut=false`. Two distinct consecutive “third” rows spanning a scroll also became one with no warning. -> Filter known controls using their node properties and preserve distinct message rows. Mark uncertain overlap as cut. Test literal labels and repeated rows against the full answer required by `decisions.md:154`.
+
+F6 [minor] Navigation retries a refused tap - `CoreApp.java:445-453` bypasses the existing checked `tap` helper. Refusing the first tab tap in a fake produced `refused tab, tab, row, field, type, send` and success. The next tap was freshly checked, but this misses the stop rule in `plan.md:313`. `CoreAppTest.java:294-312` always returns true. -> Use the same checked helper for the tab and row. Test a refusal at each target with no later action.
+
+Reviewed `main...HEAD` at `72ad1ffe`. All 75 focused JVM tests passed using the existing local build, whose changed production sources matched HEAD. All 30 glasses plugin tests passed. The additional probes used synthetic screens outside the repo. The screenshot finding is from tracing the code. Android CI, the real Claude UI, lock behavior, latency and glasses playback remain unverified.
+
+VERDICT: REVISE
