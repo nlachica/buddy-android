@@ -832,7 +832,8 @@ final class GlassesLink {
                             chat.label()));
                 }
                 // (the glasses show notifications: none with an incognito chat's words)
-                if (exists && !chat.incognito && notifyPhone(state, SystemClock.elapsedRealtime() - start, handed, reply.gone())) {
+                if (exists && !chat.incognito && notifyPhone(state, SystemClock.elapsedRealtime() - start,
+                        handed, reply.gone())) {
                     KeepAwake.notifyEnded(app, chat);
                 }
                 release();
