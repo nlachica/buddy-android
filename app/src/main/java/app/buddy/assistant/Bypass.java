@@ -25,6 +25,20 @@ final class Bypass {
         return chat != null && skips(true, ChatHub.get(c).approvalsFor(chat), Triggers.ruleRun(chat));
     }
 
+    /**
+     * 053: the last argument of the helper's `ask`: MODE when the run's chat is in Bypass (a team member's or
+     * sub-agent's: the chat it works for), else "". The helper then starts Claude Code and Codex without their own checks.
+     * Not approvalsFor() or on(): those say whether Buddy skips a card, and leave out members and rule runs.
+     */
+    static String agentArg(Sessions.Session ses, Sessions all) {
+        Sessions.Session lead = ses.parent.isEmpty() ? null : all.find(ses.parent);
+        return agentArg(ses.approvals, ses.parent, lead == null ? null : lead.approvals);
+    }
+
+    static String agentArg(String approvals, String parent, String parentApprovals) {
+        return MODE.equals(parent.isEmpty() ? approvals : parentApprovals) ? MODE : "";
+    }
+
     // a word's start and end, as Guard.routineText reads words; digits count so "2fa" isn't found inside "a2fa"
     private static final String B = "(?<![\\p{L}\\p{M}\\p{N}])";
     private static final String E = "(?![\\p{L}\\p{M}\\p{N}])";

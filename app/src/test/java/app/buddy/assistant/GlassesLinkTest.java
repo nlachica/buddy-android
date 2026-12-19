@@ -7,12 +7,14 @@ import static org.junit.Assert.*;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -21,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.After;
 import org.junit.Test;
@@ -421,18 +424,99 @@ public class GlassesLinkTest {
     }
 
     @Test public void progressCardAndHandover() {
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(5000, false, false, false));
-        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(6000, false, false, false));
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(6000, true, false, false));
-        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(6000, false, true, false));
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(7000, true, true, true));
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(8000, true, false, true));
-        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(9000, true, true, false));
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(119000, true, false, false));
-        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(119000, false, false, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(5000, false, false, false, false));
+        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(6000, false, false, false, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(6000, true, false, false, false));
+        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(6000, false, true, false, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(7000, true, true, true, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(8000, true, false, true, false));
+        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(9000, true, true, false, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(119000, true, false, false, false));
+        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(119000, false, false, false, false));
         for (boolean said : new boolean[]{false, true}) {
-            assertEquals(GlassesLink.Phrase.HANDOVER, GlassesLink.phrase(120000, said, true, false));
+            assertEquals(GlassesLink.Phrase.HANDOVER, GlassesLink.phrase(120000, said, true, false, false));
         }
+    }
+
+    @Test public void aFreshVoiceQuestionIsSaid() {
+        assertEquals(GlassesLink.Phrase.QUESTION, GlassesLink.phrase(1000, false, true, false, true));
+        // queued behind another card, then shown: the turn had already counted a card
+        assertEquals(GlassesLink.Phrase.QUESTION, GlassesLink.phrase(9000, true, true, true, true));
+        assertEquals(GlassesLink.Phrase.HANDOVER, GlassesLink.phrase(120000, true, true, true, true));
+    }
+
+    @Test public void theReplyEndsOnceTheQuestionIsRead() {
+        assertFalse(GlassesLink.askOver(1900, false));
+        assertFalse(GlassesLink.askOver(5000, true));
+        assertTrue(GlassesLink.askOver(2000, false));
+        assertTrue(GlassesLink.askOver(30000, true));
+    }
+
+    private static int choice(String words, String... options) {
+        return GlassesLink.choice(Arrays.asList(options), words);
+    }
+
+    @Test public void aSpokenAnswerPicksAnOption() {
+        assertEquals(0, choice("Yes.", "Yes", "No"));
+        String[] days = {"Monday", "Tuesday", "Friday"};
+        for (String second : new String[]{"the second one", "number two", "option 2", "2", "second"}) {
+            assertEquals(second, 1, choice(second, days));
+        }
+        assertEquals(0, choice("the first one", days));
+        assertEquals(0, choice("one", days));
+        assertEquals(1, choice("Tuesday please", days));
+        for (String own : new String[]{"in two weeks", "at 2 pm", "next Thursday", "I'd take the second one",
+                "the fourth one"}) {
+            assertEquals(own, GlassesLink.NONE, choice(own, days));
+        }
+        assertEquals(GlassesLink.UNCLEAR, choice("Buddy asks send it options yes no", "Yes", "No"));
+        assertEquals(GlassesLink.UNCLEAR, choice("yes or no", "Yes", "No"));
+        assertEquals(1, choice("the second one", "One", "Two"));
+        assertEquals(0, choice("one", "One", "Two"));
+        assertEquals(1, choice("two", "One", "Two"));
+        assertEquals(0, choice("two", "Two", "One"));
+        assertEquals(1, choice("B please", "A", "B"));
+        assertEquals(1, choice("b", "A", "B"));
+        assertEquals(1, choice("5", "-5", "5"));
+        assertEquals(0, choice("-5", "-5", "5"));
+        assertEquals(GlassesLink.UNCLEAR, choice("5.", "-5", "5"));
+        assertEquals(GlassesLink.UNCLEAR, choice("yes", "Yes!", "Yes?"));
+        assertEquals(GlassesLink.NONE, choice("...", "?", "No"));
+    }
+
+    @Test public void onlyTheCardThatWasSaidIsAnswered() {
+        Object card = new Object();
+        List<String> options = Arrays.asList("Yes", "No");
+        assertEquals(0, GlassesLink.answer(card, card, options, "yes"));
+        assertEquals(GlassesLink.TYPED, GlassesLink.answer(card, card, options, "maybe"));
+        assertEquals(GlassesLink.TYPED, GlassesLink.answer(card, card, options, "in two weeks"));
+        assertEquals(GlassesLink.UNCLEAR, GlassesLink.answer(card, card, options, "yes or no"));
+        for (String words : new String[]{"yes", "approve", "deny", "the first one", "go ahead and send it to them"}) {
+            // no voice question up (an approval, Buddy's own question, a screen step), none said, a replacement card
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(card, null, options, words));
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(null, null, options, words));
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(null, card, options, words));
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(card, new Object(), options, words));
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(card, card, null, words));
+        }
+    }
+
+    @Test public void aHiMemoRunIsLiveUntilItsReplyEnds() {
+        assertFalse(GlassesLink.says("run"));
+        assertFalse(GlassesLink.runs("run"));
+        assertFalse(GlassesLink.says(null));
+        assertFalse(GlassesLink.runs(null));
+        GlassesLink.mark("run", true);
+        assertTrue(GlassesLink.says("run"));
+        assertTrue(GlassesLink.runs("run"));
+        assertFalse(GlassesLink.runs("other"));
+        GlassesLink.mark("run", false); // handed over, or ended after a question
+        assertFalse(GlassesLink.says("run"));
+        assertTrue(GlassesLink.runs("run"));
+        GlassesLink.mark("run", true); // a voice answer's new turn
+        assertTrue(GlassesLink.says("run"));
+        GlassesLink.mark("run", null);
+        assertFalse(GlassesLink.runs("run"));
     }
 
     @Test public void queuedNowOrAfterARunLeavesNotificationToChatHub() {
@@ -449,5 +533,126 @@ public class GlassesLinkTest {
             assertTrue(GlassesLink.notifyPhone(done, 1, true, false));
             assertTrue(GlassesLink.notifyPhone(done, 1, false, true));
         }
+    }
+
+    private static String source(String name) throws IOException {
+        return new String(Files.readAllBytes(new File("src/main/java/app/buddy/assistant/" + name).toPath()), UTF_8);
+    }
+
+    /** Only the ask tool marks a voice question: never first use (Trust), the takeover reminder or the pairing code. */
+    @Test public void onlyTheAskToolRaisesAVoiceQuestion() throws IOException {
+        int calls = 0;
+        for (File file : new File("src/main/java/app/buddy/assistant").listFiles()) {
+            calls += source(file.getName()).split("\\.askTool\\(", -1).length - 1;
+        }
+        assertEquals(1, calls);
+        String tools = source("Tools.java");
+        int ask = tools.indexOf("case \"ask\":");
+        String body = tools.substring(ask, tools.indexOf("case \"", ask + 10));
+        assertTrue(body.contains("svc.askTool("));
+    }
+
+    /**
+     * A first-use (Trust) prompt waits in a Hi Memo turn and an option is spoken: it is not a voice question, so
+     * neither the next Hi Memo utterance nor a Live call answers it, and both send the user to the phone.
+     */
+    @Test public void aSpokenOptionNeverAnswersAPermissionPrompt() throws IOException {
+        List<String> options = Arrays.asList("Hard", "Trust"); // "second" is Trust
+        assertEquals(1, GlassesLink.choice(options, "second"));
+        GlassesLink.mark("memo", true);
+        try {
+            Object voiceCard = null; // only askTool's cards are one: see onlyTheAskToolRaisesAVoiceQuestion
+            // Hi Memo: nothing is answered, and the turn says "needs your OK on the phone"
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(null, voiceCard, options, "second"));
+            assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(1000, false, true, false, false));
+            // Live, also once the reply has ended
+            assertTrue(GlassesLink.phoneOnly(false, "memo", voiceCard));
+            GlassesLink.mark("memo", false);
+            assertTrue(GlassesLink.phoneOnly(false, "memo", voiceCard));
+            assertFalse(GlassesLink.phoneOnly(false, "memo", new Object())); // the agent's own question
+            assertFalse(GlassesLink.phoneOnly(false, "other", voiceCard)); // a chat without a Hi Memo run: as before
+        } finally {
+            GlassesLink.mark("memo", null);
+        }
+        // and CodexLive asks before it could pick, type or approve
+        String live = source("CodexLive.java");
+        String card = live.substring(live.indexOf("private static boolean answerCard("));
+        int guard = card.indexOf("if (GlassesLink.phoneOnly(b.keptOnPhone(), s.id, b.voiceCard())) {");
+        assertTrue(guard > 0);
+        String refusal = card.substring(guard, card.indexOf("}", guard));
+        assertTrue(refusal.contains("on the phone's screen") && refusal.contains("return true;"));
+        for (String answers : new String[]{"if (options != null)", "b.pickFromApp(", "b.changeFromApp(",
+                "b.answerFromApp("}) {
+            assertTrue(answers, card.indexOf(answers) > guard);
+        }
+    }
+
+    /** A member's approval still waits when the leader's turn is released: it stays on the phone. */
+    @Test public void anApprovalFromAHiMemoRunStaysOnThePhoneAfterIt() throws IOException {
+        GlassesLink.mark("lead", true);
+        GlassesLink.mark("lead", null);
+        assertTrue(GlassesLink.phoneOnly(true, "lead", null));
+        assertFalse(GlassesLink.phoneOnly(false, "other", null)); // control: another chat's approval, as before
+        String link = source("GlassesLink.java");
+        String release = link.substring(link.indexOf("void release() {"));
+        int keep = release.indexOf("b.keepOnPhone(chat.id)");
+        assertTrue(keep > 0 && keep < release.indexOf("mark(chat.id, null)"));
+        String bubble = source("Bubble.java");
+        assertTrue(bubble.contains("shownCard.phone = true") && bubble.contains("for (Card c : queued) if (chat.equals"));
+        assertTrue(bubble.contains("Prefs.voiceCards(svc) && !byHand(card)"));
+        assertEquals(3, bubble.split("byHand\\(card\\)", -1).length - 1); // speakCard, listening, and what it heard
+    }
+
+    /** Highlights that can't be read must not leave a screen step looking like a plain question. */
+    @Test public void unreadableHighlightsAreRefused() throws Exception {
+        assertTrue(Tools.badMarks("12"));
+        assertTrue(Tools.badMarks(new JSONArray("[\"12\"]")));
+        assertFalse(Tools.badMarks(new JSONArray("[{\"element\":12}]"))); // a screen step
+        assertFalse(Tools.badMarks(new JSONArray("[12]")));
+        assertFalse(Tools.badMarks(new JSONArray())); // an ordinary question
+        assertFalse(Tools.badMarks(null));
+        assertFalse(Tools.badMarks(JSONObject.NULL));
+        String tools = source("Tools.java");
+        assertTrue(tools.indexOf("if (badMarks(a.opt(\"highlight\"))") < tools.indexOf("svc.askTool("));
+    }
+
+    /** The answered turn is live again before the pick, which shows (and would read) a queued question. */
+    @Test public void aQueuedQuestionIsLeftToTheNewReply() throws IOException {
+        String link = source("GlassesLink.java");
+        String take = link.substring(link.indexOf("private boolean takesAnswer("));
+        int live = take.indexOf("mark(ses.id, true)");
+        assertTrue(live > 0 && live < take.indexOf("b.changeFromApp(") && live < take.indexOf("b.pickFromApp("));
+    }
+
+    /** Incognito switched on, before a question or after it was read: the turn lets go, the approval guard stays. */
+    @Test public void incognitoEndsTheGlassesPartOfARun() throws IOException {
+        List<String> options = Arrays.asList("Yes", "No");
+        Object card = new Object();
+        GlassesLink.mark("private", true);
+        try {
+            assertEquals(GlassesLink.UNCLEAR, GlassesLink.answer(card, card, options, "yes or no")); // control: normal
+            GlassesLink.mark("private", false);
+            assertFalse(GlassesLink.says("private")); // a later question isn't a voice question
+            assertTrue(GlassesLink.phoneOnly(false, "private", null));
+            for (String words : new String[]{"yes", "yes or no"}) { // the question it read is forgotten
+                assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(null, card, options, words));
+            }
+        } finally {
+            GlassesLink.mark("private", null);
+        }
+        String link = source("GlassesLink.java");
+        String changed = link.substring(link.indexOf("public void onChatsChanged() {"));
+        changed = changed.substring(changed.indexOf("if (!done && chat.incognito) {"), changed.indexOf("main.post("));
+        for (String step : new String[]{"asked = null;", "handed = true;", "reply.end();", "mark(chat.id, false);",
+                "main.removeCallbacks(this);"}) {
+            assertTrue(step, changed.contains(step));
+        }
+        assertTrue(link.contains("if (handed || !forGlasses(msg)) return;")); // handed: nothing more is forwarded
+        assertTrue(link.contains("exists && !chat.incognito && notifyPhone("));
+    }
+
+    /** foo_bar and foobar clean up to the same word: the pane gets the labels as written. */
+    @Test public void theTextPaneKeepsTheLabelsAsWritten() throws IOException {
+        assertTrue(source("GlassesLink.java").contains("String words = app.getString(R.string.voice_card_question,"));
     }
 }

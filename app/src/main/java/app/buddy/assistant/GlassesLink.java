@@ -17,6 +17,7 @@ import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -469,14 +470,96 @@ final class GlassesLink {
         }
     }
 
-    enum Phrase { NONE, WORKING, CARD, HANDOVER }
+    enum Phrase { NONE, WORKING, CARD, QUESTION, HANDOVER }
     enum End { RUNNING, QUEUED, ANSWERED, NO_REPLY }
 
-    static Phrase phrase(long ms, boolean said, boolean card, boolean previousCard) {
+    /** question: a voice question this turn hasn't said yet. */
+    static Phrase phrase(long ms, boolean said, boolean card, boolean previousCard, boolean question) {
         if (ms >= 120000) return Phrase.HANDOVER;
+        if (question) return Phrase.QUESTION;
         if (card && !previousCard) return Phrase.CARD;
         if (!said && ms >= 6000) return Phrase.WORKING;
         return Phrase.NONE;
+    }
+
+    /** The reply ends once the question is read, so MemoMind listens without hearing Buddy's own voice. */
+    static boolean askOver(long ms, boolean speaking) {
+        return ms >= 30000 || ms >= 2000 && !speaking;
+    }
+
+    static final int NONE = -1, UNCLEAR = -2, TYPED = -3, NOT_ASKED = -4;
+    private static final String[] POSITIONS = {"first|1st", "second|2nd", "third|3rd", "fourth|4th"},
+            NUMBERS = {"1|one", "2|two", "3|three", "4|four"};
+
+    private static String plain(String words) {
+        return " " + words.toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}¿¡。、！？，]+", " ")
+                .replaceAll("\\s+", " ").trim() + " ";
+    }
+
+    /**
+     * The option that words pick, or NONE (the user's own answer) or UNCLEAR (two or more named). A position counts only
+     * as the whole utterance: "in two weeks" is not the second option.
+     */
+    static int choice(List<String> options, String words) {
+        String heard = plain(words);
+        int found = NONE; // the whole utterance: as written first ("5" beside "-5"), then without punctuation
+        for (int i = 0; i < options.size(); i++) {
+            if (!options.get(i).equalsIgnoreCase(words.trim())) continue;
+            if (found != NONE) return UNCLEAR;
+            found = i;
+        }
+        if (found != NONE) return found;
+        for (int i = 0; i < options.size(); i++) {
+            if (heard.trim().isEmpty() || !plain(options.get(i)).equals(heard)) continue;
+            if (found != NONE) return UNCLEAR;
+            found = i;
+        }
+        if (found != NONE) return found;
+        for (int i = 0; i < options.size() && i < POSITIONS.length; i++) {
+            if (heard.trim().matches("(the )?(" + POSITIONS[i] + ")( one| option)?|(number |option )?("
+                    + NUMBERS[i] + ")")) return i;
+        }
+        for (int i = 0; i < options.size(); i++) {
+            String option = plain(options.get(i));
+            if (option.trim().isEmpty() || !heard.contains(option)) continue;
+            if (found != NONE) return UNCLEAR;
+            found = i;
+        }
+        return found;
+    }
+
+    /**
+     * What an utterance does to the card. asked: the card this turn said; shown: the voice question up now. NOT_ASKED
+     * unless they are the very same card; else an option's index, TYPED or UNCLEAR.
+     */
+    static int answer(Object asked, Object shown, List<String> options, String words) {
+        if (asked == null || asked != shown || options == null) return NOT_ASKED;
+        int i = choice(options, words);
+        return i == NONE ? TYPED : i;
+    }
+
+    /** Chats with a Hi Memo run: is its reply still live? Main thread only. */
+    private static final Map<String, Boolean> RUNS = new HashMap<>();
+
+    static void mark(String chat, Boolean live) {
+        if (live == null) RUNS.remove(chat);
+        else RUNS.put(chat, live);
+    }
+
+    static boolean says(String chat) {
+        return Boolean.TRUE.equals(RUNS.get(chat));
+    }
+
+    static boolean runs(String chat) {
+        return RUNS.containsKey(chat);
+    }
+
+    /**
+     * In a Hi Memo run only a voice question (BuddyService.askTool) takes a spoken answer: an approval, an app's Trust
+     * or another of Buddy's own questions waits for the phone. kept: the card saw such a run (Bubble.keepOnPhone).
+     */
+    static boolean phoneOnly(boolean kept, String chat, Object voiceCard) {
+        return kept || runs(chat) && voiceCard == null;
     }
 
     static End end(boolean running, long autoWaitAt, boolean answered) {
@@ -560,6 +643,7 @@ final class GlassesLink {
                 r.end();
                 return;
             }
+            if (takesAnswer(text, r)) return;
             ChatHub hub = ChatHub.get(app);
             Sessions.Session ses = target("last_used".equals(Prefs.glassesTarget(app)), hub.sessions.all,
                     id -> Triggers.keptChat(app, id), s -> Helper.live(app, s.id));
@@ -595,12 +679,50 @@ final class GlassesLink {
             Voice.warm(app); // 050: start the engine now, not when the reply is there
         }
 
+        /** 052: true when text answers the question a turn here just said; nothing goes to the chat then. */
+        private boolean takesAnswer(String text, Reply r) {
+            Bubble b = BuddyService.get().bubble();
+            Object q = b == null ? null : b.voiceCard();
+            Sessions.Session ses = q == null ? null : b.pendingChat();
+            Turn before = ses == null ? null : turns.get(ses.id);
+            List<String> options = before == null ? null : b.pendingOptions();
+            int pick = answer(before == null ? null : before.asked, q, options, text);
+            if (pick == NOT_ASKED) return false;
+            if (pick == UNCLEAR) { // text only: nothing spoken for MemoMind's microphone to hear
+                Log.i("BuddyGlasses", "answer unclear");
+                r.text(app.getString(R.string.memo_unclear, android.text.TextUtils.join(", ", options)));
+                r.end();
+                return true;
+            }
+            mark(ses.id, true); // live again before the pick shows a queued question, so the phone doesn't read it too
+            String heard = pick == TYPED ? text : options.get(pick);
+            if (pick == TYPED) {
+                Log.i("BuddyGlasses", "answer typed " + text.trim().split("\\s+").length + " words");
+                b.changeFromApp(text);
+            } else {
+                Log.i("BuddyGlasses", "answer option " + (pick + 1) + "/" + options.size());
+                b.pickFromApp(heard);
+            }
+            String got = app.getString(R.string.memo_picked,
+                    heard.length() > 80 ? heard.substring(0, 80) + "…" : heard); // so a mishearing is noticed
+            r.text(got);
+            Voice.speak(app, got, true);
+            before.release(); // its reply has ended: the rest of the run goes on this one
+            Turn turn = new Turn(ses, r);
+            turns.put(ses.id, turn);
+            turn.listen(ChatHub.get(app));
+            return true;
+        }
+
         /** One question in one chat, until its run ends. Main thread. */
         private final class Turn implements ChatHub.Listener, Runnable {
             private final Sessions.Session chat;
             private final Reply reply;
             private final long start = SystemClock.elapsedRealtime();
             private boolean said, answered, card, handed, done;
+            /** 052: the question card this turn said (Bubble.voiceCard), and when. */
+            private Object asked;
+            private long askedAt;
             private PowerManager.WakeLock wake;
 
             Turn(Sessions.Session chat, Reply reply) {
@@ -614,6 +736,7 @@ final class GlassesLink {
                     return;
                 }
                 chat.watch = true;
+                mark(chat.id, true);
                 hub.addListener(this);
                 wake = app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "buddy:glasses");
                 wake.acquire(15 * 60000L);
@@ -640,23 +763,58 @@ final class GlassesLink {
             }
 
             @Override public void run() {
-                boolean waiting = BuddyService.cardWaiting(chat.id);
-                Phrase due = phrase(SystemClock.elapsedRealtime() - start, said, waiting, card);
+                BuddyService svc = BuddyService.get();
+                Bubble b = svc == null ? null : svc.bubble();
+                // shown, not only counted: the tool thread counts a card a moment before the bubble has it
+                boolean waiting = BuddyService.cardWaiting(chat.id) && b != null && b.pendingConfirmText() != null;
+                Object q = says(chat.id) && b != null && b.pendingChat() == chat ? b.voiceCard() : null;
+                long now = SystemClock.elapsedRealtime();
+                Phrase due = phrase(now - start, said, waiting, card, q != null && q != asked);
                 card = waiting;
                 if (due == Phrase.HANDOVER) {
                     reply.text(app.getString(R.string.memo_handover));
                     reply.end();
                     handed = true;
+                    mark(chat.id, false);
                     return;
                 }
-                if (due != Phrase.NONE) {
-                    reply.text(app.getString(due == Phrase.CARD ? R.string.memo_card : R.string.memo_working));
+                if (due == Phrase.QUESTION) {
+                    Log.i("BuddyGlasses", "question");
+                    // as written in the pane (two labels can clean up to the same one); speak cleans its own copy
+                    String words = app.getString(R.string.voice_card_question, b.pendingConfirmText(),
+                            android.text.TextUtils.join(", ", b.pendingOptions()));
+                    reply.text(words);
+                    Voice.speak(app, words, true);
+                    asked = q;
+                    askedAt = now;
                     said = true;
+                } else {
+                    if (due != Phrase.NONE) {
+                        reply.text(app.getString(due == Phrase.CARD ? R.string.memo_card : R.string.memo_working));
+                        said = true;
+                    }
+                    // MemoMind listens again once the reply ends; the turn stays to take the answer
+                    if (asked != null && says(chat.id) && askOver(now - askedAt, Voice.isSpeaking())) {
+                        Log.i("BuddyGlasses", "question reply end " + (now - askedAt) + " speaking=" + Voice.isSpeaking());
+                        reply.end();
+                        mark(chat.id, false);
+                    }
                 }
                 main.postDelayed(this, 1000);
             }
 
             @Override public void onChatsChanged() {
+                // 052: Incognito switched on: nothing more of this chat for the glasses, and no answer from them.
+                // The run stays marked, so its approvals stay on the phone.
+                if (!done && chat.incognito) {
+                    asked = null;
+                    if (!handed) {
+                        handed = true;
+                        reply.end();
+                        mark(chat.id, false);
+                        main.removeCallbacks(this);
+                    }
+                }
                 // ChatHub may already have posted a follow-up for notes the agent missed.
                 if (!done && (!chat.running || outside(chat) || ChatHub.get(app).sessions.find(chat.id) == null)) {
                     main.post(() -> checkEnd(false));
@@ -673,7 +831,9 @@ final class GlassesLink {
                     reply.text(app.getString(state == End.QUEUED ? R.string.memo_queued : R.string.memo_no_reply,
                             chat.label()));
                 }
-                if (exists && notifyPhone(state, SystemClock.elapsedRealtime() - start, handed, reply.gone())) {
+                // (the glasses show notifications: none with an incognito chat's words)
+                if (exists && !chat.incognito && notifyPhone(state, SystemClock.elapsedRealtime() - start,
+                        handed, reply.gone())) {
                     KeepAwake.notifyEnded(app, chat);
                 }
                 release();
@@ -686,7 +846,11 @@ final class GlassesLink {
                 main.removeCallbacks(this);
                 ChatHub.get(app).removeListener(this);
                 chat.watch = false;
-                turns.remove(chat.id, this);
+                // a member may still wait on an approval after this: it stays by hand
+                BuddyService svc = BuddyService.get();
+                Bubble b = svc == null ? null : svc.bubble();
+                if (b != null) b.keepOnPhone(chat.id);
+                if (turns.remove(chat.id, this)) mark(chat.id, null);
                 if (wake != null && wake.isHeld()) wake.release();
                 wake = null;
             }

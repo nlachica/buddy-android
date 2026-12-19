@@ -1312,7 +1312,8 @@ final class SettingsTool {
         return new Scalar("chat/" + chat + "/approvals", () -> {
             String s = get.get();
             return s == null ? null : approvalsChoice(s);
-        }, v -> set.accept(v.equals("ask") ? "" : v), " It applies from the chat's next step.", "ask", "routine", "strict", "bypass") {
+        }, v -> set.accept(v.equals("ask") ? "" : v),
+                " Buddy's cards change from the chat's next step, the agents' own permission checks from its next run.", "ask", "routine", "strict", "bypass") {
             @Override
             String allowed() {
                 return "ask (Ask), routine (Routine allowed), strict (Always ask), bypass (Bypass)";
@@ -1351,7 +1352,10 @@ final class SettingsTool {
                 return "no approval cards: the agent's steps, Buddy settings, phone commands and installs go ahead and each is "
                         + "noted in the chat; paying, buying, money transfers, banking and payment apps, passwords, codes and "
                         + "keys, reading the clipboard and always-ask buttons still ask, and so do changes to approvals modes, "
-                        + "Safety settings and a chat's allowed apps";
+                        + "Safety settings and a chat's allowed apps. In a run that has a shell and files, Claude Code and Codex "
+                        + "also start in bypass mode: this chat's and its team's runs with Linux tools on, and "
+                        + "a notification rule's run with “Shell and files in a rule's run” on, whatever this chat's Linux tools "
+                        + "say. From the chat's next run.";
             case "strict":
                 return "also in apps set to Trust, Buddy asks before sending, posting, buying or deleting, and the chat's "
                         + "Allowed without asking list doesn't apply";

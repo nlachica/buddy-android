@@ -1382,6 +1382,20 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
      */
     String askQuestion(final String question, final java.util.List<String> options, boolean handsOn,
                        java.util.function.Supplier<String> stepDone) throws InterruptedException {
+        return askQuestion(question, options, handsOn, stepDone, false);
+    }
+
+    /**
+     * The agent's own ask: without a step on the screen it may be answered by voice on the glasses (052). Buddy's own
+     * questions use askQuestion, and must: some keep the answer as a permission.
+     */
+    String askTool(String question, java.util.List<String> options, boolean handsOn,
+                   java.util.function.Supplier<String> stepDone) throws InterruptedException {
+        return askQuestion(question, options, handsOn, stepDone, !handsOn);
+    }
+
+    private String askQuestion(final String question, final java.util.List<String> options, boolean handsOn,
+                               java.util.function.Supplier<String> stepDone, boolean voice) throws InterruptedException {
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Boolean> picked = new AtomicReference<>();
         final AtomicReference<String> answer = new AtomicReference<>();
@@ -1399,7 +1413,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         };
         final String key = Background.outsideCaller();
         final String from = McpServer.CALLER_REMOTE.get();
-        main.post(() -> bubble.askQuestion(question, options, chat, handsOn, cb, key, from));
+        main.post(() -> bubble.askQuestion(question, options, chat, handsOn, cb, key, from, voice));
         Triggers.approvalShown(this, chat, question, 0, false, handsOn ? null : options);
         cardsOpen(chat, 1);
         boolean answered;
