@@ -205,4 +205,288 @@ final class CoreApp {
         }
         return b.toString();
     }
+
+    // ------------------------------------------------------------------ the driver
+
+    /** All the driver touches, so it runs in tests against a scripted screen. */
+    interface Screen {
+        /** Opens or wakes the hidden screen: a number that changes when it was made anew or taken over; -1: none. */
+        long open();
+
+        /** The Claude app's top window there; empty when something else is on top. */
+        List<Node> look();
+
+        boolean start();
+
+        boolean tap(Node n);
+
+        boolean type(Node n, String text);
+
+        void back();
+
+        boolean scroll(Node n, boolean down);
+
+        void sleep(long ms);
+
+        long now();
+
+        /** Why this operation must not go on (cancelled, stopped, setup), or null. */
+        String stop();
+    }
+
+    static final class Result {
+        /** A code (see CoreMode), or null. */
+        String error;
+        String reply = "";
+        /** The answer may not be all of it. */
+        boolean cut;
+    }
+
+    private static final class Failed extends RuntimeException {
+        final String code;
+
+        Failed(String code) {
+            this.code = code;
+        }
+    }
+
+    static final long PREPARE_MS = 10_000, SHOWN_MS = 5_000, SETTLE_MS = 1_000, DRAW_MS = 300;
+    /** Reading stops before the mode's 60 s timer, so what was read is still said. */
+    static final long READ_MS = 50_000;
+
+    /** One session's memory: which screen the thread was reached on, and text typed but not sent. */
+    private long screen = -1;
+    private boolean reached;
+    private String left = "";
+    private Object leftIn;
+
+    /** Gets the Core thread on screen. null, or why not. */
+    String prepare(Screen s) {
+        try {
+            ready(s);
+            return null;
+        } catch (Failed f) {
+            return f.code;
+        }
+    }
+
+    /** Sends his words to Core and reads the answer. */
+    Result ask(Screen s, String words) {
+        Result r = new Result();
+        try {
+            long until = s.now() + READ_MS;
+            List<Node> now = ready(s);
+            if (typing(now)) throw new Failed("still-answering");
+            Node field = field(now);
+            if (!left.isEmpty() && field.live.equals(leftIn) && left.equals(field.text)) {
+                type(s, field, ""); // our own, from a turn that could not send it
+                now = look(s);
+            }
+            field = blank(now);
+            tap(s, field);
+            pause(s, DRAW_MS);
+            List<Node> before = look(s);
+            Node focused = blank(before);
+            if (!focused.live.equals(field.live)) throw new Failed("screen");
+            String sent = words + " Keep it short.";
+            left = sent;
+            leftIn = focused.live;
+            type(s, focused, sent);
+            now = look(s);
+            Node typed = inCore(now) ? field(now) : null;
+            if (typed == null || !typed.live.equals(focused.live) || !sent.equals(typed.text)) {
+                throw new Failed("screen");
+            }
+            Node send = send(now);
+            if (send == null) throw new Failed(sends(now).isEmpty() ? "not-sent" : "screen");
+            tap(s, send); // once: a doubled message is worse than an error
+            long sentAt = s.now();
+            while (true) {
+                pause(s, 250);
+                now = core(s);
+                if (shown(before, now, sent)) break;
+                if (s.now() - sentAt >= SHOWN_MS) throw new Failed("not-sent");
+            }
+            left = "";
+            read(s, now, sent, until, r);
+        } catch (Failed f) {
+            r.error = f.code;
+        }
+        return r;
+    }
+
+    private static void go(Screen s) {
+        String why = s.stop();
+        if (why != null) throw new Failed(why);
+    }
+
+    private static List<Node> look(Screen s) {
+        go(s);
+        List<Node> nodes = s.look();
+        go(s);
+        return nodes;
+    }
+
+    private static List<Node> core(Screen s) {
+        List<Node> nodes = look(s);
+        if (!inCore(nodes)) throw new Failed("screen");
+        return nodes;
+    }
+
+    private static void pause(Screen s, long ms) {
+        go(s);
+        s.sleep(ms);
+        go(s);
+    }
+
+    private static void tap(Screen s, Node n) {
+        go(s);
+        if (!s.tap(n)) throw new Failed("screen");
+        go(s);
+    }
+
+    private static void type(Screen s, Node n, String text) {
+        go(s);
+        if (!s.type(n, text)) throw new Failed("screen");
+        pause(s, DRAW_MS); // the field shows it a moment later
+    }
+
+    private static boolean scroll(Screen s, Node n, boolean down) {
+        go(s);
+        boolean did = s.scroll(n, down);
+        go(s);
+        return did;
+    }
+
+    /** The empty "Ask Claude" field of the Core thread, with nothing on screen offering to send. */
+    private static Node blank(List<Node> nodes) {
+        if (inCore(nodes)) {
+            Node f = field(nodes);
+            if (asks(f) && empty(f) && sends(nodes).isEmpty()) return f;
+        }
+        throw new Failed("screen");
+    }
+
+    private List<Node> ready(Screen s) {
+        go(s);
+        long id = s.open();
+        go(s);
+        if (id < 0) throw new Failed("setup");
+        if (id != screen) {
+            screen = id;
+            reached = false;
+        }
+        boolean tabTapped = false, rowTapped = false, started = false;
+        int backs = 0;
+        long until = s.now() + PREPARE_MS;
+        while (true) {
+            List<Node> nodes = look(s);
+            if (nodes.isEmpty()) {
+                reached = tabTapped = rowTapped = false;
+                if (!started) {
+                    go(s);
+                    if (!s.start()) throw new Failed("no-app");
+                    go(s);
+                    started = true;
+                }
+            } else {
+                // a parked screen that stopped being the Core thread has to be reached anew
+                if (!rowTapped && !inCore(nodes)) reached = false;
+                switch (next(nodes, tabTapped, reached)) {
+                    case READY:
+                        return nodes;
+                    case ROW:
+                        go(s);
+                        if (s.tap(row(nodes))) reached = rowTapped = true;
+                        break;
+                    case TAB:
+                        reached = rowTapped = false;
+                        go(s);
+                        if (s.tap(tab(nodes))) tabTapped = true;
+                        break;
+                    case BACK:
+                        if (backs < 3) {
+                            backs++;
+                            go(s);
+                            s.back();
+                            started = false;
+                            pause(s, 400);
+                        }
+                        break;
+                    default:
+                }
+                go(s);
+            }
+            if (s.now() >= until) throw new Failed(nodes.isEmpty() ? "screen" : "no-core");
+            pause(s, 300);
+        }
+    }
+
+    private static String words(List<Node> nodes) {
+        StringBuilder b = new StringBuilder();
+        for (Node n : nodes) b.append(n.text).append('\n').append(n.desc).append('\n');
+        return b.toString();
+    }
+
+    /** Waits until Core is done with what can be seen, then reads from under his message to the end of the thread. */
+    private static void read(Screen s, List<Node> now, String sent, long until, Result r) {
+        String seen = "";
+        long changed = s.now();
+        while (true) {
+            String words = words(now);
+            if (!words.equals(seen)) {
+                seen = words;
+                changed = s.now();
+            }
+            List<String> view = after(now, sent);
+            Node list = list(now);
+            boolean something = view == null || !view.isEmpty() || list != null && list.down;
+            if (something && (!typing(now) && s.now() - changed >= SETTLE_MS || s.now() >= until)) break;
+            pause(s, 250);
+            now = core(s);
+        }
+        // the thread may have followed the answer down past his message: back up to it
+        for (int ups = 0; after(now, sent) == null; ups++) {
+            Node list = list(now);
+            if (list == null || !list.up || ups >= 30 || !scroll(s, list, false)) {
+                r.cut = true;
+                return;
+            }
+            pause(s, 400);
+            now = core(s);
+        }
+        List<String> read = new ArrayList<>();
+        boolean gap = false;
+        changed = s.now();
+        while (true) {
+            List<String> view = after(now, sent);
+            if (!join(read, view != null ? view : listed(now))) gap = true;
+            String all = String.join("\n", read);
+            if (!all.equals(r.reply)) {
+                r.reply = all;
+                changed = s.now();
+            }
+            boolean typing = typing(now);
+            Node list = list(now);
+            boolean more = list != null && list.down;
+            if (!typing && !more && !read.isEmpty() && s.now() - changed >= SETTLE_MS) {
+                r.cut = gap;
+                return;
+            }
+            if (s.now() >= until && !read.isEmpty()) break;
+            if (!typing && more) {
+                if (!scroll(s, list, true)) break;
+                changed = s.now(); // the new place gets as long to draw as the first
+                pause(s, 400);
+            } else {
+                pause(s, 250);
+            }
+            now = look(s);
+            if (!inCore(now)) {
+                if (read.isEmpty()) throw new Failed("screen");
+                break;
+            }
+        }
+        r.cut = true;
+    }
 }

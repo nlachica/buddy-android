@@ -206,4 +206,296 @@ public class CoreAppTest {
         assertFalse(shape, shape.contains("secret"));
         assertTrue(shape, shape.contains("hint:Ask Claude"));
     }
+
+    // ------------------------------------------------------------------ the driver
+
+    static final String WORDS = "when is it?";
+
+    /** A Claude app: a Projects screen and the Core thread, with a window of rows lines that scrolls. */
+    static final class Fake implements CoreApp.Screen {
+        final List<String> did = new ArrayList<>(), thread = new ArrayList<>();
+        /** What Core answers to the next Send; null: Send does nothing. */
+        List<String> answer = Arrays.asList("At nine.");
+        boolean core, sends = true, follows, stuck, heading = true;
+        String draft = "", stop;
+        long id = 1, time;
+        int top, rows = 50;
+        /** Core answers a second after the Send, as the real one takes its time. */
+        private long due = Long.MAX_VALUE;
+        /** Changes the screen just before the nth look from now. */
+        java.util.function.Consumer<List<Node>> change;
+        java.util.function.Consumer<String> after = what -> { };
+
+        Fake(boolean parked) {
+            core = parked;
+        }
+
+        private void did(String what) {
+            did.add(what);
+            after.accept(what);
+        }
+
+        @Override public long open() {
+            after.accept("open");
+            return id;
+        }
+
+        @Override public List<Node> look() {
+            after.accept("look");
+            if (time >= due) {
+                due = Long.MAX_VALUE;
+                thread.addAll(answer);
+                if (follows) top = Math.max(0, thread.size() - rows);
+            }
+            List<Node> nodes;
+            if (!core) {
+                nodes = projects();
+            } else {
+                Node list = list(top > 0, top + rows < thread.size() || stuck);
+                Node head = heading("Core");
+                head.heading = heading;
+                nodes = new ArrayList<>(Arrays.asList(head, list));
+                for (int i = top; i < thread.size() && i < top + rows; i++) {
+                    nodes.add(line(thread.get(i), 200 + 100 * (i - top)));
+                }
+                nodes.add(field(draft));
+                if (sends && !draft.isEmpty()) nodes.add(button("Send", 1860));
+            }
+            if (change != null) change.accept(nodes);
+            return nodes;
+        }
+
+        @Override public boolean start() {
+            did("start");
+            return true;
+        }
+
+        @Override public boolean tap(Node n) {
+            if (n.is("Projects")) {
+                did("tab");
+                core = false;
+            } else if (n.is("Core")) {
+                did("row");
+                core = true;
+            } else if (n.is("Send")) {
+                did("send");
+                if (answer != null) {
+                    thread.add(draft);
+                    draft = "";
+                    top = follows ? Math.max(0, thread.size() - rows) : thread.size() - 1;
+                    due = time + 1000;
+                }
+            } else {
+                did("field");
+            }
+            return true;
+        }
+
+        @Override public boolean type(Node n, String text) {
+            did(text.isEmpty() ? "clear" : "type");
+            draft = text;
+            return true;
+        }
+
+        @Override public void back() {
+            did("back");
+            core = false;
+        }
+
+        @Override public boolean scroll(Node n, boolean down) {
+            did(down ? "down" : "up");
+            top = Math.max(0, Math.min(thread.size() - rows, top + (down ? rows - 1 : 1 - rows)));
+            return true;
+        }
+
+        @Override public void sleep(long ms) {
+            time += ms;
+        }
+
+        @Override public long now() {
+            return time;
+        }
+
+        @Override public String stop() {
+            return stop;
+        }
+    }
+
+    static int count(List<String> did, String what) {
+        return java.util.Collections.frequency(did, what);
+    }
+
+    @Test public void aParkedThreadIsReachedThroughProjectsOnce() {
+        Fake s = new Fake(true);
+        CoreApp app = new CoreApp();
+        CoreApp.Result r = app.ask(s, WORDS);
+        assertNull(r.error);
+        assertEquals("At nine.", r.reply);
+        assertFalse(r.cut);
+        assertEquals(Arrays.asList("back", "tab", "row", "field", "type", "send"), s.did);
+        s.did.clear();
+        assertEquals("At nine.", app.ask(s, WORDS).reply); // the same question again
+        assertEquals(Arrays.asList("field", "type", "send"), s.did);
+        s.did.clear();
+        s.id = 2; // the screen was made anew
+        assertNull(app.ask(s, WORDS).error);
+        assertEquals(Arrays.asList("back", "tab", "row", "field", "type", "send"), s.did);
+    }
+
+    @Test public void noHeadingNothingTyped() {
+        Fake s = new Fake(true);
+        s.heading = false;
+        assertEquals("no-core", new CoreApp().ask(s, WORDS).error);
+        assertEquals(0, count(s.did, "type"));
+        assertEquals(0, count(s.did, "field"));
+    }
+
+    @Test public void aLateBubbleBringsTheNewAnswer() {
+        Fake s = new Fake(false);
+        s.thread.addAll(Arrays.asList(SENT, "At eight."));
+        s.answer = null;
+        s.after = what -> {
+            if (what.equals("look") && count(s.did, "send") == 1 && !s.draft.isEmpty() && s.time > 2000) {
+                s.thread.addAll(Arrays.asList(s.draft, "At nine."));
+                s.draft = "";
+            }
+        };
+        assertEquals("At nine.", new CoreApp().ask(s, WORDS).reply);
+    }
+
+    @Test public void anUnansweredRetryNeverTakesTheOldAnswer() {
+        Fake s = new Fake(false);
+        s.thread.add(SENT);
+        s.answer = null;
+        CoreApp app = new CoreApp();
+        s.after = what -> {
+            if (what.equals("look") && count(s.did, "send") == 1 && s.thread.size() == 1) s.thread.add("At eight.");
+        };
+        CoreApp.Result r = app.ask(s, WORDS);
+        assertEquals("not-sent", r.error);
+        assertEquals("", r.reply);
+        // the next turn clears what it could not send, and goes on
+        s.did.clear();
+        s.after = what -> { };
+        s.answer = Arrays.asList("At nine.");
+        assertEquals("At nine.", app.ask(s, WORDS).reply);
+        assertEquals(Arrays.asList("clear", "field", "type", "send"), s.did);
+    }
+
+    private static void refusesToType(Fake s) {
+        assertEquals("screen", new CoreApp().ask(s, WORDS).error);
+        assertEquals(0, count(s.did, "type"));
+        assertEquals(0, count(s.did, "send"));
+    }
+
+    @Test public void nothingTypedIntoADraftOrBesideAnotherSendOrAnotherField() {
+        Fake s = new Fake(false);
+        s.draft = "half a thought";
+        refusesToType(s);
+        s = new Fake(false);
+        s.change = nodes -> {
+            if (nodes.get(0).text.equals("Core")) nodes.add(button("Send", 700));
+        };
+        refusesToType(s);
+        s = new Fake(false);
+        s.change = nodes -> {
+            if (nodes.get(0).text.equals("Core")) nodes.get(nodes.size() - 1).hint = "Message";
+        };
+        refusesToType(s);
+        Fake swapped = new Fake(false);
+        swapped.change = nodes -> {
+            if (count(swapped.did, "field") == 1) nodes.get(nodes.size() - 1).live = "another";
+        };
+        refusesToType(swapped);
+    }
+
+    @Test public void noSendWhenTheScreenChangedAfterTyping() {
+        List<java.util.function.Consumer<List<Node>>> changes = Arrays.asList(
+                nodes -> nodes.clear(), // a dialog of its own
+                nodes -> nodes.get(0).text = "Holiday plans",
+                nodes -> nodes.get(nodes.size() - 2).live = "another",
+                nodes -> nodes.get(nodes.size() - 1).top = 2000); // Send in another row
+        for (int i = 0; i < changes.size(); i++) {
+            Fake s = new Fake(false);
+            int which = i;
+            s.change = nodes -> {
+                if (count(s.did, "type") == 1) {
+                    if (which == 2) nodes.get(nodes.size() - 2).live = "another";
+                    else if (which == 3) {
+                        Node send = nodes.get(nodes.size() - 1);
+                        send.top = 2000;
+                        send.bottom = 2090;
+                    } else changes.get(which).accept(nodes);
+                }
+            };
+            assertEquals("case " + i, "screen", new CoreApp().ask(s, WORDS).error);
+            assertEquals("case " + i, 0, count(s.did, "send"));
+        }
+    }
+
+    @Test public void theHeaderGoingWhilePollingEndsIt() {
+        Fake s = new Fake(false);
+        s.answer = null;
+        s.change = nodes -> {
+            if (count(s.did, "send") == 1) nodes.get(0).text = "Holiday plans";
+        };
+        assertEquals("screen", new CoreApp().ask(s, WORDS).error);
+    }
+
+    private static List<String> twenty() {
+        List<String> lines = new ArrayList<>();
+        for (int i = 1; i <= 20; i++) lines.add("line " + i);
+        return lines;
+    }
+
+    @Test public void aLongAnswerIsReadToItsEnd() {
+        for (boolean follows : new boolean[]{false, true}) {
+            Fake s = new Fake(false);
+            s.rows = 6;
+            s.follows = follows;
+            s.answer = twenty();
+            CoreApp.Result r = new CoreApp().ask(s, WORDS);
+            assertNull(r.error);
+            assertEquals(String.join("\n", twenty()), r.reply);
+            assertFalse(r.cut);
+            assertEquals(follows, s.did.contains("up"));
+            assertTrue(s.did.contains("down"));
+        }
+    }
+
+    @Test public void anAnswerWithoutAReachableEndIsSaidToBeCut() {
+        Fake s = new Fake(false);
+        s.stuck = true; // the list never says it is at its end
+        CoreApp.Result r = new CoreApp().ask(s, WORDS);
+        assertNull(r.error);
+        assertEquals("At nine.", r.reply);
+        assertTrue(r.cut);
+        // his message can't be got back on screen: nothing of the thread is taken for the answer
+        Fake gone = new Fake(false);
+        gone.rows = 6;
+        gone.answer = twenty();
+        gone.follows = true;
+        gone.change = nodes -> {
+            for (Node n : nodes) if (n.scrollable) n.up = false;
+        };
+        r = new CoreApp().ask(gone, WORDS);
+        assertNull(r.error);
+        assertEquals("", r.reply);
+        assertTrue(r.cut);
+    }
+
+    @Test public void stopBeforeAnyFurtherAction() {
+        for (String at : new String[]{"open", "look", "tab", "row", "field", "type"}) {
+            Fake s = new Fake(false);
+            int[] count = {-1};
+            s.after = what -> {
+                if (what.equals(at) && s.stop == null) {
+                    s.stop = "cancelled";
+                    count[0] = s.did.size();
+                }
+            };
+            assertEquals(at, "cancelled", new CoreApp().ask(s, WORDS).error);
+            assertEquals(at, count[0], s.did.size());
+        }
+    }
 }
