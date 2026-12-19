@@ -115,8 +115,13 @@ final class CoreApp {
         return !reached && field != null && (asks(field) || inCore(nodes)) ? Step.BACK : Step.WAIT;
     }
 
+    /** The typing line itself (with its dots), not a sentence that quotes it. */
+    private static boolean typingLine(String s) {
+        return s.startsWith(TYPING) && s.length() <= TYPING.length() + 3;
+    }
+
     static boolean typing(List<Node> nodes) {
-        for (Node n : nodes) if (n.text.contains(TYPING) || n.desc.contains(TYPING)) return true;
+        for (Node n : nodes) if (typingLine(n.text) || typingLine(n.desc)) return true;
         return false;
     }
 
@@ -154,8 +159,7 @@ final class CoreApp {
         if (n.editable || scrolls && !n.listed || n.text.trim().isEmpty()) return;
         // a control is told by its node: in a message, its words are part of the answer
         if (!n.listed && n.clickable && (n.text.equals(SEND) || n.text.equals(ASK))) return;
-        // the typing line itself (with its dots), not a sentence that quotes it
-        if (n.text.startsWith(TYPING) && n.text.length() <= TYPING.length() + 3) return;
+        if (typingLine(n.text)) return;
         lines.add(n.text);
     }
 

@@ -642,12 +642,11 @@ public class CoreAppTest {
             Fake s = new Fake(false);
             s.rows = rows;
             s.answer = words.subList(rows == 6 ? 1 : 0, words.size());
-            // (a quoted typing line is waited out as if Core still typed, so that one is said to be cut off)
             if (rows == 6) s.answer = Arrays.asList("a", "b", "c", "d", "third", "third", "end");
             CoreApp.Result r = new CoreApp().ask(s, WORDS);
             assertNull(r.error);
             assertEquals(String.join("\n", s.answer), r.reply);
-            assertEquals(rows == 50, r.cut);
+            assertFalse(r.cut);
         }
     }
 
@@ -663,6 +662,18 @@ public class CoreAppTest {
         s.did.clear();
         s.change = nodes -> nodes.add(button("Send", 700)); // a card's own button still stops the turn
         assertEquals("screen", app.ask(s, WORDS).error);
+        assertEquals(Arrays.asList(), s.did);
+    }
+
+    @Test public void aQuotedTypingLineDoesNotStopTheNextTurn() {
+        Fake s = new Fake(false);
+        s.answer = Arrays.asList("It says Claude is typing when busy");
+        CoreApp app = new CoreApp();
+        assertFalse(app.ask(s, WORDS).cut);
+        assertNull(app.ask(s, "and why?").error); // the line is still on the screen
+        s.did.clear();
+        s.change = nodes -> nodes.add(line("Claude is typing…", 1700)); // Core really is still typing
+        assertEquals("still-answering", app.ask(s, "more?").error);
         assertEquals(Arrays.asList(), s.did);
     }
 
