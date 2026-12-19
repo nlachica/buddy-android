@@ -138,7 +138,7 @@ final class StepLog {
                     try {
                         Bitmap hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
                         r.getHardwareBuffer().close();
-                        if (hw != null) {
+                        if (hw != null && !CoreMode.hides(svc, Display.DEFAULT_DISPLAY)) { // 054: or it came meanwhile
                             float scale = Math.min(1f, (float) SHORT_SIDE / Math.min(hw.getWidth(), hw.getHeight()));
                             Bitmap full = hw.copy(Bitmap.Config.ARGB_8888, false);
                             hw.recycle();

@@ -714,6 +714,8 @@ final class Tools {
             String held = svc.awaitResume(name);
             if (held != null) return text(held);
         }
+        // 054: again, as the Claude app may have come to the screen while this call waited for an unlock or a resume
+        if (SCREEN.contains(name) && !background() && CoreMode.hides(svc, Display.DEFAULT_DISPLAY)) return text(coreClaude());
         svc.onToolActivity(name, background());
         String step = activity(name, a);
         if (step != null) svc.showActivity(step, pictureKey());
@@ -3827,6 +3829,11 @@ final class Tools {
     private JSONObject screenshotOnce() throws Exception {
         svc.setBubblePassThrough(true);
         Thread.sleep(150);
+        // 054: looked at right before the picture, and again once it is there
+        if (CoreMode.hides(svc, Display.DEFAULT_DISPLAY)) {
+            svc.setBubblePassThrough(false);
+            return text(coreClaude());
+        }
         final CountDownLatch done = new CountDownLatch(1);
         final AtomicReference<Bitmap> shot = new AtomicReference<>();
         final AtomicReference<String> error = new AtomicReference<>();
@@ -3859,6 +3866,7 @@ final class Tools {
             svc.setBubblePassThrough(false);
         }
         Bitmap full = shot.get();
+        if (CoreMode.hides(svc, Display.DEFAULT_DISPLAY)) return text(coreClaude()); // 054: the picture is dropped
         if (full == null) throw new IllegalStateException(error.get() != null ? error.get() : "Screenshot timed out.");
         return picture(full);
     }
