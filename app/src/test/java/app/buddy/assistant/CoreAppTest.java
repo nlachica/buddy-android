@@ -615,8 +615,8 @@ public class CoreAppTest {
     }
 
     @Test public void lessOfTheSameDoesNotReplaceWhatWasRead() {
-        // what goes after one look: the end, the start, every answer row
-        for (String went : new String[]{"three", "one two", "one two three"}) {
+        // what goes after one look: the end, the start, the middle, every answer row
+        for (String went : new String[]{"three", "one two", "two", "one two three"}) {
             for (boolean screenGoes : new boolean[]{false, true}) {
                 Fake s = new Fake(false);
                 s.answer = Arrays.asList("one", "two", "three");

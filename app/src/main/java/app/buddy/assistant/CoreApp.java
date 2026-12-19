@@ -506,9 +506,9 @@ final class CoreApp {
             }
             List<String> view = after(now, sent);
             if (view != null && !view.isEmpty()) {
-                // kept in case it can't be got back; a view with only part of it does not replace it
+                // kept in case it can't be got back; only a straight extension replaces it, never a view with rows gone
                 String text = String.join("\n", view);
-                if (!r.reply.contains(text)) r.reply = text;
+                if (text.startsWith(r.reply)) r.reply = text;
             }
             Node list = list(now);
             boolean something = !r.reply.isEmpty() || view == null || list != null && list.down;
