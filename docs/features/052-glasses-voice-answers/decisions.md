@@ -70,3 +70,6 @@
 - Options: let the poll say a later question on the ended reply (spoken, never shown, yet answerable); stop being "live" at that reply end.
 - Choice: the second: `RUNS` goes false there, as at the handover. A later question is read by the phone as any card. A voice answer starts a new turn and reply, where the next question is said.
 - By: Planner claude-fable-5-2
+
+## 2026-12-19 orchestrator: plan loop ended at round 3 (REVISE, one blocker)
+Round 3 F1 is binding for the coder: the phone-only guard (confirm/approval/app-trust and first-use permission choices can never be answered by voice) must run **before** the options branch in CodexLive ask/answer handling, so a spoken "second" can never select Trust or any permission option. Add a test: a pending app-trust/first-use permission prompt in a Hi Memo turn plus a spoken option answer leaves the prompt unanswered and tells him to use the phone. Everything else in plan.md stands.
