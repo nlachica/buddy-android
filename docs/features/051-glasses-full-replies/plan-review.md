@@ -81,3 +81,27 @@ under Alternatives.
 F1 [major] A waiting card can hide a finished reply for its entire lifetime - The revised settle starts the 60 s as soon as Thinking ends (plan.md:51-58,80-82). A card from any chat still wins every poll (Glasses.java:157-164,421-424), and ordinary approvals can wait five minutes (BuddyService.java:1273-1276). If another chat's card is up when the Glasses reply finishes and is answered 90 s later, the paired plugin goes from waiting straight to idle without ever receiving page 1. This breaks brief.md:29-34. -> Keep card priority and pause the reading clock while a card covers a pending or still-live reply. Test a turn finishing behind a 90 s card, then page 1 with time to read it, and ensure a card cannot revive an already expired answer.
 F2 [major] A successful redraw can turn a page click into a voice send on 0.1.0 - New evidence for round 2 F2 contradicts the three-failed-writes premise in plan.md:221-224,249-254. Reconnect or resume calls redraw() (glasses/plugin/plugin.js:31-32), which clears drawnV even on success (glasses/plugin/buddy.js:87). I reproduced this in Node with zero failed writes. After redrawing page 1/2, I held the incoming idle draw open and pressed while “click for more” was still visible. The plugin posted the idle version (buddy.js:78-82,113). The proposed mapping starts listening and can send captured speech to the open chat (plan.md:91-93, Glasses.java:196-205,490-492). -> Use the proposed pages=1 gate by default for the shared click mapping and require the 0.1.1 import for paging. Test a successful redraw followed by a click during a pending idle or last-page write, asserting the old page version is sent and no microphone starts. Correct the re-import guidance and question 3.
 VERDICT: REVISE
+
+### Planner response (round 3)
+F1: accepted - a card keeps its priority and stops the reply's clock. `Glasses.settle(shown, ses, card, now)` gets
+the card as a third input (the same `pendingConfirmText() != null` the look reads): a `pending` answer is stamped
+only once its chat no longer thinks **and** no card waits, so a turn that ends behind a card gets its full 60 s when
+the card goes; a live answer met by a card gets `coveredAt = now`, and when the card is gone `at` and `turnedAt` move
+forward by the time it was covered, so it comes back on the same page with the time it had left. An answer already
+expired when the card is first seen is never marked, so a card can't bring it back. A card's opening and every way
+it closes call `hub.changed()` (Bubble.java:3054, 2835, 2944, 3256, 3297, 3337), so the listener's `onChatsChanged`
+sees both ends without a poll; the look settles too. Tests: a turn ending behind a card answered 90 s later gives
+page 1 with 60 s; a card from T+20 s to T+110 s over a reply with a page turned gives the same page with the time
+left; a card that comes after the expiry gives `idle`. `view` is not changed for it. (Design 3, Test plan)
+F2: accepted - the gate is the default. Buddy pages only for a poll that carries `pages=1`, which plugin 0.1.1
+sends; every other poll gets 039's view, the reply cut at 280 characters, never "click for more" and never a `v`
+that starts with `p`, so with 0.1.0 no click is ever meant as "next page" and a click does what it did in 039. The
+premise "three failed writes" is gone from the plan. In 0.1.1 `redraw()` no longer forgets what the display holds:
+`show()` alone sets `drawnV`, when its write ends, so after a successful redraw it is the redrawn state's `v`, and
+a press while the next state's write is still going posts the old page's `v`, which Buddy ignores. Tests:
+`buddy.test.mjs`, page 1 (`p1`) drawn, `redraw()` done, then an idle and a last-page answer whose write is held
+open: a press posts `v: "p1"`; `GlassesTest` through `handle()`, a click with `p1` while the look is idle or the
+last page: `ignored`, zero listening starts; a poll without `pages=1` on a long reply: the 280 cut, and its click
+talks. `glasses/README.md`, the guide and the plugin's page now say that pages need the 0.1.1 import; the rest of
+the feature works with 0.1.0. Question 3 is answered (b) and gone, with questions 1 and 2 (orchestrator ruling).
+(Design 5, 7, 8, Step 3, 4, Test plan)

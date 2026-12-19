@@ -117,3 +117,32 @@
 - Round 3 F1 accepted: keep card priority, pause the reading clock while a card covers a pending or live reply; a card never revives an expired answer. Add the 90 s card test.
 - Round 3 F2 accepted: paging only for plugin 0.1.1 (pages=1 gate by default); Question 3 answered (b). Until 0.1.1 is imported, long replies stay as today. Fix the re-import guidance.
 - Questions 1 and 2: orchestrator picks the planner's recommendations (a) and (a) (Nicholas asked to decide small things; neither changes the goal). Recorded in brief Clarifications.
+
+## 2026-12-18 - A waiting card stops the reply's clock (refines "the reply's 60 s begin when its turn ends")
+- Options: the reply wins over a card; a fresh 60 s after every card; stop the clock while a card is up.
+- Choice: stop it, in `Glasses.settle(shown, ses, card, now)`. A `pending` answer is stamped only when its chat no
+  longer thinks and no card waits; a live one gets `coveredAt`, and `at` and `turnedAt` move forward by the covered
+  time when the card goes (same page, the time it had left). An answer already expired when the card is first seen
+  is not marked, so a card never brings one back. Card open and close already call `hub.changed()`, so the existing
+  listener sees both. Listening and the 10 s note do not stop the clock (039's behaviour, seconds).
+  (plan review round 3, F1; orchestrator ruling)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - Pages only for a poll with `pages=1`; plugin 0.1.1 is required for them (replaces "re-import recommended, paging not gated")
+- Options: page for any plugin; page only for a plugin that asks.
+- Choice: the gate. 0.1.0 posts an undrawn state's `v` after any `redraw()` (a reconnect), with no failed write, so
+  a click on "click for more" could start listening. Without `pages=1` Buddy gives 039's view (280-character cut,
+  no `p`), so 0.1.0 clicks mean what they meant. `view(look, pages, now)`; the two-argument `view` stays as "no
+  pages" and 039's tests with it. The click event needs no flag: a `p` is only handed to a `pages=1` poll. In 0.1.1
+  only `show()` sets `drawnV`, when its write ends, so `redraw()` and `says()` no longer clear it. Cost: done-when 2
+  holds on the glasses only after the import at a computer; done-when 1 and 3 hold with 0.1.0.
+  (round 3, F2; orchestrator ruling; question 3 answered b)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - Single click still pages, for a different reason (refines "a single click turns the page")
+- Options: single click pages; double click pages and single always talks.
+- Choice: single, as ruled (question 2, a). Its first reason, "works with the plugin already on the glasses", ended
+  with the gate: both options now need the 0.1.1 import. What is left: whether the real glasses send single events
+  with a double click is unverified, and if they do every page turn would open the microphone; the unattended run
+  can't check it. If Nicholas wants talk on every single click, double click is a follow-up after one device check.
+- By: Planner (claude-fable-5-2)
