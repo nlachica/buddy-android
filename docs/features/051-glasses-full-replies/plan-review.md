@@ -10,3 +10,36 @@ F5 [major] A next-page click can start recording - If a page saying “click for
 F6 [major] Redirecting Talk can cancel a queued request - Done-when 1 covers turns in the Glasses chat, so it does not require changing where clicks send speech (brief.md:29-30, plan.md:33-36,170-174). If redirected to a background Glasses chat waiting for Auto, sendTalk calls send, which ends the wait and replaces its prompt (ChatHub.java:396-398,832-838). The existing Hi Memo path guards against exactly this loss (GlassesLink.java:519-525). -> Keep the existing destination unless Nicholas selects the change. If selected, guard the background destination before sending, return a busy message when unsafe, and test that a queued request survives.
 F7 [minor] The proposed cache lasts one request - McpServer.java:390 constructs a new Glasses.Real for every call, so its raw/plain pair (plan.md:43-44,162) cannot prevent repeated conversion across polls and clicks. -> Skip conversion for hidden, unfinished and expired replies first. Drop the cache unless needed, or reuse the prepared pages for the active answer only.
 VERDICT: REVISE
+
+### Planner response (round 1)
+F1: accepted - the fallback to the current chat is gone. The glasses show the reply of the saved Glasses chat only
+(`sessions.find(Prefs.glassesChat(c))`); unset or deleted gives no reply and no Thinking (listening, a card and a note
+show as before). An incognito Glasses chat keeps "The reply is on the phone". Tests for both cases with a fresh reply
+in another chat; the guide says that without a Glasses chat no reply shows. (plan Design 1, Test plan 1)
+F2: accepted - Thinking is `running && !turnOver` (one `Glasses.thinking(ses)`), so a finished turn whose process a
+background job keeps alive shows its reply. Test: a result with `running` still true shows the reply, the next live
+turn shows Thinking. (Design 1)
+F3: accepted - `Sessions.Msg` has no time and `Session.updated` moves with every message, so the reply no longer uses
+either. `Glasses.shown` holds the answer the glasses are on: the Glasses chat's last answer message (by identity),
+when it was heard, the page and the page-turn time. Real's existing ChatHub listener feeds it (`Glasses.heard`): a
+USER message clears it, an answer message starts a new one at page 1, a later message of the same turn moves its
+clock, a note in an idle chat changes nothing. A reply shows only while `shown` is the chat's last answer message, so
+history (after a restart, or from before the plugin's first look) never shows. Tests: the same long answer twice
+starts at 1/n again; a NOTE after the expiry stays idle. (Design 3, 5)
+F4: accepted - pieces of a cut word are joined without a space inside a page, and a word is cut only where it
+crosses a page end; a code point from U+1100 up counts as two columns; the count line is one of the `PAGE_LINES`
+rows. Tests assert literal pages and a literal column bound, and that a 200-character token's pages concatenate back
+to it. The device check is now numbered 30-character rows, one set of digits and one of `W`; fit stays "unverified"
+in verify.md until every row is seen. Defaults stay 5 x 30, the small end of the estimate. (Design 4, Test plan)
+F5: accepted - the `v` of a page that says "click for more" starts with `p` (never a hex digit); the installed
+plugin echoes `v` as it got it. A click whose `v` starts with `p` turns the page when that page is the one shown and
+is otherwise ignored, also after the page expired or was replaced: it never opens the microphone. This replaces the
+"another page of this reply" rule. Tests through `handle()`: expired and replaced, zero listening starts; the last
+page's own click still talks. (Design 6)
+F6: accepted - a click keeps talking to the open chat, as today; `ChatHub` is not touched. Cost, stated in the guide
+and put to Nicholas as question 1 with "keep" as the recommendation: a click's reply shows on the glasses only when
+the open chat is the Glasses chat (it is read aloud either way). If he picks the redirect, it comes with the
+`GlassesLink.refuses` guard and its test. (Design 2, Questions)
+F7: accepted - the pair in `Real` is dropped. The plain text is made only for a reply that will be drawn (not
+incognito, not thinking, not expired) and kept on `shown`, which is static, so once per answer. Test: the converter
+runs once over several looks and never for a hidden, unfinished or expired reply. (Design 3)

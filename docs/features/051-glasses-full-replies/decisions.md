@@ -50,3 +50,42 @@
 - Choice: bump to 0.1.1 with the hint on the plugin's phone page (done-when 5 asks for the bump). `buddy.js` is not
   touched; a new test pins what paging relies on (the click carries the drawn `v`, a `page` result draws nothing).
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - The glasses show the Glasses chat only; no fallback (replaces "the Glasses chat, else the current one")
+- Options: fall back to the open chat when no Glasses chat is saved or it was deleted; show no reply then.
+- Choice: no reply. The brief's non-goal is other chats' replies on the glasses, and after deleting the Glasses chat
+  the fallback would put the open chat on the display. Cost: a phone without a Glasses chat loses 039's reply view;
+  the guide says how to get the chat. Thinking is `running && !turnOver`, so a finished turn with a live background
+  job shows its reply. (plan review round 1, F1, F2)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - A glasses click keeps talking to the open chat (replaces "a click talks to the chat the glasses show")
+- Options: keep 039's destination; send to the Glasses chat with `GlassesLink.refuses` as a guard.
+- Choice: keep. Done-when 1 is about turns in the Glasses chat and does not need the redirect; a send into a
+  background chat ends an Auto wait and replaces its queued request (`ChatHub.send`, `endWait`). `ChatHub` is not
+  touched. Cost: a click's reply shows only when the open chat is the Glasses chat. Question 1 for Nicholas, with
+  the redirect as the other option. (F6)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - The shown answer is one message heard live, not text plus `Session.updated`
+- Options: page state keyed by the reply's text, timed by `Session.updated`; a time saved on `Sessions.Msg`;
+  `Glasses.shown` fed by the ChatHub listener `Real` already has.
+- Choice: `shown` (the answer's last message by identity, when it was heard, page, page-turn time, plain text).
+  A USER message clears it, an answer message starts a new one, later steps of the same turn move its clock, a note
+  in an idle chat does not. So a repeated answer starts at page 1, a note can't revive an expired reply, history
+  never shows, and the markdown is converted once per answer. No saved-format change. (F3, F7)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - A "click for more" page's `v` starts with `p`; a stale one is ignored (refines the single-click rule)
+- Options: compare a click's `v` with every page of the current reply; mark the pages that ask for a click.
+- Choice: the mark. The installed plugin echoes `v` unchanged, so Buddy can tell a click meant as "next page" after
+  that page expired or was replaced, and never opens the microphone for it. Hashes are hex, so nothing else starts
+  with `p`. The last page and every other state keep talking on a click. (F5)
+- By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - Pages keep the original text; wide characters count double
+- Options: rejoin estimated rows with spaces; keep words whole inside a page and cut only at a page end.
+- Choice: keep the text. A space inside a cut word changes it (a 60-digit ruler would measure wrong). Code points
+  from U+1100 count as two columns. Tests state pages and bounds as literals. 5 x 30 stays; fit is unverified until
+  the device check with numbered 30-character rows of digits and of `W`. (F4)
+- By: Planner (claude-fable-5-2)
