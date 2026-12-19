@@ -421,18 +421,94 @@ public class GlassesLinkTest {
     }
 
     @Test public void progressCardAndHandover() {
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(5000, false, false, false));
-        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(6000, false, false, false));
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(6000, true, false, false));
-        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(6000, false, true, false));
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(7000, true, true, true));
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(8000, true, false, true));
-        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(9000, true, true, false));
-        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(119000, true, false, false));
-        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(119000, false, false, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(5000, false, false, false, false));
+        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(6000, false, false, false, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(6000, true, false, false, false));
+        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(6000, false, true, false, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(7000, true, true, true, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(8000, true, false, true, false));
+        assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(9000, true, true, false, false));
+        assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(119000, true, false, false, false));
+        assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(119000, false, false, false, false));
         for (boolean said : new boolean[]{false, true}) {
-            assertEquals(GlassesLink.Phrase.HANDOVER, GlassesLink.phrase(120000, said, true, false));
+            assertEquals(GlassesLink.Phrase.HANDOVER, GlassesLink.phrase(120000, said, true, false, false));
         }
+    }
+
+    @Test public void aFreshVoiceQuestionIsSaid() {
+        assertEquals(GlassesLink.Phrase.QUESTION, GlassesLink.phrase(1000, false, true, false, true));
+        // queued behind another card, then shown: the turn had already counted a card
+        assertEquals(GlassesLink.Phrase.QUESTION, GlassesLink.phrase(9000, true, true, true, true));
+        assertEquals(GlassesLink.Phrase.HANDOVER, GlassesLink.phrase(120000, true, true, true, true));
+    }
+
+    @Test public void theReplyEndsOnceTheQuestionIsRead() {
+        assertFalse(GlassesLink.askOver(1900, false));
+        assertFalse(GlassesLink.askOver(5000, true));
+        assertTrue(GlassesLink.askOver(2000, false));
+        assertTrue(GlassesLink.askOver(30000, true));
+    }
+
+    private static int choice(String words, String... options) {
+        return GlassesLink.choice(Arrays.asList(options), words);
+    }
+
+    @Test public void aSpokenAnswerPicksAnOption() {
+        assertEquals(0, choice("Yes.", "Yes", "No"));
+        String[] days = {"Monday", "Tuesday", "Friday"};
+        for (String second : new String[]{"the second one", "number two", "option 2", "2", "second"}) {
+            assertEquals(second, 1, choice(second, days));
+        }
+        assertEquals(0, choice("the first one", days));
+        assertEquals(0, choice("one", days));
+        assertEquals(1, choice("Tuesday please", days));
+        for (String own : new String[]{"in two weeks", "at 2 pm", "next Thursday", "I'd take the second one",
+                "the fourth one"}) {
+            assertEquals(own, GlassesLink.NONE, choice(own, days));
+        }
+        assertEquals(GlassesLink.UNCLEAR, choice("Buddy asks send it options yes no", "Yes", "No"));
+        assertEquals(GlassesLink.UNCLEAR, choice("yes or no", "Yes", "No"));
+        assertEquals(1, choice("the second one", "One", "Two"));
+        assertEquals(0, choice("one", "One", "Two"));
+        assertEquals(1, choice("two", "One", "Two"));
+        assertEquals(0, choice("two", "Two", "One"));
+        assertEquals(1, choice("B please", "A", "B"));
+        assertEquals(1, choice("b", "A", "B"));
+    }
+
+    @Test public void onlyTheCardThatWasSaidIsAnswered() {
+        Object card = new Object();
+        List<String> options = Arrays.asList("Yes", "No");
+        assertEquals(0, GlassesLink.answer(card, card, options, "yes"));
+        assertEquals(GlassesLink.TYPED, GlassesLink.answer(card, card, options, "maybe"));
+        assertEquals(GlassesLink.TYPED, GlassesLink.answer(card, card, options, "in two weeks"));
+        assertEquals(GlassesLink.UNCLEAR, GlassesLink.answer(card, card, options, "yes or no"));
+        for (String words : new String[]{"yes", "approve", "deny", "the first one", "go ahead and send it to them"}) {
+            // no voice question up (an approval, Buddy's own question, a screen step), none said, a replacement card
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(card, null, options, words));
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(null, null, options, words));
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(null, card, options, words));
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(card, new Object(), options, words));
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(card, card, null, words));
+        }
+    }
+
+    @Test public void aHiMemoRunIsLiveUntilItsReplyEnds() {
+        assertFalse(GlassesLink.says("run"));
+        assertFalse(GlassesLink.runs("run"));
+        assertFalse(GlassesLink.says(null));
+        assertFalse(GlassesLink.runs(null));
+        GlassesLink.mark("run", true);
+        assertTrue(GlassesLink.says("run"));
+        assertTrue(GlassesLink.runs("run"));
+        assertFalse(GlassesLink.runs("other"));
+        GlassesLink.mark("run", false); // handed over, or ended after a question
+        assertFalse(GlassesLink.says("run"));
+        assertTrue(GlassesLink.runs("run"));
+        GlassesLink.mark("run", true); // a voice answer's new turn
+        assertTrue(GlassesLink.says("run"));
+        GlassesLink.mark("run", null);
+        assertFalse(GlassesLink.runs("run"));
     }
 
     @Test public void queuedNowOrAfterARunLeavesNotificationToChatHub() {

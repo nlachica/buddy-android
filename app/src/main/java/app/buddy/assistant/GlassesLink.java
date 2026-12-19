@@ -17,6 +17,7 @@ import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -469,14 +470,85 @@ final class GlassesLink {
         }
     }
 
-    enum Phrase { NONE, WORKING, CARD, HANDOVER }
+    enum Phrase { NONE, WORKING, CARD, QUESTION, HANDOVER }
     enum End { RUNNING, QUEUED, ANSWERED, NO_REPLY }
 
-    static Phrase phrase(long ms, boolean said, boolean card, boolean previousCard) {
+    /** question: a voice question this turn hasn't said yet. */
+    static Phrase phrase(long ms, boolean said, boolean card, boolean previousCard, boolean question) {
         if (ms >= 120000) return Phrase.HANDOVER;
+        if (question) return Phrase.QUESTION;
         if (card && !previousCard) return Phrase.CARD;
         if (!said && ms >= 6000) return Phrase.WORKING;
         return Phrase.NONE;
+    }
+
+    /** The reply ends once the question is read, so MemoMind listens without hearing Buddy's own voice. */
+    static boolean askOver(long ms, boolean speaking) {
+        return ms >= 30000 || ms >= 2000 && !speaking;
+    }
+
+    static final int NONE = -1, UNCLEAR = -2, TYPED = -3, NOT_ASKED = -4;
+    private static final String[] POSITIONS = {"first|1st", "second|2nd", "third|3rd", "fourth|4th"},
+            NUMBERS = {"1|one", "2|two", "3|three", "4|four"};
+
+    private static String plain(String words) {
+        return " " + words.toLowerCase(Locale.ROOT).replaceAll("[\\p{Punct}¿¡。、！？，]+", " ")
+                .replaceAll("\\s+", " ").trim() + " ";
+    }
+
+    /**
+     * The option that words pick, or NONE (the user's own answer) or UNCLEAR (two or more named). A position counts only
+     * as the whole utterance: "in two weeks" is not the second option.
+     */
+    static int choice(List<String> options, String words) {
+        String heard = plain(words);
+        for (int i = 0; i < options.size(); i++) if (plain(options.get(i)).equals(heard)) return i;
+        for (int i = 0; i < options.size() && i < POSITIONS.length; i++) {
+            if (heard.trim().matches("(the )?(" + POSITIONS[i] + ")( one| option)?|(number |option )?("
+                    + NUMBERS[i] + ")")) return i;
+        }
+        int found = NONE;
+        for (int i = 0; i < options.size(); i++) {
+            String option = plain(options.get(i));
+            if (option.trim().isEmpty() || !heard.contains(option)) continue;
+            if (found != NONE) return UNCLEAR;
+            found = i;
+        }
+        return found;
+    }
+
+    /**
+     * What an utterance does to the card. asked: the card this turn said; shown: the voice question up now. NOT_ASKED
+     * unless they are the very same card; else an option's index, TYPED or UNCLEAR.
+     */
+    static int answer(Object asked, Object shown, List<String> options, String words) {
+        if (asked == null || asked != shown || options == null) return NOT_ASKED;
+        int i = choice(options, words);
+        return i == NONE ? TYPED : i;
+    }
+
+    /** Chats with a Hi Memo run: is its reply still live? Main thread only. */
+    private static final Map<String, Boolean> RUNS = new HashMap<>();
+
+    static void mark(String chat, Boolean live) {
+        if (live == null) RUNS.remove(chat);
+        else RUNS.put(chat, live);
+    }
+
+    static boolean says(String chat) {
+        return Boolean.TRUE.equals(RUNS.get(chat));
+    }
+
+    static boolean runs(String chat) {
+        return RUNS.containsKey(chat);
+    }
+
+    /**
+     * In a Hi Memo run only a voice question (BuddyService.askTool) takes a spoken answer: an approval, an app's Trust
+     * or another of Buddy's own questions waits for the phone.
+     */
+    static boolean phoneOnly(String chat, Object voiceCard) {
+        return runs(chat) && voiceCard == null;
     }
 
     static End end(boolean running, long autoWaitAt, boolean answered) {
@@ -641,7 +713,7 @@ final class GlassesLink {
 
             @Override public void run() {
                 boolean waiting = BuddyService.cardWaiting(chat.id);
-                Phrase due = phrase(SystemClock.elapsedRealtime() - start, said, waiting, card);
+                Phrase due = phrase(SystemClock.elapsedRealtime() - start, said, waiting, card, false);
                 card = waiting;
                 if (due == Phrase.HANDOVER) {
                     reply.text(app.getString(R.string.memo_handover));
