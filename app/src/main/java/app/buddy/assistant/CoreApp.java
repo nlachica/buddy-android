@@ -123,7 +123,8 @@ final class CoreApp {
     /** Every enabled button that says Send. */
     static List<Node> sends(List<Node> nodes) {
         List<Node> sends = new ArrayList<>();
-        for (Node n : nodes) if (n.enabled && !n.editable && n.is(SEND)) sends.add(n);
+        // clickable: a message line that only reads "Send" is not a button
+        for (Node n : nodes) if (n.enabled && n.clickable && !n.editable && n.is(SEND)) sends.add(n);
         return sends;
     }
 
@@ -133,7 +134,7 @@ final class CoreApp {
         List<Node> sends = sends(nodes);
         if (field == null || sends.size() != 1) return null;
         Node b = sends.get(0);
-        return b.clickable && SEND.equals(b.desc) && b.top < field.bottom && b.bottom > field.top ? b : null;
+        return SEND.equals(b.desc) && b.top < field.bottom && b.bottom > field.top ? b : null;
     }
 
     private static String spaced(String s) {

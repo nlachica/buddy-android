@@ -647,6 +647,21 @@ public class CoreAppTest {
         }
     }
 
+    @Test public void aLineReadingSendDoesNotStopTheNextTurn() {
+        Fake s = new Fake(false);
+        s.answer = Arrays.asList("Do not click", "Send", "until approved.");
+        CoreApp app = new CoreApp();
+        assertEquals(String.join("\n", s.answer), app.ask(s, WORDS).reply);
+        s.did.clear();
+        CoreApp.Result r = app.ask(s, "and why?"); // the line is still on the screen
+        assertNull(r.error);
+        assertEquals(Arrays.asList("field", "type", "send"), s.did);
+        s.did.clear();
+        s.change = nodes -> nodes.add(button("Send", 700)); // a card's own button still stops the turn
+        assertEquals("screen", app.ask(s, WORDS).error);
+        assertEquals(Arrays.asList(), s.did);
+    }
+
     @Test public void aRefusedTapIsNotTriedAgain() {
         for (String target : new String[]{"Projects", "Core"}) {
             Fake s = new Fake(false);
