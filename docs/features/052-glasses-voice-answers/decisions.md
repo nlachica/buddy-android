@@ -84,3 +84,8 @@ Round 3 F1 is binding for the coder: the phone-only guard (confirm/approval/app-
 - Options: stamp each card when it is raised during a run, and again the ones already waiting when a run starts; stamp the chat's cards once, when its turn is released.
 - Choice: at release (`Bubble.keepOnPhone`), shown and queued cards other than voice questions. One site covers cards raised before and during the run. A card a member raises after the release is not a Hi Memo run's card and is as before.
 - By: Coder claude-sonnet-5-5
+
+## 2026-12-19 - Incognito switched on during a Hi Memo run ends the glasses part (code review 2, F1)
+- Options: release the turn (drops the approval guard for later cards); keep it, with its reply ended and marked handed over.
+- Choice: the second. The read question is forgotten, `RUNS` stays (not live), and no run-end notification is sent for the incognito chat. Switching Incognito off again does not reopen the reply.
+- By: Coder claude-sonnet-5-5

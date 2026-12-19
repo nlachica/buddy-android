@@ -36,3 +36,10 @@ F2 [minor] Speech cleanup can make two different choices look identical - `Glass
 Round 1 F1–F5 are addressed. Reviewed `main...HEAD` at `835457b6` and isolated 052 against `origin/main` (`e93565be`) because local main is 85 commits behind. All 82 targeted JUnit tests passed with Java 17 and local Android stubs, and all 30 glasses plugin tests passed. The unchanged writer timing test exceeded two seconds with `-Xint` only. Gradle builds and device checks P1–P10 remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 2)
+
+F1: fixed in cefc0bd0. When Incognito turns on, `Turn.onChatsChanged` ends the glasses reply, forwards no more of that chat's messages or questions, and forgets the question it read, so no utterance answers it (an ambiguous one gets no options back). The chat stays in `RUNS`, so approvals stay on the phone. The turn also sends no run-end notification while the chat is incognito, since the glasses show notifications. Test: `incognitoEndsTheGlassesPartOfARun` (pure decisions before and after the question was read, a normal chat as control; `Turn` needs Android, so its wiring is checked by reading the source). One line added to the GUIDE. Device check still to do, P11: switch Incognito on with a spoken question up, then say "yes or no": nothing comes back with the options and the card stays.
+F2: fixed in cefc0bd0. The question and labels go to the text pane as written; `Voice.speak` cleans its own copy. Test: `theTextPaneKeepsTheLabelsAsWritten` (source read).
+
+Tests (local harness with `android.jar`, not Gradle): 151 run in `GlassesLinkTest`, `GlassesTest`, `GlassesTargetTest`, `BypassTest`, `ComputerBypassTest`, `SettingsCoverageTest` with `java -Xint`; 148 pass. Two failures are `UnsatisfiedLinkError` from the plain `android.jar`, as in round 1; the third is the writer timing test, too slow under `-Xint`. `GlassesLinkTest` without `-Xint`: all 23 pass. Gradle build: CI-only.
