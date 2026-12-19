@@ -27,3 +27,11 @@ marked `cut` by ChatHub and keeps its turn's blocks. Tests: after expiry, after 
 F3: fixed in 8b45a441. The unconditional sentence is gone; the next paragraph carries the one rule.
 
 F4: fixed in af4d5386. The log takes the page count from the view the click was decided on.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+F1 [minor] A failed run can hide earlier reply blocks in a full chat - `Glasses.java:210,252` relies on `Msg.cut` to distinguish a run failure from an idle send error. `ChatHub.java:1031-1036,3015-3020` clears `running` before adding the failure and skips setting `cut` if the message count did not grow. At 2,000 messages, `Sessions.java:24,546-552` evicts the oldest message on every append, so the count stays constant. If the helper dies after writing text in such a chat, the glasses show only the error. The earlier blocks remain on the phone. -> In `addRunError`, check whether the last message changed by identity instead of comparing list sizes. Test a full chat with a partial reply followed by a run failure and keep the standalone send failure test.
+
+The four round 1 findings are resolved for the cases reported. I reviewed `git diff main...HEAD` at `a70ac26d` and isolated 051 against `origin/main` at `a68e0bd4` because local `main` trails by 61 commits. All 30 Node tests and 89 glasses JUnit tests passed with the local Java 17 harness. The plugin built as 0.1.1 in a temporary directory. GitHub listed no PR or push workflow runs for this commit. Physical page fit and on-device behavior remain unverified.
+
+VERDICT: APPROVE
