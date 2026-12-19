@@ -93,3 +93,18 @@
   "Shell and files in a rule's run", whatever the chat's Linux tools say). A tag is too short to carry the rule case.
   `_info` is left as it is.
 - By: Planner (claude-fable-5-2), on Plan Reviewer F2
+
+## 2026-12-19 - Coded on Q1 option A; no answer from Nicholas is recorded in the brief
+- Options: stop until `brief.md` has the answer (plan review round 2 asked for it); code the plan as approved.
+- Choice: code option A (flags only in runs with a shell and files), as the orchestrator passed the plan as approved.
+  It is the choice that gives no run a new capability. For B: drop `&& [ "$DEV" = 1 ]` from the `YOLO` line in
+  `buddy-run` (keeping `rule` runs out or not is then a second choice), flip the `bypass-no-linux-*` cases and the
+  `bypass-rule-*-no-flags` ones, and reword the three texts.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - The GUIDE qualifies OpenCode, and the next paragraph says "Buddy's own" stricter rules
+- Options: the plan's "the other agents already do so"; name OpenCode's exception.
+- Choice: name it (plan review round 2, F2): OpenCode may still ask before reading `.env` files. The paragraph after
+  the Bypass bullet said rule runs and look-only members keep "their own stricter rules whatever the chat says",
+  which would now read as if their agents kept their checks; it means Buddy's cards.
+- By: Coder (claude-sonnet-5-5)
