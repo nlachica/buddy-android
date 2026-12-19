@@ -1,0 +1,132 @@
+package app.buddy.assistant;
+
+import static app.buddy.assistant.CoreMode.Command.*;
+import static app.buddy.assistant.CoreMode.IDLE_MS;
+import static app.buddy.assistant.CoreMode.Outcome.*;
+import static app.buddy.assistant.CoreMode.Route.*;
+import static org.junit.Assert.*;
+
+import org.junit.Test;
+
+public class CoreModeTest {
+    @Test public void phrases() {
+        for (String s : new String[]{"start core", "Hi Memo, start core.", "Start Core mode please", "core mode on",
+                "start corps", "Hey Memo, please open core"}) {
+            assertEquals(s, START, CoreMode.command(s));
+        }
+        for (String s : new String[]{"exit core", "stop core", "end core", "Exit core mode.", "core mode off"}) {
+            assertEquals(s, EXIT, CoreMode.command(s));
+        }
+        for (String s : new String[]{"stop core dumping on the server", "what is core", "start", "exit", "",
+                "start corel", "hi memo"}) {
+            assertEquals(s, NONE, CoreMode.command(s));
+        }
+    }
+
+    @Test public void offRoutes() {
+        CoreMode.State s = new CoreMode.State(null);
+        assertEquals(NORMAL, s.take(NONE, 0));
+        assertEquals(SAY_OFF, s.take(EXIT, 0));
+        assertEquals(ENTER, s.take(START, 0));
+        assertFalse(s.on);
+    }
+
+    @Test public void whileStartingNothingGoesToBuddy() {
+        CoreMode.State s = new CoreMode.State(null);
+        int op = s.begin("g", "start", 0);
+        assertEquals(BUSY, s.take(NONE, 1));
+        assertEquals(BUSY, s.take(START, 1));
+        assertEquals(EXIT, s.take(EXIT, 1));
+        assertEquals("start", s.off());
+        assertEquals(STALE, s.end(op, true, 2));
+        assertFalse(s.on);
+    }
+
+    @Test public void onRoutes() {
+        CoreMode.State s = new CoreMode.State(null);
+        assertEquals(OK, s.end(s.begin("g", "a", 0), true, 5));
+        assertEquals(TURN, s.take(NONE, 6));
+        assertEquals(SAY_ON, s.take(START, 6));
+        assertEquals(EXIT, s.take(EXIT, 6));
+    }
+
+    @Test public void voiceExit() {
+        CoreMode.State s = new CoreMode.State(null);
+        s.end(s.begin("g", "start", 0), true, 1);
+        assertNull(s.off()); // nothing in flight: only the exit's own reply
+        int op = s.begin("g", "turn", 2);
+        assertEquals("turn", s.off());
+        assertNull(s.off());
+        assertEquals(STALE, s.end(op, true, 3));
+    }
+
+    @Test public void twoFailuresInARow() {
+        CoreMode.State s = new CoreMode.State(null);
+        assertEquals(FAIL, s.end(s.begin("g", "a", 0), false, 1)); // a failed start counts
+        assertTrue(s.on);
+        assertEquals(OK, s.end(s.begin("g", "b", 2), true, 3));
+        assertEquals(FAIL, s.end(s.begin("g", "c", 4), false, 5));
+        int op = s.begin("g", "d", 6);
+        assertEquals(FAIL_EXIT, s.end(op, false, 7));
+        assertFalse(s.on);
+        assertEquals(STALE, s.end(op, false, 8)); // the worker after the timer
+    }
+
+    @Test public void idle() {
+        CoreMode.State s = new CoreMode.State(null);
+        int op = s.begin("g", "a", 0);
+        assertFalse(s.expire(IDLE_MS * 2)); // busy
+        s.end(op, true, 1000);
+        assertFalse(s.expire(1000 + IDLE_MS - 1));
+        assertEquals(TURN, s.take(NONE, 1000 + IDLE_MS - 1));
+        assertFalse(s.expired);
+        assertEquals(NORMAL, s.take(NONE, 1000 + IDLE_MS));
+        assertTrue(s.expired);
+        s.expired = false; // said once
+        assertEquals(NORMAL, s.take(NONE, 2000 + IDLE_MS));
+        assertFalse(s.expired);
+        assertFalse(s.expire(3000 + IDLE_MS));
+        assertTrue("refused start after expiry still closes", s.needsClose());
+    }
+
+    @Test public void startAfterExpiry() {
+        CoreMode.State s = new CoreMode.State(null);
+        s.end(s.begin("g", "a", 0), true, 0);
+        assertEquals(ENTER, s.take(START, IDLE_MS));
+        s.begin("g", "b", IDLE_MS);
+        assertFalse(s.needsClose());
+    }
+
+    @Test public void holdUntilTheDisplayIsGone() {
+        CoreMode.State s = new CoreMode.State(null);
+        assertFalse(s.holds("g"));
+        s.begin("g", "a", 0);
+        assertTrue(s.holds("g"));
+        assertFalse(s.holds("other"));
+        assertFalse(s.needsClose());
+        s.off();
+        assertTrue(s.holds("g"));
+        assertTrue(s.needsClose());
+        s.closing();
+        assertFalse(s.needsClose());
+        assertEquals(BUSY, s.take(START, 1));
+        s.closed(false);
+        assertTrue(s.holds("g"));
+        assertTrue(s.needsClose());
+        s.closing();
+        s.closed(true);
+        assertFalse(s.holds("g"));
+        assertFalse(s.needsClose());
+    }
+
+    @Test public void afterARestart() {
+        CoreMode.State s = new CoreMode.State("g");
+        assertFalse(s.on);
+        assertTrue(s.holds("g"));
+        assertTrue(s.needsClose());
+        assertEquals(NORMAL, s.take(NONE, 0));
+        s.closing();
+        s.closed(true);
+        assertFalse(s.holds("g"));
+    }
+}
