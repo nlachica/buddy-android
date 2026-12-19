@@ -15,7 +15,7 @@ public class CoreModeTest {
             assertEquals(s, START, CoreMode.command(s));
         }
         for (String s : new String[]{"exit core", "stop core", "end core", "Exit core mode.", "core mode off"}) {
-            assertEquals(s, EXIT, CoreMode.command(s));
+            assertEquals(s, CoreMode.Command.EXIT, CoreMode.command(s));
         }
         for (String s : new String[]{"stop core dumping on the server", "what is core", "start", "exit", "",
                 "start corel", "hi memo"}) {
@@ -26,7 +26,7 @@ public class CoreModeTest {
     @Test public void offRoutes() {
         CoreMode.State s = new CoreMode.State(null);
         assertEquals(NORMAL, s.take(NONE, 0));
-        assertEquals(SAY_OFF, s.take(EXIT, 0));
+        assertEquals(SAY_OFF, s.take(CoreMode.Command.EXIT, 0));
         assertEquals(ENTER, s.take(START, 0));
         assertFalse(s.on);
     }
@@ -36,7 +36,7 @@ public class CoreModeTest {
         int op = s.begin("g", "start", 0);
         assertEquals(BUSY, s.take(NONE, 1));
         assertEquals(BUSY, s.take(START, 1));
-        assertEquals(EXIT, s.take(EXIT, 1));
+        assertEquals(CoreMode.Route.EXIT, s.take(CoreMode.Command.EXIT, 1));
         assertEquals("start", s.off());
         assertEquals(STALE, s.end(op, true, 2));
         assertFalse(s.on);
@@ -47,7 +47,7 @@ public class CoreModeTest {
         assertEquals(OK, s.end(s.begin("g", "a", 0), true, 5));
         assertEquals(TURN, s.take(NONE, 6));
         assertEquals(SAY_ON, s.take(START, 6));
-        assertEquals(EXIT, s.take(EXIT, 6));
+        assertEquals(CoreMode.Route.EXIT, s.take(CoreMode.Command.EXIT, 6));
     }
 
     @Test public void voiceExit() {
