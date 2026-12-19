@@ -13,9 +13,10 @@ const LABEL = {
 };
 
 // [status line, body] of a state answer. A box is never empty (updateText refuses empty text).
-export function screen({ state, text }) {
+export function screen({ state, text, v = '' }) {
   const [status, body] = LABEL[state] || LABEL.idle;
-  return [status, text || body];
+  // A v starting with 'p' is a page a click turns: the status line says so, which no reply's own words can.
+  return [v.startsWith('p') ? 'Buddy: click for next page' : status, text || body];
 }
 
 // The SDK's storage.get answers {value} (value null when the key is missing), not the bare value.
@@ -39,6 +40,8 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
   const show = (status, body, ver = '') => {
     cur = [status, body, ver];
     return (chain = chain.then(async () => {
+      // The next-page status line may show before the write ends: a click made on it must not start a turn.
+      if (ver.startsWith('p') && !drawnV?.startsWith('p')) drawnV = null;
       const ok = await write(status, body);
       drawnV = ok ? ver : null; // only here, when the write ends: until then the display holds the old one
       return ok;

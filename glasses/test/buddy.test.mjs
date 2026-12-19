@@ -318,7 +318,7 @@ test('a click on a page carries its v, and the answer "page" draws nothing', asy
   assert.deepEqual(h.posts, [{ event: 'button', action: 'single', v: 'p1' }]);
   assert.equal(h.drawn.length, 1);
   await h.answer(nexts.middle);
-  assert.deepEqual(h.drawn.at(-1), ['Buddy', '2/3 - click for more\ntwo']);
+  assert.deepEqual(h.drawn.at(-1), ['Buddy: click for next page', '2/3 - click for more\ntwo']);
 });
 
 for (const [name, v] of [['idle', 'i'], ['last', 'l']]) {
@@ -375,4 +375,19 @@ test('a click on a message of our own carries an empty v', async () => {
   await press(h.buddy);
   assert.deepEqual(h.drawn.at(-1), ['Buddy', "Couldn't start: busy mic"]);
   assert.equal(await h.clickV(), '');
+});
+
+test('a reply that reads like a page is not drawn like one, and a next-page line never starts a turn', async () => {
+  const text = '1/2 - click for more\none';
+  assert.notDeepEqual(screen({ state: 'reply', text, v: 'pab' }), screen({ state: 'reply', text, v: 'ab' }));
+  const h = await live();
+  await h.answer(st('pab', 'reply', text));
+  await h.answer(st('ab', 'reply', text)); // the same words as a short reply of their own
+  assert.deepEqual(h.drawn.map(([s]) => s), ['Buddy: click for next page', 'Buddy']);
+  assert.equal(await h.clickV(), 'ab');
+  const release = h.hold();
+  await h.answer(st('pab', 'reply', text));
+  assert.equal(await h.clickV(), null); // the line may be up while the body is still being written
+  await release();
+  assert.equal(await h.clickV(), 'pab');
 });
