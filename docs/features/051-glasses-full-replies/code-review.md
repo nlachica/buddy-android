@@ -1,2 +1,16 @@
 # Code review: 051-glasses-full-replies
 <!-- Rounds: "## Round N - Code Reviewer (model)", findings F1.., "VERDICT: APPROVE|REVISE", then "### Coder response (round N)" -->
+
+## Round 1 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] Identical screens can mean next page or start recording - `Glasses.java:290-294,426-436` and `glasses/plugin/buddy.js:16-18,112-116`. I passed six numbered lines through the compiled Java view, then used its first page verbatim as a new short reply. Both render as “Buddy” over `1/2 - click for more` and lines 1–4, confirmed with the plugin's `screen()`. The first click action was `page`, the second was `talk`. Quoted or externally supplied text can therefore prompt a page click that opens the microphone and sends speech to the open chat. No timing race is needed. -> Distinguish the action in the plugin-controlled status line using the version's page flag, so reply text alone cannot impersonate a page control. Test these two inputs together, including a change between them, and ensure a displayed next-page control never starts Talk.
+
+F2 [minor] A failed voice send brings back an expired answer - `Glasses.java:186-205,233-245`. `ChatHub.java:897-904,919` can return a send error before adding USER. `CodexLive.java:601-605` then appends ERROR to the idle chat. Only that last message must be live, so the scan includes the previous answer too. I reproduced USER, BUDDY, idle at +120 s, then ERROR. The display showed the expired answer followed by the error. A long answer can bury the error several pages in. -> Treat a standalone send failure in an idle chat as its own message. Test that it shows only the error after expiry or restart, while an error from the same active turn still includes its earlier blocks.
+
+F3 [minor] The guide gives two different click rules - `docs/GUIDE.md:118-120` first promises every click starts voice and shows its reply, then explains the paging exception and Glasses-only display. -> Remove the unconditional click sentence from the opening paragraph. The next paragraph already covers both cases.
+
+F4 [minor] Page clicks lay out the entire reply again just to log the count - `Glasses.java:301-303,426-442`. For a long reply, `turn()` builds the pages in two passes and `press()` repeats both passes on the Android main thread for the log. -> Keep the count from the view used to decide the click and reuse it for logging. No cross-request cache is needed.
+
+Reviewed `git diff main...HEAD` at `c13eb558`. Local main trails origin/main by 61 commits, so I used the branch point `a68e0bd4` to distinguish 051 from releases 048–050. All 29 Node tests and 88 glasses JUnit tests passed using the existing Java 17 harness. Gradle CI, package build and physical display fit remain unverified.
+
+VERDICT: REVISE
