@@ -114,3 +114,6 @@
 - Choice: "also start in bypass mode" (code review round 1, F2): an explicit deny rule can still refuse something in
   bypass mode. The rest of the sentence is as planned.
 - By: Coder (claude-sonnet-5-5), on Code Reviewer F2
+
+## 2026-12-19 orchestrator: Q1 (flags only on Bypass runs with Linux tools)
+Settled without asking: keep it. A Bypass chat without shell and files has no Bash or file tools for Claude Code/Codex to prompt on, so the flags would change nothing there; skipping them keeps those runs tighter. Matches his intent ("Bypass chats shouldn't ask").
