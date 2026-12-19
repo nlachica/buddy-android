@@ -165,3 +165,10 @@
 - Choice: `Glasses` (`ChatHub` stays untouched). Known limit: an error Auto held back during a try and adds after the run
   also shows alone; the turn's earlier text stays in the chat on the phone. (code review round 1, F2)
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-18 - Code review round 2 F1 (full chat hides a failed run's earlier blocks) deferred
+- Options: fix `ChatHub.addRunError` to compare the last message by identity now; defer.
+- Choice: defer, as a known limit. It needs a `ChatHub` change, which this feature keeps untouched; it only happens in a
+  chat already at the 2,000-message cap when the helper dies after writing text; the glasses then show the error alone
+  and the full turn stays on the phone. Reviewer graded it minor and approved. Follow-up if it is ever seen.
+- By: Verifier (claude-opus-5-5)
