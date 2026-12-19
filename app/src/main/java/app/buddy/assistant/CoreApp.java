@@ -497,6 +497,7 @@ final class CoreApp {
     private void read(Screen s, List<Node> now, String sent, long until, Result r) {
         String seen = "";
         long changed = s.now();
+        int asked = copies(now, sent); // on entry, before the answer is there
         while (true) {
             String words = words(now);
             if (!words.equals(seen)) {
@@ -533,6 +534,8 @@ final class CoreApp {
         String kept = r.reply, last = r.reply;
         boolean gap = false, scrolled = false;
         while (true) {
+            // an answer that repeats his message moves where it is read from
+            if (copies(now, sent) > asked) gap = true;
             List<String> view = after(now, sent);
             if (view == null) view = listed(now);
             if (!join(read, view, prior, scrolled)) gap = true;

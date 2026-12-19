@@ -677,6 +677,14 @@ public class CoreAppTest {
         assertEquals(Arrays.asList(), s.did);
     }
 
+    @Test public void anAnswerQuotingHisMessageIsSaidToBeCut() {
+        Fake s = new Fake(false);
+        s.answer = Arrays.asList("You asked:", SENT, "Yes.");
+        CoreApp.Result r = new CoreApp().ask(s, WORDS);
+        assertNull(r.error);
+        assertTrue(r.cut);
+    }
+
     @Test public void aRefusedTapIsNotTriedAgain() {
         for (String target : new String[]{"Projects", "Core"}) {
             Fake s = new Fake(false);
