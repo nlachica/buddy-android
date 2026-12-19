@@ -5,10 +5,13 @@ import android.util.Log;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.BooleanSupplier;
+import java.util.function.UnaryOperator;
 import org.json.JSONObject;
 
 /**
@@ -16,6 +19,7 @@ import org.json.JSONObject;
  * McpServer's loopback port and draws it; a click on the glasses posts /glasses/event, which starts a voice turn as
  * "hey buddy" does. Local only (McpServer routes it before anything remote), off unless the setting is on, and a token
  * the plugin gets by a pairing card on the phone. The token lives in memory only, as long as the listener: see forget().
+ * 051: the replies shown are the Glasses chat's (Prefs.glassesChat) and no other chat's, whole turns, typed or spoken.
  *
  * The decisions are plain Java, so GlassesTest runs them: {@link #handle} on a {@link Phone}, {@link #view} on a
  * {@link Look}, {@link #tap} on a {@link Talk}. {@link Real} is the Android side.
@@ -31,6 +35,8 @@ final class Glasses {
     static final long REPLY_MS = 60_000, NOTE_MS = 10_000;
     /** The longest text sent to the glasses (shortcut: not measured on the glasses, see decisions.md; one constant to change). */
     static final int MAX_TEXT = 280;
+    /** One page of a long reply: display rows, and columns in a row (shortcut: not measured on the glasses either). */
+    static final int PAGE_LINES = 5, LINE_CHARS = 30;
     /** A poll answers after this long at the latest; a test shortens it. */
     static long pollMs = 25_000;
     /** Looks at what is shown at most this often. */
@@ -46,9 +52,16 @@ final class Glasses {
         boolean listening, running, incognito, cardHidden;
         /** The waiting card's text (from any chat), or null. */
         String card;
-        /** The shown chat's last reply (already plain text), and when its run ended. */
+        /**
+         * The Glasses chat's answer (made plain unless incognito; "" when it can't be drawn) and when its
+         * {@link #REPLY_MS} began. running is that chat's Thinking.
+         */
         String reply = "";
         long replyAt;
+        /** 051: the reply's page on the glasses, when it was turned to (0: never), and which answer it is. */
+        int page;
+        long turnedAt;
+        Sessions.Msg key;
         /** A "didn't catch that" and when. */
         String note;
         long noteAt;
@@ -98,6 +111,31 @@ final class Glasses {
     static volatile String note;
     static volatile long noteAt;
 
+    /** 051: the answer on the glasses, and where the reader is in it. Written on the main thread only. */
+    static final class Shown {
+        /** The answer's last message, compared by identity: the same words asked twice are two answers. */
+        final Sessions.Msg key;
+        /** When its {@link #REPLY_MS} began, and when its page was last turned (0: never). */
+        long at, turnedAt;
+        /** Its {@link #REPLY_MS} have not begun: the turn is still going, or it ended behind a card. */
+        boolean pending;
+        /** Since when a card covers it (0: none does). */
+        long coveredAt;
+        int page;
+        /** An error that came to an idle chat: by itself (a send that failed), unless it ended a run ({@code cut}). */
+        boolean idleError;
+        /** The answer's text made plain, once. */
+        String plain;
+
+        Shown(Sessions.Msg key, long at, boolean pending) {
+            this.key = key;
+            this.at = at;
+            this.pending = pending;
+        }
+    }
+
+    static volatile Shown shown;
+
     static boolean on(Context c) {
         return c.getApplicationContext().getSharedPreferences("glasses", Context.MODE_PRIVATE).getBoolean("on", false);
     }
@@ -135,18 +173,108 @@ final class Glasses {
         return mine != null && text != null && text.contains(mine);
     }
 
+    // ---------------------------------------------------------------- which answer (051)
+
+    /** A turn whose result is in (a background job keeps its process alive) shows its reply, not Thinking. */
+    static boolean thinking(Sessions.Session s) {
+        return s.running && !s.turnOver;
+    }
+
+    private static boolean answers(Sessions.Msg m) {
+        return GlassesLink.forGlasses(m) && !m.text.trim().isEmpty();
+    }
+
+    /** The answer messages of the current turn: those after the last USER message. */
+    private static List<Sessions.Msg> turnAnswers(List<Sessions.Msg> messages) {
+        int from = messages.size();
+        while (from > 0 && messages.get(from - 1).kind != Bubble.Kind.USER) from--;
+        List<Sessions.Msg> out = new ArrayList<>();
+        for (Sessions.Msg m : messages.subList(from, messages.size())) if (answers(m)) out.add(m);
+        return out;
+    }
+
+    /** The whole reply: every answer message of the turn, a blank line between them. */
+    static String answer(List<Sessions.Msg> messages) {
+        StringBuilder b = new StringBuilder();
+        for (Sessions.Msg m : turnAnswers(messages)) b.append(b.length() == 0 ? "" : "\n\n").append(m.text);
+        return b.toString();
+    }
+
+    /** A chat got a message: what {@link #shown} becomes. Only the Glasses chat's count. */
+    static Shown heard(Shown s, String glassesChat, Sessions.Session ses, Sessions.Msg msg, long now) {
+        if (glassesChat == null || !glassesChat.equals(ses.id)) return s;
+        if (msg.kind == Bubble.Kind.USER) return null; // a new question: the old pages are gone
+        if (!answers(msg)) return s;
+        Shown next = new Shown(msg, now, thinking(ses));
+        // shortcut: an error Auto held back and adds after its run shows by itself too; mark it in ChatHub if that matters
+        next.idleError = msg.kind == Bubble.Kind.ERROR && !ses.running;
+        return next;
+    }
+
+    /**
+     * The reply's clock: it runs only while the reply can be seen, so not while its chat thinks (ses: the Glasses chat)
+     * and not while a card from any chat is drawn in its place. A card never brings an expired reply back.
+     */
+    static void settle(Shown s, Sessions.Session ses, boolean card, long now) {
+        if (s == null || ses == null) return;
+        if (s.pending) {
+            if (thinking(ses) || card) return;
+            s.at = now;
+            s.pending = false;
+        } else if (card) {
+            if (s.coveredAt == 0 && now < Math.max(s.at, s.turnedAt) + REPLY_MS) s.coveredAt = now;
+        } else if (s.coveredAt != 0) { // back on the same page, with the time it had left
+            long covered = now - s.coveredAt;
+            s.at += covered;
+            if (s.turnedAt != 0) s.turnedAt += covered;
+            s.coveredAt = 0;
+        }
+    }
+
+    /** The Glasses chat into the look (which has its card already). plain: the markdown made plain, Android code. */
+    static void fill(Look l, Sessions.Session ses, Shown s, UnaryOperator<String> plain, long now) {
+        if (ses == null) return;
+        l.running = thinking(ses);
+        l.incognito = ses.incognito;
+        List<Sessions.Msg> turn = turnAnswers(ses.messages);
+        // only the answer heard live: nothing from history, nor one a newer message has replaced
+        if (s == null || turn.isEmpty() || s.key != turn.get(turn.size() - 1)) return;
+        l.replyAt = s.at;
+        l.page = s.page;
+        l.turnedAt = s.turnedAt;
+        l.key = s.key;
+        if (l.incognito) {
+            l.reply = s.key.text; // view never sends it
+            return;
+        }
+        if (s.plain == null && !l.running && l.card == null && now < Math.max(s.at, s.turnedAt) + REPLY_MS) {
+            // a failed send is its own message: it must not bring the answer before it back (cut is set after heard())
+            s.plain = plain.apply(s.idleError && !s.key.cut ? s.key.text : answer(ses.messages));
+        }
+        if (s.plain != null) l.reply = s.plain;
+    }
+
     // ---------------------------------------------------------------- what is shown
 
     static final class View {
         final String state, text, v;
+        /** A page of a reply that says "click for more". Its v starts with "p" (a hash is hex, so no other v does). */
+        final boolean more;
+        /** How many pages the reply has, when it is drawn as pages (else 0). */
+        int pages;
         /** Milliseconds until what is shown changes by itself (a reply or note expires), or -1. */
         final long expiresIn;
 
         View(String state, String text, long expiresIn) {
+            this(state, text, expiresIn, false);
+        }
+
+        View(String state, String text, long expiresIn, boolean more) {
             this.state = state;
             this.text = text;
             this.expiresIn = expiresIn;
-            this.v = hash(state + "\n" + text);
+            this.more = more;
+            this.v = (more ? "p" : "") + hash(state + "\n" + text);
         }
     }
 
@@ -155,14 +283,76 @@ final class Glasses {
      * incognito chat gives no text, nor does an incognito chat's reply: that stays on the phone.
      */
     static View view(Look l, long now) {
+        return view(l, false, now);
+    }
+
+    /** pages: the plugin asked for them (051, 0.1.1 and up); else a long reply is cut at {@link #MAX_TEXT}. */
+    static View view(Look l, boolean pages, long now) {
         if (l.listening) return new View("listening", "", -1);
         if (l.card != null) return new View("waiting", l.cardHidden ? "Waiting on the phone" : clip(l.card), -1);
         if (l.running) return new View("thinking", "", -1);
         if (l.note != null && now - l.noteAt < NOTE_MS) return new View("note", clip(l.note), l.noteAt + NOTE_MS - now);
-        if (!l.reply.isEmpty() && now - l.replyAt < REPLY_MS) {
-            return new View("reply", l.incognito ? "The reply is on the phone" : clip(l.reply), l.replyAt + REPLY_MS - now);
+        long left = Math.max(l.replyAt, l.turnedAt) + REPLY_MS - now;
+        if (l.reply.isEmpty() || left <= 0) return new View("idle", "", -1);
+        if (l.incognito) return new View("reply", "The reply is on the phone", left);
+        if (!pages) return new View("reply", clip(l.reply), left);
+        List<String> p = pages(l.reply);
+        if (p.size() == 1) return new View("reply", p.get(0), left);
+        int i = Math.min(l.page, p.size() - 1);
+        boolean more = i < p.size() - 1;
+        View w = new View("reply", (i + 1) + "/" + p.size() + (more ? " - click for more\n" : " - end\n") + p.get(i), left, more);
+        w.pages = p.size();
+        return w;
+    }
+
+    /**
+     * A reply as the glasses' pages, blank lines dropped: one page when it fits in {@link #PAGE_LINES} rows, else pages
+     * one row shorter, which leaves a row for the count. A word is cut only where it crosses a page end.
+     */
+    static List<String> pages(String text) {
+        List<String> p = pages(text, PAGE_LINES);
+        return p.size() == 1 ? p : pages(text, PAGE_LINES - 1);
+    }
+
+    private static List<String> pages(String text, int rows) {
+        List<String> pages = new ArrayList<>();
+        StringBuilder page = new StringBuilder();
+        int row = 0, col = 0; // rows begun on this page, columns used in the last one
+        for (String line : text.split("\n")) {
+            boolean first = true;
+            for (String word : line.trim().split("\\s+")) {
+                if (word.isEmpty()) continue;
+                int width = 0;
+                for (int i = 0; i < word.length(); i += Character.charCount(word.codePointAt(i))) width += columns(word.codePointAt(i));
+                boolean fits = !first && col + 1 + width <= LINE_CHARS;
+                String gap = first ? "\n" : " ";
+                if (fits) col++;
+                else col = LINE_CHARS; // full: the word's first character begins a row
+                for (int i = 0; i < word.length(); i += Character.charCount(word.codePointAt(i))) {
+                    int c = word.codePointAt(i), w = columns(c);
+                    if (col + w > LINE_CHARS && !(fits && i == 0)) {
+                        if (row == rows) {
+                            pages.add(page.toString());
+                            page.setLength(0);
+                            row = 0;
+                        }
+                        row++;
+                        col = 0;
+                    }
+                    if (i == 0 && page.length() > 0) page.append(gap);
+                    page.appendCodePoint(c);
+                    col += w;
+                }
+                first = false;
+            }
         }
-        return new View("idle", "", -1);
+        pages.add(page.toString());
+        return pages;
+    }
+
+    /** CJK, full-width forms and emoji take two columns. */
+    private static int columns(int codePoint) {
+        return codePoint >= 0x1100 ? 2 : 1;
     }
 
     static String clip(String s) {
@@ -239,6 +429,30 @@ final class Glasses {
         changed();
     }
 
+    /**
+     * 051: what a talk click means, by the v it was made on. "page": that page says "click for more" and is still up.
+     * "ignored": such a page that no longer is (turned already, expired, replaced): never opens the microphone.
+     * "talk": anything else.
+     */
+    static String turn(View w, String v) {
+        if (w.more && w.v.equals(v)) return "page";
+        return v.startsWith("p") ? "ignored" : "talk";
+    }
+
+    /** The click on a shown {@link Look}: the next page, nothing, or a turn. {result, reason, page}. Main thread. */
+    private static String[] press(Look l, String v, Talk t) {
+        long now = System.currentTimeMillis();
+        View w = view(l, true, now);
+        String what = turn(w, v);
+        if ("talk".equals(what)) return tap(t);
+        Shown s = shown;
+        if (!"page".equals(what) || s == null || s.key != l.key) return new String[]{"ignored", null};
+        s.page = l.page + 1; // from the look, so the same click twice turns one page
+        s.turnedAt = now;
+        changed();
+        return new String[]{"page", null, " " + (s.page + 1) + "/" + w.pages};
+    }
+
     // ---------------------------------------------------------------- the calls
 
     static final class Reply {
@@ -294,7 +508,10 @@ final class Glasses {
         try {
             if ("/glasses/pair".equals(path) && "POST".equals(method)) return pair(origin, body, ph);
             if (!tokenOk(auth)) return error(401, origin, "token");
-            if ("/glasses/state".equals(path) && "GET".equals(method)) return state(origin, auth, WebDevices.param(query, "v"), ph);
+            if ("/glasses/state".equals(path) && "GET".equals(method)) {
+                boolean pages = "1".equals(WebDevices.param(query, "pages"));
+                return state(origin, auth, WebDevices.param(query, "v"), pages, ph);
+            }
             if ("/glasses/event".equals(path) && "POST".equals(method)) return event(origin, auth, body, ph);
             return error(404, origin, "not found");
         } catch (InterruptedException e) {
@@ -330,7 +547,7 @@ final class Glasses {
     }
 
     /** The long poll: the state once it differs from v, or the same after pollMs. */
-    private static Reply state(String origin, String auth, String v, Phone ph) throws Exception {
+    private static Reply state(String origin, String auth, String v, boolean pages, Phone ph) throws Exception {
         final int g = generation;
         final long by = System.currentTimeMillis() + pollMs;
         long last = 0;
@@ -346,7 +563,7 @@ final class Glasses {
             last = System.currentTimeMillis();
             Look l = ph.look();
             if (l != null) {
-                w = view(l, last);
+                w = view(l, pages, last);
                 if (!w.v.equals(v)) break;
             }
             long ms = by - last;
@@ -363,19 +580,25 @@ final class Glasses {
         return json(200, origin, new JSONObject().put("v", w.v).put("state", w.state).put("text", w.text));
     }
 
-    /** The glasses' own events: the talk click starts a turn, everything else is ignored (phase 2: nod and shake). */
+    /**
+     * The glasses' own events: the talk click turns a page or starts a turn (see {@link #turn}), everything else is
+     * ignored (phase 2: nod and shake).
+     */
     private static Reply event(String origin, String auth, byte[] body, Phone ph) throws Exception {
         JSONObject in = new JSONObject(new String(body, StandardCharsets.UTF_8));
         String result = "ignored", reason = null;
         if (TALK_EVENT.equals(in.optString("event")) && TALK_ACTION.equals(in.optString("action"))) {
             final int g = generation;
             final Talk talk = ph.talk();
-            // one block on the main thread: the switch and token once more, then the busy check and the start
-            String[] r = ph.onMain(() -> g != generation || !ph.on() || !tokenOk(auth) ? new String[]{"ignored", null} : tap(talk));
+            final String v = in.optString("v");
+            final Look l = ph.look();
+            // one block on the main thread: the switch and token once more, then the page turn or the busy check and start
+            String[] r = l == null ? null
+                    : ph.onMain(() -> g != generation || !ph.on() || !tokenOk(auth) ? new String[]{"ignored", null} : press(l, v, talk));
             if (r == null) r = new String[]{"failed", "Buddy didn't answer"};
             result = r[0];
             reason = r[1];
-            log("click: " + result + (reason == null ? "" : " (" + reason + ")"));
+            log("click: " + result + (r.length > 2 ? r[2] : "") + (reason == null ? "" : " (" + reason + ")"));
         }
         JSONObject o = new JSONObject().put("result", result);
         if (reason != null) o.put("reason", reason);
@@ -405,11 +628,13 @@ final class Glasses {
                     ChatHub.get(c).addListener(new ChatHub.Listener() {
                         @Override
                         public void onChatsChanged() {
+                            settle(); // a turn ended, or a card opened or closed
                             changed();
                         }
 
                         @Override
                         public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
+                            shown = heard(shown, Prefs.glassesChat(c), ses, msg, System.currentTimeMillis());
                             changed();
                         }
                     });
@@ -422,17 +647,23 @@ final class Glasses {
                     l.card = b.pendingConfirmText();
                     l.cardHidden = l.card != null && WebDevices.hidden(b);
                 }
-                Sessions.Session s = ChatHub.get(c).sessions.current;
-                if (s != null) {
-                    l.running = s.running;
-                    l.incognito = s.incognito;
-                    l.reply = s.lastReply.isEmpty() ? "" : Ui.linkText(s.lastReply);
-                    l.replyAt = s.updated;
-                }
+                settle(); // for a change that reached no listener
+                fill(l, glassesSession(), shown, Ui::linkText, System.currentTimeMillis());
                 l.note = note;
                 l.noteAt = noteAt;
                 return l;
             });
+        }
+
+        private Sessions.Session glassesSession() {
+            return ChatHub.get(c).sessions.find(Prefs.glassesChat(c));
+        }
+
+        /** {@link Glasses#settle} on the phone: the Glasses chat and whether the bubble has a card. Main thread. */
+        private void settle() {
+            BuddyService svc = BuddyService.get();
+            Bubble b = svc == null ? null : svc.bubble();
+            Glasses.settle(shown, glassesSession(), b != null && b.pendingConfirmText() != null, System.currentTimeMillis());
         }
 
         @Override

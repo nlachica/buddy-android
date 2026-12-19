@@ -3,6 +3,13 @@
 The plugin (`plugin/`) runs in the MemoMind app and talks to Buddy at `http://127.0.0.1:8765/glasses/*`. Buddy's side is
 `Glasses.java`; the switch is Settings → Other devices → MemoMind glasses (`buddy_settings glasses on`).
 
+## Versions
+
+**Pages for long replies need plugin 0.1.1, so a re-import is required for them**: build, "Import" (below), then pair
+again. With 0.1.0 left on the glasses everything else works, and a long reply is cut at 280 characters as before. Why
+Buddy pages only for 0.1.1: 0.1.0 can send a click for a screen it has not drawn yet (after a reconnect, or a failed
+write), which Buddy would take for a talk click on a page.
+
 ## Build (on the phone, in Buddy's Linux)
 
 ```

@@ -6,13 +6,14 @@ const reply = (status, body) => ({ status, json: async () => body });
 
 // A scripted Buddy: `answers` are consumed by state polls in order; when they run out the poll ends the run.
 function rig({ answers = [], token = 'tok', drawFails = 0, onPost } = {}) {
-  const drawn = [], posts = [], sleeps = [], saved = { token };
+  const drawn = [], posts = [], sleeps = [], urls = [], saved = { token };
   let polls = 0, fails = drawFails, alive = true;
   const fetch = async (url, init = {}) => {
     if (init.method === 'POST') {
       posts.push({ url, body: JSON.parse(init.body), auth: init.headers.Authorization });
       return (onPost ? onPost(url) : reply(200, { result: 'listening' }));
     }
+    urls.push(url);
     const a = answers[polls++];
     if (!a) { alive = false; return reply(200, { v: 'end', state: 'idle', text: '' }); }
     if (a instanceof Error) throw a;
@@ -23,7 +24,7 @@ function rig({ answers = [], token = 'tok', drawFails = 0, onPost } = {}) {
     get: async (k) => saved[k], set: async (k, x) => { saved[k] = x; }, remove: async (k) => { delete saved[k]; },
   };
   const buddy = createBuddy({ base: 'http://x', fetch, draw, sleep: async (ms) => { sleeps.push(ms); }, store, alive: () => alive });
-  return { buddy, drawn, posts, sleeps, saved };
+  return { buddy, drawn, posts, sleeps, urls, saved };
 }
 const st = (v, state, text = '') => reply(200, { v, state, text });
 
@@ -50,7 +51,7 @@ test('redraw writes the shown screen again', async () => {
   assert.equal(r.drawn.length, 1);
 });
 
-test('a refused write is repeated, then given up until the next answer', async () => {
+test('a refused write is repeated, then tried again with the next poll', async () => {
   const once = rig({ answers: [st('a', 'reply', 'Hi')], drawFails: 1 });
   await once.buddy.run();
   assert.deepEqual(once.drawn[0], ['Buddy', 'Hi']); // second try worked
@@ -59,6 +60,7 @@ test('a refused write is repeated, then given up until the next answer', async (
   const never = rig({ answers: [st('a', 'reply', 'Hi'), st('a', 'reply', 'Hi')], drawFails: 3 });
   await never.buddy.run();
   assert.deepEqual(never.sleeps, [1000, 1000]); // 3 tries, then no more
+  assert.equal(never.urls[1], 'http://x/glasses/state?v=&pages=1'); // v forgotten: Buddy answers at once
   assert.deepEqual(never.drawn[0], ['Buddy', 'Hi']); // the next answer, same v, draws again
 });
 
@@ -270,4 +272,122 @@ test('a late 401 on a click for a superseded token does not erase the new pairin
   release();
   await click;
   assert.equal(saved.token, 'new');
+});
+
+// ---------------------------------------------------------------- pages: a click is about what the display holds
+
+// A Buddy whose state polls wait for answer(); draws can fail (fails) or be held open (hold() gives the release).
+async function live() {
+  const drawn = [], posts = [], urls = [];
+  const h = { drawn, posts, urls, fails: 0, held: null, onPost: () => ({ result: 'page' }) };
+  let next;
+  h.buddy = createBuddy({
+    base: 'http://x', sleep: async () => {},
+    store: { get: async () => 'tok', set: async () => {}, remove: async () => {} },
+    draw: async (s, b) => {
+      if (h.fails > 0) { h.fails--; throw new Error('BUSY'); }
+      if (h.held) await h.held;
+      drawn.push([s, b]);
+    },
+    fetch: async (url, init = {}) => {
+      if (init.method === 'POST') { posts.push(JSON.parse(init.body)); return reply(200, h.onPost()); }
+      urls.push(url);
+      return new Promise((r) => { next = r; });
+    },
+  });
+  h.answer = async (res) => { next(res); await tick(); };
+  h.hold = () => { let release; h.held = new Promise((r) => { release = r; }); return async () => { h.held = null; release(); await tick(); }; };
+  h.clickV = async () => { const n = posts.length; await press(h.buddy); return posts.length > n ? posts.at(-1).v : null; };
+  void h.buddy.run(); // the last poll is never answered
+  await tick();
+  return h;
+}
+const page1 = () => st('p1', 'reply', '1/3 - click for more\none');
+const nexts = { middle: st('p2', 'reply', '2/3 - click for more\ntwo'), last: st('l', 'reply', '3/3 - end\nthree'), idle: st('i', 'idle') };
+
+test('every state poll asks for pages', async () => {
+  const h = await live();
+  await h.answer(page1());
+  assert.deepEqual(h.urls, ['http://x/glasses/state?v=&pages=1', 'http://x/glasses/state?v=p1&pages=1']);
+});
+
+test('a click on a page carries its v, and the answer "page" draws nothing', async () => {
+  const h = await live();
+  await h.answer(page1());
+  await press(h.buddy);
+  assert.deepEqual(h.posts, [{ event: 'button', action: 'single', v: 'p1' }]);
+  assert.equal(h.drawn.length, 1);
+  await h.answer(nexts.middle);
+  assert.deepEqual(h.drawn.at(-1), ['Buddy: click for next page', '2/3 - click for more\ntwo']);
+});
+
+for (const [name, v] of [['idle', 'i'], ['last', 'l']]) {
+  test(`after a redraw a click carries the page up until the ${name} screen is drawn`, async () => {
+    const h = await live();
+    await h.answer(page1());
+    await h.buddy.redraw();
+    const release = h.hold();
+    await h.answer(nexts[name]);
+    assert.equal(await h.clickV(), 'p1');
+    await release();
+    assert.equal(await h.clickV(), v);
+  });
+}
+
+test('a click while a redraw is still writing carries the page up', async () => {
+  const h = await live();
+  await h.answer(page1());
+  const release = h.hold();
+  const redrawn = h.buddy.redraw();
+  assert.equal(await h.clickV(), 'p1');
+  await release();
+  await redrawn;
+});
+
+for (const [name, v] of [['middle', 'p2'], ['last', 'l'], ['idle', 'i']]) {
+  test(`after a failed write of the ${name} screen a click posts nothing; the next poll draws it again`, async () => {
+    const h = await live();
+    await h.answer(page1());
+    h.fails = 3;
+    await h.answer(nexts[name]);
+    assert.equal(await h.clickV(), null);
+    assert.equal(h.urls.at(-1), 'http://x/glasses/state?v=&pages=1');
+    await h.answer(nexts[name]);
+    assert.equal(h.drawn.length, 2);
+    assert.equal(await h.clickV(), v);
+  });
+}
+
+test('after a failed redraw a click posts nothing until the next answer is drawn', async () => {
+  const h = await live();
+  await h.answer(page1());
+  h.fails = 3;
+  await h.buddy.redraw();
+  assert.equal(await h.clickV(), null);
+  await h.answer(page1()); // the poll in flight answers the same state
+  assert.equal(await h.clickV(), 'p1');
+});
+
+test('a click on a message of our own carries an empty v', async () => {
+  const h = await live();
+  await h.answer(page1());
+  h.onPost = () => ({ result: 'failed', reason: 'busy mic' });
+  await press(h.buddy);
+  assert.deepEqual(h.drawn.at(-1), ['Buddy', "Couldn't start: busy mic"]);
+  assert.equal(await h.clickV(), '');
+});
+
+test('a reply that reads like a page is not drawn like one, and a next-page line never starts a turn', async () => {
+  const text = '1/2 - click for more\none';
+  assert.notDeepEqual(screen({ state: 'reply', text, v: 'pab' }), screen({ state: 'reply', text, v: 'ab' }));
+  const h = await live();
+  await h.answer(st('pab', 'reply', text));
+  await h.answer(st('ab', 'reply', text)); // the same words as a short reply of their own
+  assert.deepEqual(h.drawn.map(([s]) => s), ['Buddy: click for next page', 'Buddy']);
+  assert.equal(await h.clickV(), 'ab');
+  const release = h.hold();
+  await h.answer(st('pab', 'reply', text));
+  assert.equal(await h.clickV(), null); // the line may be up while the body is still being written
+  await release();
+  assert.equal(await h.clickV(), 'pab');
 });
