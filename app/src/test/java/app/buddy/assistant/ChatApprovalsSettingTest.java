@@ -186,10 +186,11 @@ public class ChatApprovalsSettingTest {
     @Test
     public void everyDescriptionOfBypassSaysWhatTheAgentsDo() throws Exception {
         List<String> cards = new ArrayList<>();
-        edit(row(new AtomicReference<>("ask"), new AtomicInteger(), "Trip", null), "bypass", card -> {
+        String done = edit(row(new AtomicReference<>("ask"), new AtomicInteger(), "Trip", null), "bypass", card -> {
             cards.add(card);
             return YES;
         });
+        assertTrue(done, done.endsWith("Buddy's cards change from the chat's next step, the agents' own permission checks from its next run."));
         String guide = source("assets/linux/GUIDE.md");
         int from = guide.indexOf("- **Bypass** (nlachica fork)");
         assertTrue(from > 0);

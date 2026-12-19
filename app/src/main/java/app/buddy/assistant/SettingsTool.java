@@ -1312,7 +1312,8 @@ final class SettingsTool {
         return new Scalar("chat/" + chat + "/approvals", () -> {
             String s = get.get();
             return s == null ? null : approvalsChoice(s);
-        }, v -> set.accept(v.equals("ask") ? "" : v), " It applies from the chat's next step.", "ask", "routine", "strict", "bypass") {
+        }, v -> set.accept(v.equals("ask") ? "" : v),
+                " Buddy's cards change from the chat's next step, the agents' own permission checks from its next run.", "ask", "routine", "strict", "bypass") {
             @Override
             String allowed() {
                 return "ask (Ask), routine (Routine allowed), strict (Always ask), bypass (Bypass)";
