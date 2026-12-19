@@ -23,3 +23,13 @@ switch and next-run wording are unchanged.
 
 Checked: the three texts still hold every word `everyDescriptionOfBypassSaysWhatTheAgentsDo` asks for (script check).
 The JUnit test itself and the helper tests were not rerun for this wording change; CI runs both.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] Q1 remains open for the orchestrator - `brief.md:25` still says every Bypass session. `linux/buddy-run:538` and `linux/test/run.sh:788-793` deliberately exclude chats with Linux tools off and phone-only rule runs. The Coder's reason for keeping the gate is sound. Removing it would expand shell and file access. The round 1 response leaves the scope decision open, and `decisions.md:97-103` records option A as an assumption. -> Record Nicholas's answer in the brief. Option A needs no code change. If he chooses otherwise, align the gate, T4/T6 and the descriptions with that choice.
+
+F3 [minor] A successful settings change gives conflicting timing - `app/src/main/java/app/buddy/assistant/SettingsTool.java:1315,1357,2057` appends “It applies from the chat's next step.” immediately after “From the chat's next run.” A live agent keeps its launch mode, so the result can mislead the caller about when permissions change. -> Clarify the success note to say Buddy's cards change on the next step and agent permissions change on the next run. Check the returned text in `ChatApprovalsSettingTest` as well as the card.
+
+Round 1 F2 is fixed in `f5c3c457` across the sheet, card and guide. Reviewed `main...HEAD` and isolated 053 against `origin/main` at `e93565be` because local main predates 048–051. All 235 helper cases passed under JDK 17. The local JUnit harness passed 25 of 26 tests, including all three new ones. The same accessibility test failed on the pre-feature build due to missing Android native `Log.isLoggable`. Full Gradle and real-agent P1/P2 checks remain for verification.
+
+VERDICT: REVISE
