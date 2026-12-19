@@ -126,3 +126,15 @@ second turn with one Send, then a competing button).
 Checked: whole app compiles with `javac` on the phone; 655 of 657 JUnit tests pass. The 2 failures are the same
 `UnsatisfiedLinkError`s on Android native methods as in rounds 1 and 2 (`BypassTest`, `SettingsCoverageTest`).
 All 30 glasses plugin tests pass. Not run: the Android CI build (CI-only) and anything on the real Claude app.
+
+## Round 4 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] A smaller view can still turn a partial answer into a complete one - `CoreApp.java:502-510,529-552` protects only a shorter prefix. In the fake I kept the question visible, showed “At nine.” / “A second point.” / “The end.”, then left only “The end.” before settling. The result was “The end.” with `cut=false`. When the only answer row disappeared instead, the driver kept polling past 50 s with “At nine.” saved. The 60 s timer substitutes a new timeout result (`CoreMode.java:335-341`), losing those words. Both miss `decisions.md:154`. -> Keep the longest confirmed answer when a later view shows only part of it. Return the saved words with `cut=true` if the final view cannot account for them or the read deadline expires with no rows left. Extend `CoreAppTest.java:617-632` with suffix-only and empty views, keeping the question on screen.
+
+F2 [major] Quoting the typing indicator disables subsequent turns - `CoreApp.java:118-120,328,510,545` treats a substring anywhere in the thread as live activity. With “It says Claude is typing when busy” from `CoreAppTest.java:634-647`, the fake took 50.2 s and flagged the reply as cut, as previously documented. The untested consequence is that both follow-ups immediately returned `still-answering` without any action, forcing Core mode off. Restarting on the same visible text still blocks sending. -> Match the standalone status text or description, allowing its trailing dots, and use the same rule when filtering reply lines. Test a follow-up on that unchanged thread and keep a test that a genuine typing indicator blocks sending.
+
+F3 [minor] An exact quotation can move the message boundary - `CoreApp.java:162-178,502,532` picks the last text match again on every look. With the fake answer “You asked:” / the exact sent text / “Yes.”, only “Yes.” came back with `cut=false`. This requires Core to repeat the full question including the appended “Keep it short.” on its own line. -> Keep the already confirmed question as the boundary while it remains visible. If a later match makes that ambiguous, flag the answer as cut. Add the quoted-question case to the fake.
+
+Both round 3 fixes passed review. GitHub reports [run 50550764377](https://github.com/nlachica/buddy-android/actions/runs/50550764377) succeeded on attempt 1 at `8495fd8f`, including helper-tests and apk. The supplied red status is no longer a blocker. I reviewed `main...HEAD`, recompiled the round 3 changes and focused tests against the existing local JVM build, and ran all 82 focused JVM tests and 30 glasses plugin tests successfully. The additional probes used synthetic data. The real Claude UI, locked-phone behavior, latency and glasses playback remain unverified.
+
+VERDICT: REVISE
