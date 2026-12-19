@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.BooleanSupplier;
+import java.util.function.UnaryOperator;
 import org.json.JSONObject;
 
 /**
@@ -18,6 +19,7 @@ import org.json.JSONObject;
  * McpServer's loopback port and draws it; a click on the glasses posts /glasses/event, which starts a voice turn as
  * "hey buddy" does. Local only (McpServer routes it before anything remote), off unless the setting is on, and a token
  * the plugin gets by a pairing card on the phone. The token lives in memory only, as long as the listener: see forget().
+ * 051: the replies shown are the Glasses chat's (Prefs.glassesChat) and no other chat's, whole turns, typed or spoken.
  *
  * The decisions are plain Java, so GlassesTest runs them: {@link #handle} on a {@link Phone}, {@link #view} on a
  * {@link Look}, {@link #tap} on a {@link Talk}. {@link Real} is the Android side.
@@ -50,7 +52,10 @@ final class Glasses {
         boolean listening, running, incognito, cardHidden;
         /** The waiting card's text (from any chat), or null. */
         String card;
-        /** The shown chat's last reply (already plain text), and when its run ended. */
+        /**
+         * The Glasses chat's answer (made plain unless incognito; "" when it can't be drawn) and when its
+         * {@link #REPLY_MS} began. running is that chat's Thinking.
+         */
         String reply = "";
         long replyAt;
         /** 051: the reply's page on the glasses, when it was turned to (0: never), and which answer it is. */
@@ -164,6 +169,82 @@ final class Glasses {
     static boolean isPairCard(String text) {
         String mine = cardText;
         return mine != null && text != null && text.contains(mine);
+    }
+
+    // ---------------------------------------------------------------- which answer (051)
+
+    /** A turn whose result is in (a background job keeps its process alive) shows its reply, not Thinking. */
+    static boolean thinking(Sessions.Session s) {
+        return s.running && !s.turnOver;
+    }
+
+    private static boolean answers(Sessions.Msg m) {
+        return GlassesLink.forGlasses(m) && !m.text.trim().isEmpty();
+    }
+
+    /** The answer messages of the current turn: those after the last USER message. */
+    private static List<Sessions.Msg> turnAnswers(List<Sessions.Msg> messages) {
+        int from = messages.size();
+        while (from > 0 && messages.get(from - 1).kind != Bubble.Kind.USER) from--;
+        List<Sessions.Msg> out = new ArrayList<>();
+        for (Sessions.Msg m : messages.subList(from, messages.size())) if (answers(m)) out.add(m);
+        return out;
+    }
+
+    /** The whole reply: every answer message of the turn, a blank line between them. */
+    static String answer(List<Sessions.Msg> messages) {
+        StringBuilder b = new StringBuilder();
+        for (Sessions.Msg m : turnAnswers(messages)) b.append(b.length() == 0 ? "" : "\n\n").append(m.text);
+        return b.toString();
+    }
+
+    /** A chat got a message: what {@link #shown} becomes. Only the Glasses chat's count. */
+    static Shown heard(Shown s, String glassesChat, Sessions.Session ses, Sessions.Msg msg, long now) {
+        if (glassesChat == null || !glassesChat.equals(ses.id)) return s;
+        if (msg.kind == Bubble.Kind.USER) return null; // a new question: the old pages are gone
+        return answers(msg) ? new Shown(msg, now, thinking(ses)) : s;
+    }
+
+    /**
+     * The reply's clock: it runs only while the reply can be seen, so not while its chat thinks (ses: the Glasses chat)
+     * and not while a card from any chat is drawn in its place. A card never brings an expired reply back.
+     */
+    static void settle(Shown s, Sessions.Session ses, boolean card, long now) {
+        if (s == null || ses == null) return;
+        if (s.pending) {
+            if (thinking(ses) || card) return;
+            s.at = now;
+            s.pending = false;
+        } else if (card) {
+            if (s.coveredAt == 0 && now < Math.max(s.at, s.turnedAt) + REPLY_MS) s.coveredAt = now;
+        } else if (s.coveredAt != 0) { // back on the same page, with the time it had left
+            long covered = now - s.coveredAt;
+            s.at += covered;
+            if (s.turnedAt != 0) s.turnedAt += covered;
+            s.coveredAt = 0;
+        }
+    }
+
+    /** The Glasses chat into the look (which has its card already). plain: the markdown made plain, Android code. */
+    static void fill(Look l, Sessions.Session ses, Shown s, UnaryOperator<String> plain, long now) {
+        if (ses == null) return;
+        l.running = thinking(ses);
+        l.incognito = ses.incognito;
+        List<Sessions.Msg> turn = turnAnswers(ses.messages);
+        // only the answer heard live: nothing from history, nor one a newer message has replaced
+        if (s == null || turn.isEmpty() || s.key != turn.get(turn.size() - 1)) return;
+        l.replyAt = s.at;
+        l.page = s.page;
+        l.turnedAt = s.turnedAt;
+        l.key = s.key;
+        if (l.incognito) {
+            l.reply = answer(ses.messages); // view never sends it
+            return;
+        }
+        if (s.plain == null && !l.running && l.card == null && now < Math.max(s.at, s.turnedAt) + REPLY_MS) {
+            s.plain = plain.apply(answer(ses.messages));
+        }
+        if (s.plain != null) l.reply = s.plain;
     }
 
     // ---------------------------------------------------------------- what is shown
@@ -536,11 +617,13 @@ final class Glasses {
                     ChatHub.get(c).addListener(new ChatHub.Listener() {
                         @Override
                         public void onChatsChanged() {
+                            settle(); // a turn ended, or a card opened or closed
                             changed();
                         }
 
                         @Override
                         public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
+                            shown = heard(shown, Prefs.glassesChat(c), ses, msg, System.currentTimeMillis());
                             changed();
                         }
                     });
@@ -553,17 +636,23 @@ final class Glasses {
                     l.card = b.pendingConfirmText();
                     l.cardHidden = l.card != null && WebDevices.hidden(b);
                 }
-                Sessions.Session s = ChatHub.get(c).sessions.current;
-                if (s != null) {
-                    l.running = s.running;
-                    l.incognito = s.incognito;
-                    l.reply = s.lastReply.isEmpty() ? "" : Ui.linkText(s.lastReply);
-                    l.replyAt = s.updated;
-                }
+                settle(); // for a change that reached no listener
+                fill(l, glassesSession(), shown, Ui::linkText, System.currentTimeMillis());
                 l.note = note;
                 l.noteAt = noteAt;
                 return l;
             });
+        }
+
+        private Sessions.Session glassesSession() {
+            return ChatHub.get(c).sessions.find(Prefs.glassesChat(c));
+        }
+
+        /** {@link Glasses#settle} on the phone: the Glasses chat and whether the bubble has a card. Main thread. */
+        private void settle() {
+            BuddyService svc = BuddyService.get();
+            Bubble b = svc == null ? null : svc.bubble();
+            Glasses.settle(shown, glassesSession(), b != null && b.pendingConfirmText() != null, System.currentTimeMillis());
         }
 
         @Override

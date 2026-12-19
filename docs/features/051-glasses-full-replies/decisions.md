@@ -146,3 +146,9 @@
   with a double click is unverified, and if they do every page turn would open the microphone; the unattended run
   can't check it. If Nicholas wants talk on every single click, double click is a follow-up after one device check.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-18 - How `pages()` lays out text (settles Design 4's "unchanged")
+- Options: a one-page reply keeps its raw text; it is laid out like the pages (blank lines dropped, words joined by one space).
+- Choice: laid out. A whole turn is joined by blank lines, which would take rows that the five-row count doesn't see.
+  A word that doesn't fit in the row starts a new one, also a word longer than a row; it is cut only at a page end.
+- By: Coder (claude-sonnet-5-5)

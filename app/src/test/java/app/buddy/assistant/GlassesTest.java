@@ -682,4 +682,237 @@ public class GlassesTest {
         assertEquals(1, ph.talk.started);
         assertEquals(0, Glasses.shown.page);
     }
+
+    // ---------------------------------------------------------------- 051: the Glasses chat, the whole turn, the clock
+
+    private static final long T = 1_000_000;
+
+    private static Sessions.Session chat(String id) {
+        return new Sessions.Session(id, "claude");
+    }
+
+    private static Sessions.Msg msg(Bubble.Kind kind, String text) {
+        return new Sessions.Msg(kind, text);
+    }
+
+    /** The message arrives in the chat and the listener hears it, "g" being the Glasses chat. */
+    private static Sessions.Msg say(Sessions.Session s, Bubble.Kind kind, String text, long at) {
+        Sessions.Msg m = msg(kind, text);
+        s.messages.add(m);
+        Glasses.shown = Glasses.heard(Glasses.shown, "g", s, m, at);
+        return m;
+    }
+
+    /** The look of the Glasses chat, as Real builds it. */
+    private static Glasses.Look seen(Sessions.Session s, String card, long now) {
+        Glasses.Look l = new Glasses.Look();
+        l.card = card;
+        Glasses.fill(l, s, Glasses.shown, x -> x, now);
+        return l;
+    }
+
+    private static Glasses.View draw(Sessions.Session s, long now) {
+        return Glasses.view(seen(s, null, now), true, now);
+    }
+
+    @Test
+    public void onlyTheGlassesChatIsShown() {
+        Sessions.Session other = chat("o");
+        other.running = true;
+        Sessions.Msg m = msg(Bubble.Kind.BUDDY, "Elsewhere");
+        other.messages.add(m);
+        assertNull(Glasses.heard(null, null, other, m, T)); // no Glasses chat was ever made
+        assertNull(Glasses.heard(null, "deleted", other, m, T));
+        assertNull(Glasses.heard(null, "g", other, m, T));
+        assertEquals("idle", draw(null, T).state); // find() gave no chat
+    }
+
+    @Test
+    public void theReplyIsTheWholeTurnTypedOrSpoken() {
+        Sessions.Session s = chat("g");
+        say(s, Bubble.Kind.USER, "question", T);
+        say(s, Bubble.Kind.BUDDY, "a", T);
+        say(s, Bubble.Kind.STEP, "tapped", T);
+        say(s, Bubble.Kind.BUDDY, "b", T);
+        say(s, Bubble.Kind.ERROR, "e", T);
+        Sessions.Msg direct = msg(Bubble.Kind.BUDDY, "a member's");
+        direct.direct = true;
+        s.messages.add(direct);
+        Glasses.shown = Glasses.heard(Glasses.shown, "g", s, direct, T);
+        say(s, Bubble.Kind.NOTE, "agent switched", T);
+        assertEquals("a\n\nb\n\ne", Glasses.answer(s.messages));
+        assertEquals("a\nb\ne", draw(s, T).text);
+        assertEquals("a\n\nb\n\ne", Glasses.view(seen(s, null, T), T).text);
+        say(s, Bubble.Kind.USER, "another", T);
+        assertEquals("", Glasses.answer(s.messages));
+        assertEquals("idle", draw(s, T).state);
+    }
+
+    @Test
+    public void thinkingUntilTheResultIsIn() {
+        Sessions.Session s = chat("g");
+        s.running = true;
+        say(s, Bubble.Kind.USER, "question", T);
+        say(s, Bubble.Kind.BUDDY, "answer", T);
+        assertEquals("thinking", draw(s, T).state);
+        s.turnOver = true; // a background job keeps the process alive
+        Glasses.settle(Glasses.shown, s, false, T);
+        assertEquals("answer", draw(s, T).text);
+        s.turnOver = false;
+        say(s, Bubble.Kind.USER, "more", T);
+        assertEquals("thinking", draw(s, T).state);
+        assertEquals("", draw(s, T).text);
+    }
+
+    @Test
+    public void theSameAnswerAgainStartsAtPageOneAndHistoryNeverShows() {
+        Sessions.Session s = chat("g");
+        say(s, Bubble.Kind.USER, "count", T);
+        say(s, Bubble.Kind.BUDDY, lines(12), T);
+        Glasses.shown.page = 2;
+        say(s, Bubble.Kind.USER, "count", T);
+        say(s, Bubble.Kind.BUDDY, lines(12), T);
+        assertEquals(0, Glasses.shown.page);
+        assertTrue(draw(s, T).text.startsWith("1/3 - click for more\n"));
+        say(s, Bubble.Kind.NOTE, "agent switched", T + 120_000);
+        assertEquals("idle", draw(s, T + 120_000).state);
+        Glasses.shown = null; // Buddy restarted: the answer is in the chat, but was not heard
+        assertEquals("idle", draw(s, T).state);
+    }
+
+    @Test
+    public void theSixtySecondsBeginWhenTheTurnEnds() {
+        for (boolean backgroundJob : new boolean[]{true, false}) {
+            Glasses.shown = null;
+            Sessions.Session s = chat("g");
+            s.running = true;
+            say(s, Bubble.Kind.USER, "question", T);
+            say(s, Bubble.Kind.BUDDY, "a", T);
+            say(s, Bubble.Kind.STEP, "a long step", T + 1000);
+            Glasses.settle(Glasses.shown, s, false, T + 30_000);
+            assertEquals("thinking", draw(s, T + 30_000).state);
+            assertTrue(Glasses.shown.pending);
+            s.turnOver = backgroundJob;
+            s.running = backgroundJob;
+            Glasses.settle(Glasses.shown, s, false, T + 91_000);
+            Glasses.View v = draw(s, T + 91_000);
+            assertEquals("reply", v.state);
+            assertEquals(60_000, v.expiresIn);
+            Glasses.settle(Glasses.shown, s, false, T + 121_000);
+            say(s, Bubble.Kind.NOTE, "note", T + 121_000);
+            assertEquals(30_000, draw(s, T + 121_000).expiresIn);
+            assertEquals("idle", draw(s, T + 152_000).state);
+        }
+        Sessions.Session s = chat("g");
+        say(s, Bubble.Kind.BUDDY, "late", T);
+        assertFalse(Glasses.shown.pending);
+    }
+
+    @Test
+    public void aTurnThatEndsBehindACardBeginsWhenTheCardGoes() {
+        Sessions.Session s = chat("g");
+        s.running = true;
+        say(s, Bubble.Kind.USER, "count", T);
+        say(s, Bubble.Kind.BUDDY, lines(12), T);
+        Glasses.settle(Glasses.shown, s, true, T + 5_000);
+        s.running = false;
+        Glasses.settle(Glasses.shown, s, true, T + 10_000);
+        assertTrue(Glasses.shown.pending);
+        assertEquals("waiting", Glasses.view(seen(s, "Send?", T + 10_000), true, T + 10_000).state);
+        Glasses.settle(Glasses.shown, s, false, T + 100_000);
+        Glasses.View v = draw(s, T + 100_000);
+        assertEquals("reply", v.state);
+        assertTrue(v.text.startsWith("1/3 - click for more\n"));
+        assertEquals(60_000, v.expiresIn);
+        assertEquals("idle", draw(s, T + 160_000).state);
+    }
+
+    @Test
+    public void aCardOverALiveReplyStopsItsClock() {
+        Sessions.Session s = chat("g");
+        say(s, Bubble.Kind.BUDDY, lines(12), T);
+        Glasses.shown.page = 1;
+        Glasses.shown.turnedAt = T + 10_000;
+        Glasses.settle(Glasses.shown, s, true, T + 20_000);
+        Glasses.settle(Glasses.shown, s, true, T + 60_000);
+        Glasses.settle(Glasses.shown, s, false, T + 110_000);
+        Glasses.settle(Glasses.shown, s, false, T + 110_000);
+        Glasses.View v = draw(s, T + 110_000);
+        assertTrue(v.text.startsWith("2/3 - click for more\n"));
+        assertEquals(50_000, v.expiresIn);
+    }
+
+    @Test
+    public void aCardNeverBringsAnExpiredReplyBack() {
+        Sessions.Session s = chat("g");
+        say(s, Bubble.Kind.BUDDY, "old", T);
+        Glasses.settle(Glasses.shown, s, true, T + 70_000);
+        Glasses.settle(Glasses.shown, s, false, T + 160_000);
+        assertEquals(0, Glasses.shown.coveredAt);
+        assertEquals("idle", draw(s, T + 160_000).state);
+    }
+
+    @Test
+    public void aPollHeldOnACardAnswersTheFirstPageOnceItIsGone() throws Exception {
+        FakePhone ph = new FakePhone();
+        String token = pairUp(ph);
+        long now = System.currentTimeMillis();
+        Sessions.Session s = chat("g");
+        say(s, Bubble.Kind.BUDDY, lines(12), now);
+        Glasses.settle(Glasses.shown, s, true, now);
+        ph.look = seen(s, "Send?", now);
+        Glasses.pollMs = 10_000;
+        String v = state(ph, token, "v=&pages=1").getString("v");
+        AtomicReference<Glasses.Reply> out = new AtomicReference<>();
+        Thread t = poll(ph, token, v + "&pages=1", out);
+        Thread.sleep(400);
+        assertNull(out.get());
+        Glasses.settle(Glasses.shown, s, false, System.currentTimeMillis());
+        ph.look = seen(s, null, System.currentTimeMillis());
+        Glasses.changed();
+        t.join(5000);
+        assertTrue(new JSONObject(out.get().body).getString("text").startsWith("1/3 - click for more\n"));
+    }
+
+    @Test
+    public void anIncognitoGlassesChatShowsNoWords() throws Exception {
+        FakePhone ph = new FakePhone();
+        String token = pairUp(ph);
+        long now = System.currentTimeMillis();
+        Sessions.Session s = chat("g");
+        s.incognito = true;
+        say(s, Bubble.Kind.BUDDY, times("secret ", 300), now);
+        ph.look = seen(s, null, now);
+        JSONObject o = state(ph, token, "v=&pages=1");
+        assertEquals("The reply is on the phone", o.getString("text"));
+        assertEquals("listening", clickOn(ph, token, o.getString("v")));
+    }
+
+    @Test
+    public void anAnswerIsMadePlainOnceAndOnlyWhenDrawn() {
+        List<String> converted = new ArrayList<>();
+        Sessions.Session s = chat("g");
+        say(s, Bubble.Kind.BUDDY, "**bold**", T);
+        java.util.function.UnaryOperator<String> plain = x -> {
+            converted.add(x);
+            return "bold";
+        };
+        s.incognito = true;
+        Glasses.fill(new Glasses.Look(), s, Glasses.shown, plain, T);
+        s.incognito = false;
+        s.running = true;
+        Glasses.fill(new Glasses.Look(), s, Glasses.shown, plain, T);
+        s.running = false;
+        Glasses.Look covered = new Glasses.Look();
+        covered.card = "Send?";
+        Glasses.fill(covered, s, Glasses.shown, plain, T);
+        Glasses.fill(new Glasses.Look(), s, Glasses.shown, plain, T + 60_000);
+        assertTrue(converted.isEmpty());
+        for (int i = 0; i < 3; i++) {
+            Glasses.Look l = new Glasses.Look();
+            Glasses.fill(l, s, Glasses.shown, plain, T);
+            assertEquals("bold", l.reply);
+        }
+        assertEquals(Arrays.asList("**bold**"), converted);
+    }
 }
