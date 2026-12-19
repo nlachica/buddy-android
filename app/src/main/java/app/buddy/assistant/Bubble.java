@@ -3079,6 +3079,7 @@ final class Bubble implements ChatHub.Listener {
         // 039: the glasses' pairing card is answered by hand: read out and then listened for, a caller without a token
         // could open the microphone, and a "yes" in the room could pair it
         if (Glasses.isPairCard(card.text)) return;
+        if (card.voice && GlassesLink.says(card.chat)) return; // 052: the Hi Memo turn reads it
         if (!Prefs.speakReplies(svc) || CodexLive.on()) return;
         if (Voice.listening()) { // Not over the user's dictation; read once it's done
             final ConfirmCallback waiting = card.cb;
@@ -3094,7 +3095,8 @@ final class Bubble implements ChatHub.Listener {
         }
         String said = card.options == null ? svc.getString(R.string.voice_card_approval, card.text)
                 : svc.getString(R.string.voice_card_question, card.text, android.text.TextUtils.join(", ", card.options));
-        final boolean answer = Prefs.voiceCards(svc);
+        // 052: not listened for during a Hi Memo run: the glasses' microphone could hear a "yes" there
+        final boolean answer = Prefs.voiceCards(svc) && !GlassesLink.runs(card.chat);
         if (answer && card.options == null) said += " " + svc.getString(R.string.voice_card_hint);
         Voice.speak(svc, said);
         if (!answer) return;
@@ -3116,7 +3118,7 @@ final class Bubble implements ChatHub.Listener {
 
     private void listenForCard(final Card card, final int tries) {
         final ConfirmCallback cb = card.cb;
-        if (pendingConfirm != cb || Triggers.locked(svc) || changing) return;
+        if (pendingConfirm != cb || Triggers.locked(svc) || changing || GlassesLink.runs(card.chat)) return;
         if (Voice.listening()) { // Starting to listen would cancel the user's dictation
             root.postDelayed(() -> listenForCard(card, tries), 500);
             return;
@@ -3129,7 +3131,9 @@ final class Bubble implements ChatHub.Listener {
             @Override
             public void onFinal(String text) {
                 // cut off (the panel closed, the chat left) and half heard: no answer, the card waits for one by hand
-                if (Voice.takeInterrupted() || pendingConfirm != cb || Triggers.locked(svc)) return;
+                // (052: a Hi Memo note may have come since the microphone opened)
+                if (Voice.takeInterrupted() || pendingConfirm != cb || Triggers.locked(svc)
+                        || GlassesLink.runs(card.chat)) return;
                 String heard = " " + text.toLowerCase(Ui.locale(svc)).replaceAll("[\\p{Punct}¿¡。、，！？]+", " ").replaceAll("\\s+", " ").trim() + " ";
                 if (card.options != null) { // an option by its words, or what was said as the user's own answer
                     for (String o : card.options) {

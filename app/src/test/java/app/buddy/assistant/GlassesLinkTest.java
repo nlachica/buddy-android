@@ -545,4 +545,39 @@ public class GlassesLinkTest {
         String body = tools.substring(ask, tools.indexOf("case \"", ask + 10));
         assertTrue(body.contains("svc.askTool("));
     }
+
+    /**
+     * A first-use (Trust) prompt waits in a Hi Memo turn and an option is spoken: it is not a voice question, so
+     * neither the next Hi Memo utterance nor a Live call answers it, and both send the user to the phone.
+     */
+    @Test public void aSpokenOptionNeverAnswersAPermissionPrompt() throws IOException {
+        List<String> options = Arrays.asList("Hard", "Trust"); // "second" is Trust
+        assertEquals(1, GlassesLink.choice(options, "second"));
+        GlassesLink.mark("memo", true);
+        try {
+            Object voiceCard = null; // only askTool's cards are one: see onlyTheAskToolRaisesAVoiceQuestion
+            // Hi Memo: nothing is answered, and the turn says "needs your OK on the phone"
+            assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(null, voiceCard, options, "second"));
+            assertEquals(GlassesLink.Phrase.CARD, GlassesLink.phrase(1000, false, true, false, false));
+            // Live, also once the reply has ended
+            assertTrue(GlassesLink.phoneOnly("memo", voiceCard));
+            GlassesLink.mark("memo", false);
+            assertTrue(GlassesLink.phoneOnly("memo", voiceCard));
+            assertFalse(GlassesLink.phoneOnly("memo", new Object())); // the agent's own question
+            assertFalse(GlassesLink.phoneOnly("other", voiceCard)); // a chat without a Hi Memo run: as before
+        } finally {
+            GlassesLink.mark("memo", null);
+        }
+        // and CodexLive asks before it could pick, type or approve
+        String live = source("CodexLive.java");
+        String card = live.substring(live.indexOf("private static boolean answerCard("));
+        int guard = card.indexOf("if (GlassesLink.phoneOnly(s.id, b.voiceCard())) {");
+        assertTrue(guard > 0);
+        String refusal = card.substring(guard, card.indexOf("}", guard));
+        assertTrue(refusal.contains("on the phone's screen") && refusal.contains("return true;"));
+        for (String answers : new String[]{"if (options != null)", "b.pickFromApp(", "b.changeFromApp(",
+                "b.answerFromApp("}) {
+            assertTrue(answers, card.indexOf(answers) > guard);
+        }
+    }
 }
