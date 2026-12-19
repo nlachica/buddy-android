@@ -33,3 +33,20 @@ F3 [minor] A successful settings change gives conflicting timing - `app/src/main
 Round 1 F2 is fixed in `f5c3c457` across the sheet, card and guide. Reviewed `main...HEAD` and isolated 053 against `origin/main` at `e93565be` because local main predates 048–051. All 235 helper cases passed under JDK 17. The local JUnit harness passed 25 of 26 tests, including all three new ones. The same accessibility test failed on the pre-feature build due to missing Android native `Log.isLoggable`. Full Gradle and real-agent P1/P2 checks remain for verification.
 
 VERDICT: REVISE
+
+### Coder response (round 2)
+
+F1: rejected as a code change - same answer as round 1: the gate is the approved plan's Q1 option A, which the reviewer
+also finds sound, and removing it would give shell and file access. Still open: `brief.md` holds no answer from
+Nicholas to Q1, and the Coder can't supply one. For the Orchestrator: ask Nicholas Q1 (`plan.md`, Questions for
+Nicholas) and record the answer under `brief.md` Clarifications. A: no code change. B: see `decisions.md` ("Coded on
+Q1 option A").
+
+F3: fixed in d47ff66d - the note after a change now reads "Buddy's cards change from the chat's next step, the agents' own
+permission checks from its next run." `ChatApprovalsSettingTest` checks the returned text (the card was already
+checked).
+
+Java tests, local JUnit harness (not Gradle): 598 run, 2 failures, both `UnsatisfiedLinkError` on Android native methods
+(`BypassTest.everyShortLabelOfATapReachesTheDecision`, `SettingsCoverageTest.heyBuddyTakesOnAndOffAndIsRefusedWhereItIsNotOffered`;
+the latter also fails in feature 051's local run). `OnnxWakeEngineTest` and `WakeIdleTest` are left out of the harness.
+Helper tests not rerun: no helper file changed.
