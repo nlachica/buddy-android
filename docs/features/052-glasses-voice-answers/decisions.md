@@ -73,3 +73,9 @@
 
 ## 2026-12-19 orchestrator: plan loop ended at round 3 (REVISE, one blocker)
 Round 3 F1 is binding for the coder: the phone-only guard (confirm/approval/app-trust and first-use permission choices can never be answered by voice) must run **before** the options branch in CodexLive ask/answer handling, so a spoken "second" can never select Trust or any permission option. Add a test: a pending app-trust/first-use permission prompt in a Hi Memo turn plus a spoken option answer leaves the prompt unanswered and tells him to use the phone. Everything else in plan.md stands.
+
+## 2026-12-19 - One Live guard, before the options branch (round 3 F1, as the orchestrator bound it)
+- Options: keep the plan's check in the approval branch and add another for permission prompts; one pure `GlassesLink.phoneOnly(chat, voiceCard)` (a Hi Memo run and not a voice question) before both branches.
+- Choice: the one guard. It replaces the approval-branch check, and also covers Buddy's own questions, screen steps and questions raised after the glasses reply ended. Chats without a Hi Memo run are as before.
+- Test: `Bubble` and `CodexLive.answerCard` need Android, so `aSpokenOptionNeverAnswersAPermissionPrompt` checks the pure decisions and reads the source for the guard's place before the options branch. Behaviour on the device: P10 also says "second" to a first-use prompt and expects the card and the app setting unchanged.
+- By: Coder claude-sonnet-5-5
