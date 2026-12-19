@@ -623,4 +623,36 @@ public class GlassesLinkTest {
         int live = take.indexOf("mark(ses.id, true)");
         assertTrue(live > 0 && live < take.indexOf("b.changeFromApp(") && live < take.indexOf("b.pickFromApp("));
     }
+
+    /** Incognito switched on, before a question or after it was read: the turn lets go, the approval guard stays. */
+    @Test public void incognitoEndsTheGlassesPartOfARun() throws IOException {
+        List<String> options = Arrays.asList("Yes", "No");
+        Object card = new Object();
+        GlassesLink.mark("private", true);
+        try {
+            assertEquals(GlassesLink.UNCLEAR, GlassesLink.answer(card, card, options, "yes or no")); // control: normal
+            GlassesLink.mark("private", false);
+            assertFalse(GlassesLink.says("private")); // a later question isn't a voice question
+            assertTrue(GlassesLink.phoneOnly(false, "private", null));
+            for (String words : new String[]{"yes", "yes or no"}) { // the question it read is forgotten
+                assertEquals(GlassesLink.NOT_ASKED, GlassesLink.answer(null, card, options, words));
+            }
+        } finally {
+            GlassesLink.mark("private", null);
+        }
+        String link = source("GlassesLink.java");
+        String changed = link.substring(link.indexOf("public void onChatsChanged() {"));
+        changed = changed.substring(changed.indexOf("if (!done && chat.incognito) {"), changed.indexOf("main.post("));
+        for (String step : new String[]{"asked = null;", "handed = true;", "reply.end();", "mark(chat.id, false);",
+                "main.removeCallbacks(this);"}) {
+            assertTrue(step, changed.contains(step));
+        }
+        assertTrue(link.contains("if (handed || !forGlasses(msg)) return;")); // handed: nothing more is forwarded
+        assertTrue(link.contains("exists && !chat.incognito && notifyPhone("));
+    }
+
+    /** foo_bar and foobar clean up to the same word: the pane gets the labels as written. */
+    @Test public void theTextPaneKeepsTheLabelsAsWritten() throws IOException {
+        assertTrue(source("GlassesLink.java").contains("String words = app.getString(R.string.voice_card_question,"));
+    }
 }

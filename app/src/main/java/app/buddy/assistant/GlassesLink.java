@@ -780,8 +780,9 @@ final class GlassesLink {
                 }
                 if (due == Phrase.QUESTION) {
                     Log.i("BuddyGlasses", "question");
-                    String words = Voice.spoken(app, app.getString(R.string.voice_card_question, b.pendingConfirmText(),
-                            android.text.TextUtils.join(", ", b.pendingOptions())));
+                    // as written in the pane (two labels can clean up to the same one); speak cleans its own copy
+                    String words = app.getString(R.string.voice_card_question, b.pendingConfirmText(),
+                            android.text.TextUtils.join(", ", b.pendingOptions()));
                     reply.text(words);
                     Voice.speak(app, words, true);
                     asked = q;
@@ -803,6 +804,17 @@ final class GlassesLink {
             }
 
             @Override public void onChatsChanged() {
+                // 052: Incognito switched on: nothing more of this chat for the glasses, and no answer from them.
+                // The run stays marked, so its approvals stay on the phone.
+                if (!done && chat.incognito) {
+                    asked = null;
+                    if (!handed) {
+                        handed = true;
+                        reply.end();
+                        mark(chat.id, false);
+                        main.removeCallbacks(this);
+                    }
+                }
                 // ChatHub may already have posted a follow-up for notes the agent missed.
                 if (!done && (!chat.running || outside(chat) || ChatHub.get(app).sessions.find(chat.id) == null)) {
                     main.post(() -> checkEnd(false));
@@ -819,7 +831,8 @@ final class GlassesLink {
                     reply.text(app.getString(state == End.QUEUED ? R.string.memo_queued : R.string.memo_no_reply,
                             chat.label()));
                 }
-                if (exists && notifyPhone(state, SystemClock.elapsedRealtime() - start, handed, reply.gone())) {
+                // (the glasses show notifications: none with an incognito chat's words)
+                if (exists && !chat.incognito && notifyPhone(state, SystemClock.elapsedRealtime() - start, handed, reply.gone())) {
                     KeepAwake.notifyEnded(app, chat);
                 }
                 release();
