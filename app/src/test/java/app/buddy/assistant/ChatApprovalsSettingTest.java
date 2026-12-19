@@ -4,10 +4,15 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.junit.Test;
 
 /** buddy_settings' chat/&lt;id&gt;/approvals row (feature 010). */
@@ -165,6 +170,36 @@ public class ChatApprovalsSettingTest {
         assertTrue(s, lines[2].contains("approvals strict,"));
         assertTrue(s, lines[3].contains("approvals n/a (notification rule's chat),"));
         assertFalse(s, s.contains("chat/sub"));
+    }
+
+    private static String source(String path) throws Exception {
+        return new String(Files.readAllBytes(new File("src/main/" + path).toPath()), StandardCharsets.UTF_8);
+    }
+
+    private static String string(String name) throws Exception {
+        Matcher m = Pattern.compile("<string name=\"" + name + "\">(.*?)</string>").matcher(source("res/values/strings.xml"));
+        assertTrue(name, m.find());
+        return m.group(1).replace("\\'", "'");
+    }
+
+    /** 053: the sheet, the card and the guide say that Claude Code and Codex skip their own checks too, and when. */
+    @Test
+    public void everyDescriptionOfBypassSaysWhatTheAgentsDo() throws Exception {
+        List<String> cards = new ArrayList<>();
+        edit(row(new AtomicReference<>("ask"), new AtomicInteger(), "Trip", null), "bypass", card -> {
+            cards.add(card);
+            return YES;
+        });
+        String guide = source("assets/linux/GUIDE.md");
+        int from = guide.indexOf("- **Bypass** (nlachica fork)");
+        assertTrue(from > 0);
+        String bullet = guide.substring(from, guide.indexOf('\n', from));
+        for (String text : new String[]{string("chat_approvals_bypass_sum"), cards.get(0), bullet}) {
+            for (String names : new String[]{"Claude Code", "Codex", "Linux tools", string("rules_files"), "next run"}) {
+                assertTrue(names + " in: " + text, text.contains(names));
+            }
+        }
+        assertTrue(source("java/app/buddy/assistant/ChatActivity.java").contains("R.string.chat_approvals_bypass_sum"));
     }
 
     /** 020: the decision path of BuddyService.askConfirm for a setting, with the user's card counted. */
