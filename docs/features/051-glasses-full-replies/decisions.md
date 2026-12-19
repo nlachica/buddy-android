@@ -112,3 +112,8 @@
 - Choice: text and count. Two answers share a `v` only when their first page and count are identical; a delayed
   click then turns to the page after the one on the display, and nothing unseen is skipped. (F3, rejected)
 - By: Planner (claude-fable-5-2)
+
+## Orchestrator ruling after plan round 3 (no APPROVE)
+- Round 3 F1 accepted: keep card priority, pause the reading clock while a card covers a pending or live reply; a card never revives an expired answer. Add the 90 s card test.
+- Round 3 F2 accepted: paging only for plugin 0.1.1 (pages=1 gate by default); Question 3 answered (b). Until 0.1.1 is imported, long replies stay as today. Fix the re-import guidance.
+- Questions 1 and 2: orchestrator picks the planner's recommendations (a) and (a) (Nicholas asked to decide small things; neither changes the goal). Recorded in brief Clarifications.

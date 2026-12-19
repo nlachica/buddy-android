@@ -38,3 +38,4 @@ locked, and the glasses cut that text off. Notification Style in the MemoMind ap
 
 ## Clarifications
 <!-- Nicholas's later answers, dated, appended -->
+- Orchestrator (2026-12-18): Q1 (a) a click keeps talking to the open chat; Q2 (a) single click pages; Q3 (b) paging only with plugin 0.1.1, after round-3 review F2.
