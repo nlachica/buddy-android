@@ -22,3 +22,36 @@ F8 [major] A restart can lose the reservation before it reaches disk - `Prefs.ja
 Checked the diff against main, the binding decisions, the affected call paths and GUIDE.md. All 65 tests in CoreAppTest, CoreModeTest, GlassesLinkTest and GlassesTargetTest passed using the existing local JVM build. Its changed production sources matched HEAD. The additional fake-screen probes above used synthetic data. Full Android CI, the real Claude UI, locked-phone behavior, timing and glasses playback remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+
+F1: fixed in f2b0daf3. The Core row is tapped only while the toolbar heading reads "Projects"; the thread is Core only
+when that heading reads "Core" (one rule, `CoreApp.title`: the only heading outside what scrolls, no text above it).
+Tested with a stale "Chats" view and with another title above a Core heading: nothing typed or sent.
+
+F2: fixed in f2b0daf3. A send needs the same field emptied, and an older copy of his message with something under it
+counts only with the previous last line above it. Your viewport case gives `not-sent`, with the draft kept and cleared.
+
+F3: fixed in f2b0daf3. A look joins only by the end of what was read; more than one way to join after a scroll, or a
+scroll that shows the same lines again, keeps them and marks the answer cut off. Your `A B C D E C D E C` case reads
+in full and says cut off. Left as it was: two identical lines next to each other in one look still count as one.
+
+F4: fixed in f2b0daf3. The anchored prefix is kept from the first wait on and said with the cut-off warning if it
+cannot be got back or the screen changes; a short answer settles once.
+
+F5: fixed in f478eccb. The glasses get Core's text as written (limit and warning only); `Voice.speak` cleans its copy.
+
+F6: fixed in 4fbefcd9, per `decisions.md` (orchestrator, F3): while the hold lasts, every chat is refused `open_app` or a
+link into the Claude app, any screen tool on a screen that shows it, and any preview or picture of it. No unit test
+(window lists only exist on a phone): device check H now has the second-chat steps with synthetic content.
+Not covered: phone commands, the app's notifications, a paired device viewing the real screen (`decisions.md`).
+
+F7: fixed in f478eccb. A start with a different chat id is refused while a hold remains, and the close is tried again.
+
+F8: fixed in f478eccb. The driver's thread commits the id before it opens the screen (once per hold, not per turn); a
+failed write is a `setup` failure with no driver action.
+
+Checked: whole app compiles with `javac` on the phone; 648 of 650 JUnit tests pass. The 2 failures are
+`UnsatisfiedLinkError` on Android native methods (`BypassTest`, `SettingsCoverageTest`), outside this change's files;
+`OnnxWakeEngineTest` and `WakeIdleTest` were left out, as before. Gradle build of both flavours: CI-only. Real Claude
+app, locked phone and glasses: not tried.
