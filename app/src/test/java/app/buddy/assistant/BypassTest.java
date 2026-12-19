@@ -81,6 +81,31 @@ public class BypassTest {
         for (String x : new String[]{"routine", "strict", "", null}) assertFalse(x, Bypass.skips(true, x, false));
     }
 
+    /** 053: which runs the helper is told are Bypass. */
+    @Test
+    public void theAgentIsToldOfBypassAlsoForTheChatsMembers() {
+        assertEquals("bypass", Bypass.agentArg("bypass", "", null));
+        for (String x : new String[]{"routine", "strict", ""}) assertEquals(x, "", Bypass.agentArg(x, "", null));
+        // a team member's chat follows the chat it works for, whatever it holds itself
+        for (String own : new String[]{"", "strict", "bypass"}) assertEquals(own, "bypass", Bypass.agentArg(own, "lead", "bypass"));
+        assertEquals("", Bypass.agentArg("bypass", "lead", ""));
+        assertEquals("", Bypass.agentArg("bypass", "lead", null));
+    }
+
+    /** 053: every launch of a chat's agent ends with the folder, the quick word's slot and the Bypass word, in that order. */
+    @Test
+    public void everyLaunchOfAChatsAgentPassesTheBypassWord() throws Exception {
+        String hub = new String(Files.readAllBytes(new File("src/main/java/app/buddy/assistant/ChatHub.java").toPath()),
+                StandardCharsets.UTF_8);
+        int launches = hub.split(Pattern.quote("\"ask\", ses.id, ses.backend"), -1).length - 1;
+        Matcher m = Pattern.compile("(?s)\"ask\", ses\\.id, ses\\.backend(?:(?!\"ask\", ).)*?ses\\.folder, "
+                + "(?:sendingGlasses \\? \"quick\" : )?\"\", Bypass\\.agentArg\\(ses, sessions\\)\\);").matcher(hub);
+        int told = 0;
+        while (m.find()) told++;
+        assertEquals(3, launches);
+        assertEquals(launches, told);
+    }
+
     /** A node with fixed labels, for the tap walk. */
     private static class Node extends AccessibilityNodeInfo {
         String text, desc, tip, id;

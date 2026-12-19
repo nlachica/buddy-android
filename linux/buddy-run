@@ -1,10 +1,12 @@
 #!/bin/bash
 # Run by the Buddy app inside its built-in Linux (Alpine, through proot).
 #   buddy-run <token> ask <session> <claude|codex|opencode|agy|grok|copilot|pi|vibe|muse> <dev:0|1|rule|play> <message> [model] [attachment-ids]
-#             [effort] [fresh] [lite] [folder] [quick]
+#             [effort] [fresh] [lite] [folder] [quick] [bypass]
 #     (quick: a Hi Memo question; Claude Code starts without the user's MCP servers and loads them into the running
 #      process when it asks for them)
 #     (folder: the chat's project folder, a path inside the workspace; none = the workspace itself)
+#     (bypass: the chat's approvals are Bypass; a run with a shell and files starts Claude Code and Codex without their
+#      own permission checks)
 #     (rule: a notification rule's run, working for someone else's message: no shell, files or web tools;
 #      play: the Play version, which has no Linux tools at all)
 #                                    run the agent on the message in that session, streaming events to the bubble
@@ -23,7 +25,7 @@
 #   buddy-run <token> transcript <claude|codex> <file>   last messages of a session (buddy_transcript)
 #   buddy-run <token> adopt <session> <claude|codex> <agent-session-id>  continue that session as a Buddy chat
 # Every event sent to the bubble carries "buddy_session" so the app can route it.
-HELPER_VERSION=51
+HELPER_VERSION=52
 set -u
 export PATH=$HOME/.local/bin:$HOME/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # The claude launcher sets BUN_OPTIONS with a path relative to its folder; never inherit a stale one.
@@ -518,7 +520,8 @@ case "$CMD" in
     exit 0 ;;
   ask) SID=${3:-}; BACKEND=${4:-claude}; DEV=${5:-0}; MSG=${6:-}; MODEL=${7:-}; FILES=${8:-}; EFFORT=${9:-}
     [[ "$EFFORT" =~ ^[a-z]{1,16}$ ]] || EFFORT="" # the agent's own level names, whatever they are
-    FRESH=${10:-}; LITE=0; [ "${11:-}" = lite ] && LITE=1; FOLDER=${12:-}; QUICK=0; [ "${13:-}" = quick ] && QUICK=1 ;;
+    FRESH=${10:-}; LITE=0; [ "${11:-}" = lite ] && LITE=1; FOLDER=${12:-}; QUICK=0; [ "${13:-}" = quick ] && QUICK=1
+    BYPASS=${14:-} ;;
   *) echo "usage: buddy-run <token> ask|stop|reap|delete|prune|ping|cmdprocs|cmdkill ..." >&2; exit 2 ;;
 esac
 
@@ -530,6 +533,9 @@ valid_sid "$SID" || exit 2
 RULE=0
 [ "$DEV" = rule ] && RULE=1
 [ "$DEV" = rulefiles ] && { DEV=1; RULE=1; }
+# (fork, 053) Only where the run has a shell and files anyway: in bypass mode Claude Code ignores the allow list, and
+# Codex's flag takes its read-only sandbox away.
+YOLO=0; [ "${BYPASS:-}" = bypass ] && [ "$DEV" = 1 ] && YOLO=1
 # A model of a service saved in Buddy (Settings, Agents and models) comes as @service/model. The agent is pointed at
 # the relay on Buddy, which adds the key (it never enters Linux); $D/providers/<service>.json says which kinds of
 # address the service has and its models context sizes.
@@ -863,6 +869,9 @@ $L1TEXT"
   [ -s "$S/claude-session" ] && args+=(--resume "$(cat "$S/claude-session")")
   [ -n "${MODEL:-}" ] && args+=(--model "${SVCM:-$MODEL}")
   [ -n "${EFFORT:-}" ] && args+=(--effort "$EFFORT")
+  # (fork, 053) as root, Claude Code takes the bypass mode only with IS_SANDBOX set
+  local yolo=()
+  [ "$YOLO" = 1 ] && { args+=(--permission-mode bypassPermissions); yolo=(env IS_SANDBOX=1); }
   # a service saved in Buddy: every model Claude Code would pick (its helpers and subagents too) is the chosen one, and it
   # gets the real context size, not the one it guesses for a model it does not know; the plan stays for the rest
   local keyenv=()
@@ -874,7 +883,7 @@ $L1TEXT"
     win=$(svc_window)
     [ -n "$win" ] && keyenv+=(CLAUDE_CODE_MAX_CONTEXT_TOKENS="$win")
   fi
-  cd "$CWD" && "${keyenv[@]}" claude "${args[@]}" 2>"$S/last-error.log"
+  cd "$CWD" && "${yolo[@]}" "${keyenv[@]}" claude "${args[@]}" 2>"$S/last-error.log"
 }
 
 # Claude Code reads its messages from the FIFO $S/in (fd 3 here, the only writer besides `say`), so a message can reach it
@@ -1009,6 +1018,7 @@ run_codex() {
   local sandbox=(--sandbox read-only --disable shell_tool --disable unified_exec)
   # developer mode: the whole of Buddy's Linux, like Claude Code's Bash and OpenCode (so apk add works too)
   [ "$DEV" = 1 ] && sandbox=(--sandbox danger-full-access)
+  [ "$YOLO" = 1 ] && sandbox=(--dangerously-bypass-approvals-and-sandbox)
   # a run with a file attached (not a picture, which goes in with --image) keeps read-only commands to open it
   [ "$DEV" != 1 ] && [ ${#ATT[@]} -gt ${#IMGS[@]} ] && sandbox=(--sandbox read-only)
   # a service saved in Buddy: through the relay, over plain requests (no WebSocket, which other services refuse), with the

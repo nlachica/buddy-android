@@ -897,7 +897,7 @@ final class ChatHub {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, busy), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, rule ? ruleMode(Prefs.ruleFiles(app)) : devArg(ses), forAgent,
                     model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort, fresh ? "fresh" : "",
-                    lite ? "lite" : "", ses.folder, sendingGlasses ? "quick" : "");
+                    lite ? "lite" : "", ses.folder, sendingGlasses ? "quick" : "", Bypass.agentArg(ses, sessions));
         } catch (Exception e) {
             heardNow.clear();
             autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
@@ -1475,7 +1475,7 @@ final class ChatHub {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, null), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, devArg(ses), forAgent, model(ses),
                     android.text.TextUtils.join(",", ses.autoFiles), ses.effort, fresh ? "fresh" : "",
-                    Lite.on(ses) ? "lite" : "", ses.folder);
+                    Lite.on(ses) ? "lite" : "", ses.folder, "", Bypass.agentArg(ses, sessions));
         } catch (Exception e) {
             return e.getMessage();
         }
@@ -2718,7 +2718,7 @@ final class ChatHub {
                     "ask", ses.id, ses.backend, devArg(ses),
                     (team ? Team.brief(ses.team, ses) + earlier + Team.digest(ses, heardNow) : earlier)
                             + "(Added while you were working; if it asks something, answer it:) " + text, model(ses), "", ses.effort,
-                    "", Lite.on(ses) ? "lite" : "", ses.folder); // (in its project folder, as its other runs)
+                    "", Lite.on(ses) ? "lite" : "", ses.folder, "", Bypass.agentArg(ses, sessions)); // (in its project folder, as its other runs)
         } catch (Exception e) {
             heardNow.clear();
             add(ses, Bubble.Kind.ERROR, e.getMessage());
