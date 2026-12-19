@@ -345,6 +345,9 @@ run-time fallback (fail closed with a spoken error), so none blocks the build:
   screenshot: both refused, and its step pictures show nothing of the thread.
   Then pause Buddy on the Home screen, have the second chat ask for a screenshot, open the synthetic Core thread on
   the phone and resume within 45 s: refused, no picture in the chat or its steps.
+  Queued team launch (code review 3, F1), synthetic "Core" thread only: in a team whose members take turns in an
+  app, member A has the Claude app open and member B waits for it; start Core mode, say one turn, let A finish. B's
+  launch is refused, and after "exit core" B sees no Core thread.
 
 ## Risks
 

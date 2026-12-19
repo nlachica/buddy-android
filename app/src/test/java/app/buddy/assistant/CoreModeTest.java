@@ -164,6 +164,21 @@ public class CoreModeTest {
         assertFalse(s.holds("g"));
     }
 
+    @Test public void aQueuedLaunchIsRefusedWhenCoreModeBeganDuringTheWait() throws Exception {
+        CoreMode.State s = new CoreMode.State(null);
+        java.util.List<String> did = new java.util.ArrayList<>();
+        for (boolean starts : new boolean[]{false, true}) {
+            String answer = CoreMode.afterWait(() -> {
+                if (starts) s.begin("g", "a", 0); // while this member waited for the other one
+                return null;
+            }, () -> s.held() != null, () -> "refused", () -> did.add("released"));
+            assertEquals(starts ? "refused" : null, answer);
+        }
+        assertEquals(java.util.Arrays.asList("released"), did);
+        assertEquals("still busy", CoreMode.afterWait(() -> "still busy", () -> true, () -> "refused",
+                () -> fail("nothing was claimed")));
+    }
+
     @Test public void aChatsScreenStaysWhileCoreModeHoldsIt() {
         assertTrue(CoreMode.screenGoes(false, true, false));
         assertFalse("a close scheduled before the start", CoreMode.screenGoes(false, true, true));

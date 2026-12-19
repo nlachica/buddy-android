@@ -11,6 +11,7 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * 054: Core mode for the glasses. Every Hi Memo utterance goes to the Core thread of the Claude app (see CoreApp), with
@@ -74,6 +75,22 @@ final class CoreMode {
         List<AccessibilityWindowInfo> windows = svc.getWindowsOnAllDisplays().get(display);
         if (windows != null) for (AccessibilityWindowInfo w : windows) if (hides(w)) return true;
         return false;
+    }
+
+    /**
+     * A team member's wait for its turn in an app can take minutes, so the hold is looked at again after it, right
+     * before the launch. Null: launch; else what to tell the member, its claim on the app given back.
+     */
+    static String afterWait(Turn turn, BooleanSupplier core, Supplier<String> refusal, Runnable release)
+            throws InterruptedException {
+        String taken = turn.take();
+        if (taken != null || !core.getAsBoolean()) return taken;
+        release.run();
+        return refusal.get();
+    }
+
+    interface Turn {
+        String take() throws InterruptedException;
     }
 
     /** No preview or picture of this chat's hidden screen: it is Core mode's, or the Claude app is on it. */

@@ -3437,7 +3437,9 @@ final class Tools {
         // 054: opening it would move its one task, Core's thread with it
         if (CoreApp.PACKAGE.equals(best) && CoreMode.holding()) return coreClaude();
         // a team whose members take turns in an app: this one waits while another member has it
-        String taken = Team.takeApp(svc, McpServer.CALLER_CHAT.get(), best);
+        String taken = CoreMode.afterWait(() -> Team.takeApp(svc, McpServer.CALLER_CHAT.get(), best),
+                () -> CoreApp.PACKAGE.equals(best) && CoreMode.holding(), Tools::coreClaude, // 054: or it began meanwhile
+                () -> Team.releaseApp(McpServer.CALLER_CHAT.get(), best));
         if (taken != null) return taken;
         if (background()) {
             if (launch.getComponent() == null) {
