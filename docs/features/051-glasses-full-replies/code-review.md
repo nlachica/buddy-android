@@ -14,3 +14,16 @@ F4 [minor] Page clicks lay out the entire reply again just to log the count - `G
 Reviewed `git diff main...HEAD` at `c13eb558`. Local main trails origin/main by 61 commits, so I used the branch point `a68e0bd4` to distinguish 051 from releases 048–050. All 29 Node tests and 88 glasses JUnit tests passed using the existing Java 17 harness. Gradle CI, package build and physical display fit remain unverified.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+
+F1: fixed in 4dde853a. With plugin 0.1.1, a screen whose `v` starts with `p` has the status line "Buddy: click for next
+page", which reply text can't set. While such a screen is being written over one that isn't, a click posts nothing, so
+the new status line never starts Talk. Test: the same words as a page and as a short reply, with a change between them.
+
+F2: fixed in d226abd0. An error heard while the Glasses chat isn't running shows by itself; one that ends a run is
+marked `cut` by ChatHub and keeps its turn's blocks. Tests: after expiry, after a restart, and both same-turn cases.
+
+F3: fixed in 8b45a441. The unconditional sentence is gone; the next paragraph carries the one rule.
+
+F4: fixed in af4d5386. The log takes the page count from the view the click was decided on.

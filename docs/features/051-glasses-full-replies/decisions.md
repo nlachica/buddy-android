@@ -152,3 +152,16 @@
 - Choice: laid out. A whole turn is joined by blank lines, which would take rows that the five-row count doesn't see.
   A word that doesn't fit in the row starts a new one, also a word longer than a row; it is cut only at a page end.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-18 - A next-page screen has its own status line (refines "no page count in the status line")
+- Options: mark the body text; mark the status line from the `p` in `v`.
+- Choice: the status line, "Buddy: click for next page", set by plugin 0.1.1 only. A reply can contain the same words as
+  a page but can't set the status line. A write going from a non-`p` screen to a `p` one forgets `drawnV` until it ends.
+  `plugin.js` is still not touched. (code review round 1, F1)
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-18 - An error heard in an idle chat is shown by itself
+- Options: tell a failed send apart in `ChatHub`; decide in `Glasses` from `running` and `Msg.cut`.
+- Choice: `Glasses` (`ChatHub` stays untouched). Known limit: an error Auto held back during a try and adds after the run
+  also shows alone; the turn's earlier text stays in the chat on the phone. (code review round 1, F2)
+- By: Coder (claude-sonnet-5-5)
