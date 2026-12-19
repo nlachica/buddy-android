@@ -1,8 +1,17 @@
 package app.buddy.assistant;
 
+import android.content.Intent;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction;
+import android.view.accessibility.AccessibilityWindowInfo;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Supplier;
 
 /**
  * 054: the Claude app's Core thread on a hidden screen, driven without a model. The rules fail closed: it taps only the
@@ -488,5 +497,153 @@ final class CoreApp {
             }
         }
         r.cut = true;
+    }
+
+    // ------------------------------------------------------------------ on the phone
+
+    /** The chat's hidden screen, with the same primitives Tools uses but no cards, step log or bubble. */
+    static final class Phone implements Screen {
+        private final BuddyService svc;
+        private final String chat;
+        private final Supplier<String> stop;
+        /** Set when the helper refuses (it can't start the app on a sleeping screen, say). */
+        private volatile String failed;
+
+        Phone(BuddyService svc, String chat, Supplier<String> stop) {
+            this.svc = svc;
+            this.chat = chat;
+            this.stop = stop;
+        }
+
+        @Override public long open() {
+            try {
+                int display = Background.display(svc, chat);
+                return TakeOver.backAt(chat) << 20 | display; // an app given back may be on another page
+            } catch (Background.Unavailable e) {
+                return -1;
+            }
+        }
+
+        private List<AccessibilityWindowInfo> windows() {
+            List<AccessibilityWindowInfo> windows = svc.getWindowsOnAllDisplays().get(Background.displayOf(chat));
+            return windows == null || Background.displayOf(chat) == android.view.Display.DEFAULT_DISPLAY
+                    ? new ArrayList<>() : windows;
+        }
+
+        @Override public List<Node> look() {
+            AccessibilityWindowInfo top = null;
+            for (AccessibilityWindowInfo w : windows()) {
+                if (w.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+                        && (top == null || w.getLayer() > top.getLayer())) top = w;
+            }
+            List<Node> nodes = new ArrayList<>();
+            AccessibilityNodeInfo root = top == null ? null : top.getRoot();
+            if (root != null && PACKAGE.contentEquals(String.valueOf(root.getPackageName()))) add(nodes, root, false, 0);
+            return nodes;
+        }
+
+        private static String str(CharSequence s) {
+            return s == null ? "" : s.toString();
+        }
+
+        private static void add(List<Node> nodes, AccessibilityNodeInfo a, boolean listed, int depth) {
+            if (depth > 60) return;
+            if (a.isVisibleToUser()) {
+                Node n = new Node();
+                n.live = a;
+                n.text = a.isShowingHintText() ? "" : str(a.getText());
+                n.desc = str(a.getContentDescription());
+                n.hint = str(a.getHintText());
+                n.editable = a.isEditable();
+                n.password = a.isPassword();
+                AccessibilityNodeInfo button = Tools.clickableAncestor(a, false);
+                n.clickable = button != null;
+                n.enabled = a.isEnabled() && (button == null || button.isEnabled());
+                n.heading = a.isHeading();
+                n.listed = listed;
+                n.scrollable = a.isScrollable();
+                n.up = can(a, false);
+                n.down = can(a, true);
+                Rect r = new Rect();
+                a.getBoundsInScreen(r);
+                n.x = r.centerX();
+                n.y = r.centerY();
+                n.top = r.top;
+                n.bottom = r.bottom;
+                nodes.add(n);
+            }
+            for (int i = 0; i < a.getChildCount(); i++) {
+                AccessibilityNodeInfo child = a.getChild(i);
+                if (child != null) add(nodes, child, listed || a.isScrollable(), depth + 1);
+            }
+        }
+
+        /** By direction where the list says it (also right for a bottom-up list), else forward and backward. */
+        private static AccessibilityAction action(AccessibilityNodeInfo a, boolean down) {
+            List<AccessibilityAction> can = a.getActionList();
+            boolean directed = can.contains(AccessibilityAction.ACTION_SCROLL_UP)
+                    || can.contains(AccessibilityAction.ACTION_SCROLL_DOWN);
+            if (directed) return down ? AccessibilityAction.ACTION_SCROLL_DOWN : AccessibilityAction.ACTION_SCROLL_UP;
+            return down ? AccessibilityAction.ACTION_SCROLL_FORWARD : AccessibilityAction.ACTION_SCROLL_BACKWARD;
+        }
+
+        private static boolean can(AccessibilityNodeInfo a, boolean down) {
+            return a.isScrollable() && a.getActionList().contains(action(a, down));
+        }
+
+        @Override public boolean start() {
+            Intent launch = svc.getPackageManager().getLaunchIntentForPackage(PACKAGE);
+            if (launch == null || launch.getComponent() == null) return false;
+            try {
+                Background.call(svc, "start\t" + chat + "\t" + launch.getComponent().flattenToString());
+            } catch (IOException e) {
+                failed = "setup";
+            }
+            return true;
+        }
+
+        /** Only when the tap would reach that very control: nothing over it, and it has not moved. */
+        @Override public boolean tap(Node n) {
+            AccessibilityNodeInfo node = (AccessibilityNodeInfo) n.live;
+            AccessibilityNodeInfo hit = Guard.nodeAt(windows(), n.x, n.y);
+            if (hit == null) return false;
+            AccessibilityNodeInfo button = Tools.clickableAncestor(node, false);
+            if (!hit.equals(node) && !Tools.isInside(hit, node)
+                    && (button == null || !button.equals(Tools.clickableAncestor(hit, false)))) return false;
+            return Background.gesture(svc, chat, Collections.singletonList(new float[]{n.x, n.y}), 60);
+        }
+
+        @Override public boolean type(Node n, String text) {
+            Bundle args = new Bundle();
+            args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            return ((AccessibilityNodeInfo) n.live).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+        }
+
+        @Override public void back() {
+            try {
+                Background.call(svc, "key\t" + chat + "\t" + android.view.KeyEvent.KEYCODE_BACK);
+            } catch (IOException e) {
+                failed = "setup";
+            }
+        }
+
+        @Override public boolean scroll(Node n, boolean down) {
+            AccessibilityNodeInfo node = (AccessibilityNodeInfo) n.live;
+            return node.performAction(action(node, down).getId());
+        }
+
+        @Override public void sleep(long ms) {
+            SystemClock.sleep(ms);
+        }
+
+        @Override public long now() {
+            return SystemClock.elapsedRealtime();
+        }
+
+        @Override public String stop() {
+            String why = stop.get();
+            if (why == null && TakeOver.active(chat)) why = "setup"; // he has the Claude app on his own screen
+            return why != null ? why : failed;
+        }
     }
 }

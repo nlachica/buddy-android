@@ -367,6 +367,23 @@ final class Background {
     }
 
     /**
+     * 054: close, waited for, and sent also when Buddy knows of no display (the helper keeps one across a restart).
+     * False when the helper did not confirm it: the display may still be there. Not for the main thread.
+     */
+    static boolean closeNow(Context c, String chat) {
+        if (displays.remove(chat) != null) HiddenMute.check(c);
+        TakeOver.closed(chat);
+        try {
+            call(c, "close\t" + chat);
+            return true;
+        } catch (java.net.ConnectException e) {
+            return true; // no helper, and its displays went with it
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
      * The chat's run ended: its display sleeps until the next tool call wakes it. An app left awake there counts as
      * on screen, so a messenger would mark new messages read and post no notification (which notification rules wait
      * for).

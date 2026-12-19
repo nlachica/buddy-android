@@ -82,6 +82,12 @@ final class TakeOver {
         return chat == null ? null : taken.get(chat);
     }
 
+    /** 054: when the chat's app was last given back (0: never), since it may be on another page than before. */
+    static long backAt(String chat) {
+        Long at = backAt.get(chat);
+        return at == null ? 0 : at;
+    }
+
     /** A name for the chat as the user knows it: its member name in a team, else its title. */
     private static String nameOf(Context c, String chat) {
         Sessions.Session s = ChatHub.get(c).sessions.find(chat);

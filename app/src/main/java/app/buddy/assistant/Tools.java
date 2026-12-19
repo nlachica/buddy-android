@@ -1608,7 +1608,7 @@ final class Tools {
                 + ", not the element you aimed at.";
     }
 
-    private static boolean isInside(AccessibilityNodeInfo n, AccessibilityNodeInfo ancestor) {
+    static boolean isInside(AccessibilityNodeInfo n, AccessibilityNodeInfo ancestor) {
         AccessibilityNodeInfo cur = n;
         for (int i = 0; cur != null && i < 60; i++, cur = cur.getParent()) if (cur.equals(ancestor)) return true;
         return false;
@@ -2933,7 +2933,7 @@ final class Tools {
         return s == null ? null : s.toString();
     }
 
-    private static AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo n, boolean longPress) {
+    static AccessibilityNodeInfo clickableAncestor(AccessibilityNodeInfo n, boolean longPress) {
         AccessibilityNodeInfo cur = n;
         for (int i = 0; cur != null && i < 8; i++) {
             if (longPress ? cur.isLongClickable() : cur.isClickable()) return cur;
