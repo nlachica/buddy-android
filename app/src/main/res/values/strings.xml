@@ -3846,6 +3846,8 @@
     <string name="memo_empty">I didn’t hear a request. Please try again.</string>
     <string name="memo_working">Working on it.</string>
     <string name="memo_card">Buddy needs your OK on the phone.</string>
+    <string name="memo_picked">Got it: %s.</string>
+    <string name="memo_unclear">I didn’t catch which one. Options: %s</string>
     <string name="memo_handover">Still working. I\'ll notify you when it\'s done.</string>
     <string name="memo_queued">Every agent is busy or at its limit. Your request is queued in the chat “%s”.</string>
     <string name="memo_no_reply">Buddy finished without a reply. Check the chat “%s” on your phone.</string>
