@@ -43,3 +43,11 @@ F1: fixed in cefc0bd0. When Incognito turns on, `Turn.onChatsChanged` ends the g
 F2: fixed in cefc0bd0. The question and labels go to the text pane as written; `Voice.speak` cleans its own copy. Test: `theTextPaneKeepsTheLabelsAsWritten` (source read).
 
 Tests (local harness with `android.jar`, not Gradle): 151 run in `GlassesLinkTest`, `GlassesTest`, `GlassesTargetTest`, `BypassTest`, `ComputerBypassTest`, `SettingsCoverageTest` with `java -Xint`; 148 pass. Two failures are `UnsatisfiedLinkError` from the plain `android.jar`, as in round 1; the third is the writer timing test, too slow under `-Xint`. `GlassesLinkTest` without `-Xint`: all 23 pass. Gradle build: CI-only.
+
+## Round 3 - Code Reviewer (gpt-6.3-astra)
+
+No blocker or major finding remains. I reviewed `main...HEAD` at `7e6fd22c` and isolated 052 against `origin/main` (`e93565be`) because local main trails it by 85 commits. Turning on Incognito clears the pending answer and stops forwarding replies while keeping the approval guard. The text pane now preserves the original option labels. I also traced the locked-phone answer path and confirmed that Live checks phone-only cards before handling either options or approvals.
+
+[CI run 50539942377](https://github.com/nlachica/buddy-android/actions/runs/50539942377) was still running when checked and finished successfully on this exact commit. Both jobs passed, including the F-Droid reproducibility check. All 88 targeted JUnit tests passed locally with Java 17 and Android stubs, as did all 30 glasses plugin tests. Device checks P1–P11 remain pending, including microphone timing, locked-phone use and switching on Incognito while a question waits.
+
+VERDICT: APPROVE
