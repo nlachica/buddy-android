@@ -615,19 +615,23 @@ public class CoreAppTest {
     }
 
     @Test public void lessOfTheSameDoesNotReplaceWhatWasRead() {
-        for (boolean screenGoes : new boolean[]{false, true}) {
-            Fake s = new Fake(false);
-            s.answer = Arrays.asList("one", "two", "three");
-            int[] seen = {0};
-            s.change = nodes -> {
-                if (s.thread.size() < 4 || ++seen[0] == 1) return; // all of it for one look
-                nodes.removeIf(n -> n.text.equals("three"));
-                if (screenGoes && seen[0] > 2) nodes.clear();
-            };
-            CoreApp.Result r = new CoreApp().ask(s, WORDS);
-            assertNull(r.error);
-            assertEquals("one\ntwo\nthree", r.reply);
-            assertTrue(r.cut);
+        // what goes after one look: the end, the start, every answer row
+        for (String went : new String[]{"three", "one two", "one two three"}) {
+            for (boolean screenGoes : new boolean[]{false, true}) {
+                Fake s = new Fake(false);
+                s.answer = Arrays.asList("one", "two", "three");
+                int[] seen = {0};
+                s.change = nodes -> {
+                    if (s.thread.size() < 4 || ++seen[0] == 1) return; // all of it for one look
+                    nodes.removeIf(n -> Arrays.asList(went.split(" ")).contains(n.text));
+                    if (screenGoes && seen[0] > 2) nodes.clear();
+                };
+                CoreApp.Result r = new CoreApp().ask(s, WORDS);
+                assertNull(went, r.error);
+                assertEquals(went, "one\ntwo\nthree", r.reply);
+                assertTrue(went, r.cut);
+                assertTrue(went, s.time < CoreApp.READ_MS);
+            }
         }
     }
 

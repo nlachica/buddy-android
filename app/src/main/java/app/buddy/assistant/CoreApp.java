@@ -501,12 +501,12 @@ final class CoreApp {
             }
             List<String> view = after(now, sent);
             if (view != null && !view.isEmpty()) {
-                // kept in case it can't be got back; a view with less of the same does not replace it
+                // kept in case it can't be got back; a view with only part of it does not replace it
                 String text = String.join("\n", view);
-                if (!r.reply.startsWith(text)) r.reply = text;
+                if (!r.reply.contains(text)) r.reply = text;
             }
             Node list = list(now);
-            boolean something = view == null || !view.isEmpty() || list != null && list.down;
+            boolean something = !r.reply.isEmpty() || view == null || list != null && list.down;
             if (something && (!typing(now) && s.now() - changed >= SETTLE_MS || s.now() >= until)) break;
             pause(s, 250);
             now = look(s);
@@ -545,11 +545,11 @@ final class CoreApp {
             boolean typing = typing(now);
             Node list = list(now);
             boolean more = list != null && list.down;
-            if (!typing && !more && !read.isEmpty() && s.now() - changed >= SETTLE_MS) {
+            if (!typing && !more && !r.reply.isEmpty() && s.now() - changed >= SETTLE_MS) {
                 r.cut = gap || !all.startsWith(kept); // what was seen has to be in it
                 return;
             }
-            if (s.now() >= until && !read.isEmpty()) break;
+            if (s.now() >= until && !r.reply.isEmpty()) break;
             if (!typing && more) {
                 if (!scroll(s, list, true)) break;
                 scrolled = true;
