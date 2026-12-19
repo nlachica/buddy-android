@@ -21,3 +21,5 @@ Mode changes mid-chat: takes effect from the chat's next run (like the folder se
 
 ## Clarifications
 <!-- Nicholas's later answers, dated, appended -->
+
+- 2026-12-19 (Nicholas): "whenever a cc or cx session is started up by any of my buddy chats, start them up with dangerously-skip-permissions / yolo if the chat is on bypass mode." So: Claude Code gets --dangerously-skip-permissions (or --permission-mode bypassPermissions, same effect; IS_SANDBOX=1 as root) and Codex gets --dangerously-bypass-approvals-and-sandbox (yolo), for every chat on Bypass, including team members and scheduled/rule runs of that chat. Not only one-liner: Codex is in scope.
