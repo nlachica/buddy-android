@@ -56,3 +56,13 @@ on + `quick` + `bypass` (initial MCP config is `phone` only, the flag and `Bash`
 legacy reload case run the same way (2 launches; the resumed one has `--resume`, all the servers and the flag). On
 the app side T10 no longer only counts: at each of the three `"ask"` sites the call must end `ses.folder, <the quick
 argument or "">, Bypass.agentArg(...)`, so a dropped or swapped placeholder fails.
+
+## Round 2 - Plan Reviewer (gpt-6.3-astra)
+
+F1 [minor] P1 can pass without running the compound command - `plan.md:145-149` checks startup and empty `.permission_denials`. A plain “hello” with no tool call also returns success and an empty list (`linux/test/fixtures/claude/text_2.1.314.jsonl:2-4`). -> Use verbose stream JSON for P1. Check the initial permission mode, the requested Bash command and its matching successful tool result, then check for no denials. The event pairs are illustrated in `linux/test/fixtures/claude/tool_2.1.314.jsonl:5-6`.
+
+F2 [minor] The proposed explanation overstates what bypass guarantees - `plan.md:83-85,119-122` says the agents start without their own checks and other agents already do so. The research records remaining Claude denials and hook blocks, and leaves OpenCode's handling of ask rules unverified (`research.md:28,37,42`). -> Say Claude Code and Codex start in bypass mode. Keep the rule switch and next-run wording, and qualify the GUIDE's claim about OpenCode.
+
+Round 1's major findings are addressed in the revised plan. The orchestrator still needs Nicholas's answer to Q1 recorded in `brief.md` before coding. This review covers option A.
+
+VERDICT: APPROVE
