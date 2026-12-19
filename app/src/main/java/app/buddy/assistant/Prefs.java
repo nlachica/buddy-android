@@ -41,8 +41,13 @@ final class Prefs {
         return sp(c).getString("core_held", null);
     }
 
-    static void setCoreHeld(Context c, String chat) {
-        sp(c).edit().putString("core_held", chat).apply();
+    /** Written through before the screen is opened: false when it did not reach the disk. Not for the main thread. */
+    static boolean holdCore(Context c, String chat) {
+        return sp(c).edit().putString("core_held", chat).commit();
+    }
+
+    static void releaseCore(Context c) {
+        sp(c).edit().remove("core_held").apply();
     }
 
     /** 049: which chat answers Hi Memo, "last_used" or "glasses" (glasses_chat above is that chat's id). */

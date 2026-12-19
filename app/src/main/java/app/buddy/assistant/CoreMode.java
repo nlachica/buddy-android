@@ -7,6 +7,7 @@ import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 
 /**
  * 054: Core mode for the glasses. Every Hi Memo utterance goes to the Core thread of the Claude app (see CoreApp), with
@@ -90,6 +91,11 @@ final class CoreMode {
             return chat != null && chat.equals(held);
         }
 
+        /** A hold still to be closed is not given up for another chat's. */
+        boolean mayHold(String chat) {
+            return held == null || held.equals(chat);
+        }
+
         Route take(Command c, long now) {
             expire(now);
             if (!on) return c == Command.START ? closing ? Route.BUSY : Route.ENTER
@@ -160,12 +166,32 @@ final class CoreMode {
         }
     }
 
+    /** MemoMind shows as much of a reply (see GlassesLink's turns). */
+    static final int SHOWN_CHARS = 3000;
+
+    /** The reply as the glasses show it: Core's own words (speaking it cleans up its own copy). */
+    static String shown(String reply, boolean cut, String warning) {
+        boolean over = reply.length() > SHOWN_CHARS;
+        String words = over ? reply.substring(0, SHOWN_CHARS) + "…" : reply;
+        return cut || over ? (words + " " + warning).trim() : words;
+    }
+
+    /**
+     * An operation on the driver's thread. words: his question, or null to open the thread. kept: stores the hold,
+     * without which the screen is not touched: after a restart nothing would know to close it.
+     */
+    static CoreApp.Result drive(CoreApp driver, CoreApp.Screen screen, BooleanSupplier kept, String words) {
+        CoreApp.Result result = new CoreApp.Result();
+        if (!kept.getAsBoolean()) result.error = "setup";
+        else if (words == null) result.error = driver.prepare(screen);
+        else result = driver.ask(screen, words);
+        return result;
+    }
+
     // ------------------------------------------------------------------ on the phone
 
     private static final String TAG = "BuddyGlasses";
     private static final long WORKING_MS = 6_000, TIMEOUT_MS = 60_000;
-    /** MemoMind shows as much of a reply (see GlassesLink's turns). */
-    private static final int SHOWN_CHARS = 3000;
 
     /** Main thread only. Logs carry codes and times, never what was said or read. */
     private static final class Phone {
@@ -179,6 +205,8 @@ final class CoreMode {
         private final Context app = BuddyApp.context();
         private final Handler main = new Handler(Looper.getMainLooper());
         private final State s = state();
+        /** The chat whose hold is known to be on disk. */
+        private volatile String stored;
         /** This session's driver. */
         private CoreApp driver;
         /** Of the operation in flight. */
@@ -239,6 +267,8 @@ final class CoreMode {
                 say(r, app.getString(R.string.memo_busy));
             } else if (!ses.background) {
                 say(r, app.getString(R.string.core_err_setup));
+            } else if (!s.mayHold(ses.id)) { // the old screen's close is tried again after this (take)
+                say(r, app.getString(R.string.core_busy));
             } else {
                 driver = new CoreApp();
                 run(ses.id, r, null);
@@ -249,7 +279,6 @@ final class CoreMode {
         private void run(String chat, GlassesLink.Reply r, String words) {
             long at = SystemClock.elapsedRealtime();
             int op = s.begin(chat, r, at);
-            Prefs.setCoreHeld(app, chat);
             main.removeCallbacks(idle);
             // keeps the two timers running with the screen off
             wake = app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "buddy:core");
@@ -270,8 +299,12 @@ final class CoreMode {
             new Thread(() -> { // a thread of its own: a stuck one must not hold up the next
                 CoreApp.Result result = new CoreApp.Result();
                 try {
-                    if (words == null) result.error = d.prepare(screen);
-                    else result = d.ask(screen, words);
+                    result = drive(d, screen, () -> {
+                        if (chat.equals(stored)) return true;
+                        if (!Prefs.holdCore(app, chat)) return false;
+                        stored = chat;
+                        return true;
+                    }, words);
                     if (result.error != null && screen.stop() == null) shape(screen);
                 } catch (RuntimeException e) {
                     Log.w(TAG, "core " + e.getClass().getSimpleName());
@@ -311,10 +344,8 @@ final class CoreMode {
                 Log.i(TAG, "core on " + (now - at) + " ms");
                 words = app.getString(R.string.core_on);
             } else {
-                words = Voice.spoken(app, result.reply);
-                boolean cut = result.cut || words.length() > SHOWN_CHARS;
-                if (words.length() > SHOWN_CHARS) words = words.substring(0, SHOWN_CHARS) + "…";
-                if (cut) words = (words + " " + app.getString(R.string.core_cut)).trim();
+                words = shown(result.reply, result.cut, app.getString(R.string.core_cut));
+                boolean cut = result.cut || result.reply.length() > SHOWN_CHARS;
                 Log.i(TAG, "core turn " + (cut ? "cut " : "ok ") + (now - at) + " ms chars=" + result.reply.length());
             }
             say(r, words);
@@ -371,7 +402,10 @@ final class CoreMode {
                 boolean gone = Background.closeNow(app, chat);
                 main.post(() -> {
                     s.closed(gone);
-                    if (gone) Prefs.setCoreHeld(app, null);
+                    if (gone) {
+                        stored = null;
+                        Prefs.releaseCore(app);
+                    }
                 });
             }, "core-close").start();
         }

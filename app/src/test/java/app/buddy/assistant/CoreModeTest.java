@@ -119,6 +119,40 @@ public class CoreModeTest {
         assertFalse(s.needsClose());
     }
 
+    @Test public void anUnclosedHoldIsNotReplaced() {
+        CoreMode.State s = new CoreMode.State(null);
+        assertTrue(s.mayHold("g"));
+        s.begin("g", "a", 0);
+        s.off();
+        s.closing();
+        s.closed(false);
+        assertEquals(ENTER, s.take(START, 1));
+        assertFalse("the Glasses chat changed", s.mayHold("new"));
+        assertTrue(s.mayHold("g"));
+        assertTrue(s.needsClose());
+        s.closing();
+        s.closed(true);
+        assertTrue(s.mayHold("new"));
+    }
+
+    @Test public void noScreenWithoutTheHoldOnDisk() {
+        CoreAppTest.Fake screen = new CoreAppTest.Fake(false);
+        for (String words : new String[]{null, "when is it?"}) {
+            assertEquals("setup", CoreMode.drive(new CoreApp(), screen, () -> false, words).error);
+        }
+        assertEquals(java.util.Arrays.asList(), screen.did);
+        assertNull(CoreMode.drive(new CoreApp(), screen, () -> true, "when is it?").error);
+    }
+
+    @Test public void shownKeepsCoresOwnWords() {
+        String reply = "INC_42 is at https://example.com/a_b";
+        assertEquals(reply, CoreMode.shown(reply, false, "Cut."));
+        assertEquals(reply + " Cut.", CoreMode.shown(reply, true, "Cut."));
+        assertEquals("Cut.", CoreMode.shown("", true, "Cut."));
+        String over = new String(new char[CoreMode.SHOWN_CHARS + 1]).replace('\0', 'x');
+        assertEquals(over.substring(1) + "… Cut.", CoreMode.shown(over, false, "Cut."));
+    }
+
     @Test public void afterARestart() {
         CoreMode.State s = new CoreMode.State("g");
         assertFalse(s.on);
