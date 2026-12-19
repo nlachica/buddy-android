@@ -108,3 +108,9 @@
   the Bypass bullet said rule runs and look-only members keep "their own stricter rules whatever the chat says",
   which would now read as if their agents kept their checks; it means Buddy's cards.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - The three texts say "start in bypass mode", not "without their own permission checks"
+- Options: keep the plan's sentence; say what Buddy does instead of what the agent will refuse.
+- Choice: "also start in bypass mode" (code review round 1, F2): an explicit deny rule can still refuse something in
+  bypass mode. The rest of the sentence is as planned.
+- By: Coder (claude-sonnet-5-5), on Code Reviewer F2

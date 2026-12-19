@@ -1352,7 +1352,7 @@ final class SettingsTool {
                         + "noted in the chat; paying, buying, money transfers, banking and payment apps, passwords, codes and "
                         + "keys, reading the clipboard and always-ask buttons still ask, and so do changes to approvals modes, "
                         + "Safety settings and a chat's allowed apps. In a run that has a shell and files, Claude Code and Codex "
-                        + "also start without their own permission checks: this chat's and its team's runs with Linux tools on, and "
+                        + "also start in bypass mode: this chat's and its team's runs with Linux tools on, and "
                         + "a notification rule's run with “Shell and files in a rule's run” on, whatever this chat's Linux tools "
                         + "say. From the chat's next run.";
             case "strict":
