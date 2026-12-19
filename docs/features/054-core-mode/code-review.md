@@ -100,3 +100,13 @@ Checked: whole app compiles with `javac` on the phone; 653 of 655 JUnit tests pa
 `UnsatisfiedLinkError`s on Android native methods as in round 1 (`BypassTest`, `SettingsCoverageTest`);
 `OnnxWakeEngineTest` and `WakeIdleTest` were left out, as before. Glasses plugin tests not rerun (plugin unchanged).
 Gradle build of both flavours: CI-only. Real Claude app, locked phone and glasses: not tried.
+
+## Round 3 - Code Reviewer (gpt-6.3-astra)
+
+F1 [blocker] A queued team launch can move the Core thread to another chat - `Tools.java:3438-3450` checks the hold before `Team.takeApp`, which can wait four minutes for another member to release Claude (`Team.java:1225-1250`). Start Core and exchange a message during that wait. When the first member finishes, the waiting member launches Claude on its own hidden display without another check. Android can move the existing task there (`TakeOver.java:346-349`). Exit closes only the Glasses display and clears the hold (`CoreMode.java:426-438`), so the other member can then read or capture the surviving work thread. -> Recheck the hold after acquiring the app and before launch, releasing the member's claim on refusal. Extend device check H with a queued team launch using synthetic content. Verify the launch is refused and the member sees no Core thread after exit.
+
+F2 [major] A reply line reading “Send” disables follow-up turns - `CoreApp.java:124-126,413-418` counts even a non-clickable message row as an enabled Send button. Using the existing fake, I received “Do not click” / “Send” / “until approved.” in full. The next two questions both returned `screen` with no actions, which exits the mode (`CoreMode.java:162-164`). Changing only that row to “Send later” made both follow-ups succeed. The problem persists while the row is visible. -> Exclude non-interactive message text from the Send candidates while still refusing a real competing button. Extend `CoreAppTest.java:634` with a second turn on the same thread and verify exactly one composer Send.
+
+Reviewed `main...HEAD` at `77515cce`. All 80 focused JVM tests and 30 glasses plugin tests passed. The existing JVM build's changed production sources matched HEAD. F1 is from tracing the launch and close paths. F2 was reproduced with synthetic data. Android CI, the real Claude UI, locked-phone behavior, latency and glasses playback remain unverified.
+
+VERDICT: REVISE
