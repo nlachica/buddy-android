@@ -841,6 +841,77 @@ public class GlassesTest {
     }
 
     @Test
+    public void anAppendCannotExposeTextFromBeforePairingOrAnIncognitoAnswer() throws Exception {
+        Display d = new Display();
+        d.chat.messages.add(msg(Bubble.Kind.BUDDY, "before pairing"));
+        d.add("live", "live");
+        assertEquals("live", draw(d.chat, T).text);
+        d.chat.incognito = true;
+        say(d.chat, Bubble.Kind.BUDDY, "private", T);
+        d.chat.incognito = false;
+        d.add("after", "after");
+        assertEquals("The reply is on the phone", draw(d.chat, T).text);
+        assertNull(Glasses.shown.plain);
+    }
+
+    @Test
+    public void theTagPrecedesTheDisplayListenerAndNeedsTheDedicatedPublicChatAndPagedPairing() throws Exception {
+        Display d = new Display();
+        android.content.Context c = FakePrefs.context();
+        Sessions.Msg m = msg(Bubble.Kind.BUDDY, lines(8));
+        d.chat.messages.add(m);
+        assertNull(Glasses.tag(c, d.chat, m));
+        Prefs.setGlassesChat(c, "g");
+        assertNull(Glasses.tag(c, chat("other"), m));
+        assertNull(Glasses.tag(c, d.chat, msg(Bubble.Kind.ERROR, "error")));
+        assertNull(Glasses.tag(c, d.chat, msg(Bubble.Kind.BUDDY, " ")));
+        d.chat.incognito = true;
+        assertNull(Glasses.tag(c, d.chat, m));
+        d.chat.incognito = false;
+        m.direct = true;
+        assertNull(Glasses.tag(c, d.chat, m));
+        m.direct = false;
+        Glasses.Reading tag = new Glasses.Reading(Glasses.tag(c, d.chat, m), m.text);
+        assertEquals(m, tag.msg);
+        assertNull(Glasses.shown);
+        Glasses.shown = Glasses.heard(null, "g", d.chat, m, T);
+        d.drawn();
+        tag.range(d.ph, 8);
+        assertEquals(1, Glasses.shown.page);
+        state(d.ph, d.token, "v="); // legacy
+        assertNull(Glasses.tag(c, d.chat, m));
+        d.drawn();
+        Glasses.forget();
+        assertNull(Glasses.tag(c, d.chat, m));
+    }
+
+    @Test
+    public void bothCleanupPathsFollowTheLabelAndStopBeforeOmittedCodeOrABareUrl() throws Exception {
+        for (boolean memo : new boolean[]{true, false}) {
+            String markdown = "- same\n* same\nsnake_case\n---\n| name | value |\n| --- | --- |\n| A | 1 |\n"
+                    + "[label](https://example.org)\nrepeat\n";
+            String plain = "• same\n• same\nsnake_case\n――――――\nname value\nA 1\nlabel\nrepeat\n";
+            String extra = memo ? "```\nsecretCode\n```" : "https://example.org";
+            String clean = Voice.spoken(markdown + extra + "\nsuffix", "code omitted", "link");
+            if (memo) clean = Voice.spoken(clean, "code omitted", "link");
+            assertTrue(clean.contains("snakecase"));
+            assertTrue(clean.contains("label"));
+            assertFalse(clean.contains("example.org"));
+            assertFalse(clean.contains("secretCode"));
+            Display d = new Display();
+            Glasses.Reading r = d.add(plain + (memo ? "secretCode" : extra) + "\nsuffix", clean);
+            d.drawn();
+            r.range(d.ph, clean.indexOf("name"));
+            assertEquals(1, Glasses.shown.page);
+            d.drawn();
+            r.range(d.ph, clean.indexOf("suffix"));
+            assertEquals(1, Glasses.shown.page);
+            assertEquals("page", d.click(d.drawn()));
+            assertTrue(draw(d.chat, T).text.contains(memo ? "secretCode" : extra));
+        }
+    }
+
+    @Test
     public void onlyAStartOnTheNextDrawnBoundaryTurnsAndWakesThePoll() throws Exception {
         Display d = new Display();
         Glasses.Reading r = d.add(lines(12), lines(12));
@@ -947,6 +1018,29 @@ public class GlassesTest {
             }
             assertEquals(0, d.ph.talk.started);
         }
+    }
+
+    @Test
+    public void thinkingAndReconnectNeedANewPageEchoAndReplacementRejectsOldRanges() throws Exception {
+        Display d = new Display();
+        d.chat.running = true;
+        Glasses.Reading old = d.add(lines(8), lines(8));
+        d.drawn(); // Thinking
+        old.range(d.ph, 8);
+        assertEquals(0, Glasses.shown.page);
+        String first = d.drawn();
+        assertEquals(first, d.poll("")); // same-token reconnect forgets the old echo
+        old.range(d.ph, 10);
+        assertEquals(0, Glasses.shown.page);
+        d.poll(first);
+        say(d.chat, Bubble.Kind.USER, "repeat", T);
+        d.chat.running = false;
+        d.add(lines(8), lines(8));
+        assertNotEquals(first, d.drawn());
+        old.range(d.ph, 12);
+        assertEquals(0, Glasses.shown.page);
+        assertEquals("ignored", d.click(first));
+        assertEquals(0, d.ph.talk.started);
     }
 
     @Test
@@ -1258,6 +1352,9 @@ public class GlassesTest {
         s.incognito = true;
         Glasses.fill(new Glasses.Look(), s, Glasses.shown, plain, T);
         s.incognito = false;
+        assertEquals("The reply is on the phone", draw(s, T).text);
+        say(s, Bubble.Kind.USER, "new", T);
+        say(s, Bubble.Kind.BUDDY, "**bold**", T);
         s.running = true;
         Glasses.fill(new Glasses.Look(), s, Glasses.shown, plain, T);
         s.running = false;

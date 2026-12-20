@@ -655,4 +655,26 @@ public class GlassesLinkTest {
     @Test public void theTextPaneKeepsTheLabelsAsWritten() throws IOException {
         assertTrue(source("GlassesLink.java").contains("String words = app.getString(R.string.voice_card_question,"));
     }
+
+    @Test public void onlyTheTwoExistingReplyReadsAreTaggedAndOnlyOpenClawIsClipped() throws IOException {
+        String link = source("GlassesLink.java");
+        int words = link.indexOf("String words = Voice.spoken(app, msg.text");
+        int clip = link.indexOf("reply.text(words.length() > 3000", words);
+        int gate = link.indexOf("if (msg.kind == Bubble.Kind.BUDDY)", clip);
+        int read = link.indexOf("Voice.speak(app, words, true, Glasses.tag(app, ses, msg))", gate);
+        assertTrue(words > 0 && words < clip && clip < gate && gate < read);
+        assertEquals(link.indexOf("Glasses.tag("), link.lastIndexOf("Glasses.tag("));
+        assertFalse(source("CoreMode.java").contains("Glasses.tag("));
+        String hub = source("ChatHub.java");
+        int spoken = hub.indexOf("(Prefs.speakReplies(app) || ses.spokenRun)");
+        int ordinary = hub.indexOf("Voice.speak(app, text, false, Glasses.tag(app, ses, m))", spoken);
+        assertTrue(spoken > 0 && ordinary > spoken && hub.indexOf("l.onMessage(ses, m)", spoken) > ordinary);
+        assertTrue(hub.substring(spoken, ordinary).contains("!ses.watch"));
+        String voice = source("Voice.java");
+        int queue = voice.indexOf("if (phoneVoice || AudioRoute.waiting(c) || link || WatchVoice.active())");
+        int tag = voice.indexOf("new Glasses.Reading(reply, clean)", queue);
+        int direct = voice.indexOf("else here(c, clean)", tag);
+        assertTrue(queue > 0 && tag > queue && direct > tag);
+        assertTrue(voice.contains("tts.speak(text, TextToSpeech.QUEUE_ADD, new Bundle(), \"buddy-\""));
+    }
 }

@@ -743,9 +743,13 @@ final class Voice {
 
     /** A reply as it is read aloud: code blocks and links become the (localized) words "code" and "link", markup goes. */
     static String spoken(Context c, String text) {
+        return spoken(text, c.getString(R.string.voice_code_omitted), c.getString(R.string.voice_link));
+    }
+
+    static String spoken(String text, String omitted, String label) {
         // the words spoken in place of code and links are plain text, not regex replacement syntax
-        String code = " " + java.util.regex.Matcher.quoteReplacement(c.getString(R.string.voice_code_omitted)) + " ";
-        String link = java.util.regex.Matcher.quoteReplacement(c.getString(R.string.voice_link));
+        String code = " " + java.util.regex.Matcher.quoteReplacement(omitted) + " ";
+        String link = java.util.regex.Matcher.quoteReplacement(label);
         return text.replaceAll("```[\\s\\S]*?```", code)
                 .replaceAll("[*_`#>|]", "")
                 .replaceAll("\\[(.*?)\\]\\(.*?\\)", "$1")

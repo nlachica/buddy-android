@@ -131,10 +131,10 @@ final class Glasses {
         long coveredAt;
         int page;
         /** An error that came to an idle chat: by itself (a send that failed), unless it ended a run ({@code cut}). */
-        boolean idleError;
+        boolean idleError, privateAnswer;
         /** The answer's text made plain, once. */
         String plain;
-        List<Sessions.Msg> turn = new ArrayList<>();
+        final List<Sessions.Msg> turn = new ArrayList<>();
         List<String> pages;
         int[] ends; // cumulative letters and digits in each rendered message
         int earliest, speaking = -1, completed;
@@ -145,9 +145,15 @@ final class Glasses {
             return !pending && coveredAt == 0 && now >= Math.max(at, turnedAt) + REPLY_MS;
         }
 
-        void render(UnaryOperator<String> render, Sessions.Session ses) {
+        boolean matches(List<Sessions.Msg> answers) {
+            int start = answers.size() - turn.size();
+            return start >= 0 && !turn.isEmpty() && key == answers.get(answers.size() - 1)
+                    && turn.equals(answers.subList(start, answers.size()));
+        }
+
+        void render(UnaryOperator<String> render) {
             boolean alone = idleError && !key.cut;
-            plain = render.apply(alone ? key.text : answer(ses.messages));
+            plain = render.apply(alone ? key.text : answer(turn));
             pages = pages(plain);
             ends = new int[turn.size()];
             if (alone) return;
@@ -234,6 +240,12 @@ final class Glasses {
         return GlassesLink.forGlasses(m) && !m.text.trim().isEmpty();
     }
 
+    /** Speech can be dispatched before heard(). Only tag the actual saved chat's live reply. */
+    static Sessions.Msg tag(Context c, Sessions.Session ses, Sessions.Msg msg) {
+        return paged && paired() && !ses.incognito && msg.kind == Bubble.Kind.BUDDY && answers(msg)
+                && ses.id.equals(Prefs.glassesChat(c)) ? msg : null;
+    }
+
     /** The answer messages of the current turn: those after the last USER message. */
     private static List<Sessions.Msg> turnAnswers(List<Sessions.Msg> messages) {
         int from = messages.size();
@@ -256,16 +268,23 @@ final class Glasses {
         if (msg.kind == Bubble.Kind.USER) return null; // a new question: the old pages are gone
         if (!answers(msg)) return s;
         Shown next = new Shown(msg, now, thinking(ses));
-        next.turn = turnAnswers(ses.messages);
-        next.earliest = Math.max(0, next.turn.size() - 1);
-        if (s != null && next.turn.size() == s.turn.size() + 1
-                && next.turn.subList(0, s.turn.size()).equals(s.turn) && !s.expired(now)) {
-            next.page = s.page;
-            next.manual = s.manual;
-            next.earliest = s.earliest;
-            next.speaking = s.speaking;
-            next.completed = s.completed;
+        next.privateAnswer = ses.incognito;
+        if (s != null) {
+            List<Sessions.Msg> turn = turnAnswers(ses.messages);
+            if (!turn.isEmpty() && s.matches(turn.subList(0, turn.size() - 1))) {
+                next.turn.addAll(s.turn);
+                next.privateAnswer |= s.privateAnswer;
+                if (s.expired(now)) next.earliest = s.turn.size();
+                else {
+                    next.page = s.page;
+                    next.manual = s.manual;
+                    next.earliest = s.earliest;
+                    next.speaking = s.speaking;
+                    next.completed = s.completed;
+                }
+            }
         }
+        next.turn.add(msg); // never prepend messages from before this pairing
         // shortcut: an error Auto held back and adds after its run shows by itself too; mark it in ChatHub if that matters
         next.idleError = msg.kind == Bubble.Kind.ERROR && !ses.running;
         return next;
@@ -302,8 +321,7 @@ final class Glasses {
             l.incognito = ses.incognito;
         }
         if (s == null) return;
-        if (ses == null || s.turn.isEmpty() || s.turn.get(s.turn.size() - 1) != s.key
-                || !s.turn.equals(turnAnswers(ses.messages))) {
+        if (ses == null || !s.matches(turnAnswers(ses.messages))) {
             if (shown == s) shown = null;
             return;
         }
@@ -311,14 +329,15 @@ final class Glasses {
         l.page = s.page;
         l.turnedAt = s.turnedAt;
         l.key = s.key;
-        if (l.incognito) {
+        if (l.incognito || s.privateAnswer) {
+            l.incognito = s.privateAnswer = true;
             s.manual = "private";
             s.plain = null;
             s.pages = null;
             l.reply = "private"; // view sends only the placeholder
             return;
         }
-        if (s.plain == null && (!l.running || paged) && l.card == null && !s.expired(now)) s.render(plain, ses);
+        if (s.plain == null && (!l.running || paged) && l.card == null && !s.expired(now)) s.render(plain);
         if (s.plain != null) {
             l.reply = s.plain;
             l.pages = s.pages;
@@ -416,6 +435,7 @@ final class Glasses {
                 if (s.pending && msg == s.key && s.pages.size() > 1) {
                     s.pending = false;
                     s.at = now;
+                    sent = echo = null; // an echo of Thinking cannot acknowledge the first page
                     changed();
                 }
                 if (s.pending) return;
@@ -920,7 +940,7 @@ final class Glasses {
                 shown = null;
                 return;
             }
-            if (ses.incognito) s.manual = "private";
+            if (ses.incognito) s.privateAnswer = true;
             Glasses.settle(s, ses, b != null && b.pendingConfirmText() != null, System.currentTimeMillis());
         }
 

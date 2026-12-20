@@ -75,3 +75,8 @@
 - Options were starting the countdown at the phone’s automatic turn or at the plugin’s first matching paged poll.
 - Choice is to block talk from the automatic turn through the first 1,500 ms after that echo. Plugin 0.1.1 waits for drawing and retries before polling again (`glasses/plugin/buddy.js` lines 35–47, 74–88). A slow write can consume the whole window on the phone. Reuse the poll echo and record it once so later polls cannot postpone intentional talk.
 - By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Keep the live portion of a turn within one pairing
+- A new message can arrive in a turn that started before pairing. Keep only answer objects heard by this pairing and verify that they still end the live turn. This prevents an append from pulling older text onto a newly paired screen.
+- If the chat becomes incognito, keep the placeholder for that answer and its appends even if the switch changes back. The next user turn starts fresh. This keeps private text out of rendering and speech alignment.
+- By Coder (GPT-6.3 Astra)
