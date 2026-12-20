@@ -957,7 +957,7 @@ public class GlassesTest {
         String second = d.drawn();
         assertEquals(-1, d.view().expiresIn);
         assertEquals("idle", Glasses.view(d.ph.look(), false, d.ph.time).state);
-        r.ended(d.ph.time);
+        r.ended(d.ph.time, "phone");
         d.ph.time += 20_000;
         assertEquals(second, d.drawn());
         assertEquals("ignored", d.click(first));
@@ -980,7 +980,7 @@ public class GlassesTest {
         String v = d.drawn();
         Glasses.pollMs = 10_000;
         d.ph.beforeMain = () -> {
-            r.ended(d.ph.time); // after the poll took its change counter, same text and version
+            r.ended(d.ph.time, "phone"); // after the poll took its change counter, same text and version
             d.ph.beforeMain = () -> d.ph.time += 30_000;
         };
         AtomicReference<Glasses.Reply> out = new AtomicReference<>();
@@ -998,14 +998,14 @@ public class GlassesTest {
             Display d = new Display();
             Glasses.Reading r = d.narrate("answer");
             d.ph.time += 80_000;
-            if (offset >= 0) r.ended(d.ph.time);
+            if (offset >= 0) r.ended(d.ph.time, "phone");
             d.ph.time += offset;
             d.ph.look.cardHidden = true;
             d.settle(true);
             assertEquals("Waiting on the phone", d.view().text);
             if (offset < 0) {
                 d.ph.time -= offset;
-                r.ended(d.ph.time);
+                r.ended(d.ph.time, "phone");
             }
             d.ph.time += 90_000;
             d.settle(true);
@@ -1030,7 +1030,7 @@ public class GlassesTest {
         for (boolean append : new boolean[]{false, true}) {
             Display d = new Display();
             d.chat.running = true;
-            d.narrate("A").ended(d.ph.time);
+            d.narrate("A").ended(d.ph.time, "phone");
             d.ph.time += 45_000;
             assertEquals("thinking", d.view().state);
             if (append) d.add("B", "B");
@@ -1051,7 +1051,7 @@ public class GlassesTest {
         r.range(d.ph, 0);
         d.drawn();
         r.range(d.ph, ROW_8);
-        r.ended(d.ph.time);
+        r.ended(d.ph.time, "phone");
         assertEquals(1, Glasses.shown.page);
         d.ph.time += 30_000;
         d.chat.running = false;
@@ -1075,7 +1075,7 @@ public class GlassesTest {
             assertEquals("tap", Glasses.shown.manual);
             d.ph.time += delay;
             assertEquals(-1, d.view().expiresIn);
-            a.ended(d.ph.time);
+            a.ended(d.ph.time, "phone");
             assertEquals(delay == 10_000 ? 50_000 : 30_000, d.view().expiresIn);
             assertEquals("page", d.click(d.drawn()));
             assertEquals(60_000, d.view().expiresIn);
@@ -1096,7 +1096,7 @@ public class GlassesTest {
                 case "forget": Glasses.forget(); break;
                 case "pair": pairUp(d.ph); break;
             }
-            a.ended(d.ph.time);
+            a.ended(d.ph.time, "phone");
             a.bind(d.ph.time);
             switch (change) {
                 case "append": assertEquals(-1, d.view().expiresIn); break;

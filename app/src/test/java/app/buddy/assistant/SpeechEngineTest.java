@@ -92,7 +92,8 @@ public class SpeechEngineTest {
             main.forEach(Runnable::run);
             assertEquals(receiptFirst ? "reply" : "idle", d.view().state);
             assertEquals(receiptFirst ? 18_000 : -1, d.view().expiresIn);
-            assertEquals(1, log.size());
+            assertEquals("[timing outcome=" + (receiptFirst ? "phone clock=30s" : "dropped clock=60s")
+                    + ", reading engine=engine ranges=false outcome=dropped]", log.toString());
         }
     }
 
@@ -183,7 +184,7 @@ public class SpeechEngineTest {
         assertEquals(2, Glasses.shown.page);
         Voice.end(two, null, Runnable::run);
         assertEquals(2, done[0]);
-        assertEquals("[reading engine=example.tts ranges=true outcome=followed]", log.toString());
+        assertEquals("[timing outcome=phone clock=30s, reading engine=example.tts ranges=true outcome=followed]", log.toString());
     }
 
     @Test
@@ -206,7 +207,8 @@ public class SpeechEngineTest {
             main.forEach(Runnable::run);
             assertEquals(0, Glasses.shown.page);
             assertEquals("dropped".equals(failure) ? 0 : 1, done[0]);
-            assertEquals("[reading engine=unknown ranges=true outcome=" + failure + "]", log.toString());
+            assertEquals("[timing outcome=" + failure + " clock=60s, reading engine=unknown ranges=true outcome="
+                    + failure + "]", log.toString());
             assertEquals("page", d.click(d.drawn()));
         }
     }
@@ -227,7 +229,7 @@ public class SpeechEngineTest {
             Voice.range(later, 0, 2, Runnable::run);
             Voice.end(later, null, Runnable::run);
             assertEquals(0, Glasses.shown.page);
-            assertEquals("[reading engine=engine ranges=true outcome="
+            assertEquals("[timing outcome=phone clock=30s, reading engine=engine ranges=true outcome="
                     + (invalid ? "unusable ranges" : "no ranges") + "]", log.toString());
         }
     }
@@ -240,7 +242,7 @@ public class SpeechEngineTest {
         Glasses.logger = log::add;
         String id = Voice.register(new Voice.Req(TEXT, null, () -> {}, tag, 0), "engine", d.ph);
         Voice.end(id, null, Runnable::run);
-        assertEquals("[reading engine=engine ranges=false outcome=no ranges]", log.toString());
+        assertEquals("[timing outcome=phone clock=30s, reading engine=engine ranges=false outcome=no ranges]", log.toString());
         assertEquals(0, Glasses.shown.page);
         assertEquals("page", d.click(d.drawn()));
     }
@@ -268,7 +270,7 @@ public class SpeechEngineTest {
         Voice.range(id, 2, 3, Runnable::run);
         assertEquals(1, Glasses.shown.page);
         Voice.end(id, null, Runnable::run);
-        assertEquals("[reading engine=engine ranges=true outcome=followed]", log.toString());
+        assertEquals("[timing outcome=phone clock=30s, reading engine=engine ranges=true outcome=followed]", log.toString());
     }
 
     @Test

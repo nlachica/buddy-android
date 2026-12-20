@@ -39,6 +39,8 @@ final class ReadQueue {
     }
 
     interface Out {
+        long now();
+
         /** The node of a watch that can play a reading, or null. */
         void find(Consumer<String> node);
 
@@ -51,7 +53,7 @@ final class ReadQueue {
         void tts(String text, Stream orNull, Runnable done, Glasses.Reading reading, int base);
 
         /** Stop whatever is producing audio for this stream (null: the phone's own utterance). */
-        void stopProducers(Stream orNull);
+        void stopProducers(Stream orNull, String why);
 
         void after(long ms, Runnable r);
 
@@ -110,7 +112,7 @@ final class ReadQueue {
         @Override
         public void played() {
             if (!live()) return;
-            abandon(r, "watch");
+            abandon(r, "watch", out.now());
             noticeDue = true;
             end(r);
         }
@@ -121,7 +123,7 @@ final class ReadQueue {
             Stream s = r.s;
             r.s = null;
             r.ev = null;
-            out.stopProducers(s);
+            out.stopProducers(s, "refused");
             s.cancel();
             phone(r);
         }
@@ -129,8 +131,8 @@ final class ReadQueue {
         @Override
         public void broken() {
             if (!live()) return;
-            abandon(r, "broken");
-            out.stopProducers(r.s);
+            out.stopProducers(r.s, "broken");
+            abandon(r, "broken", 0);
             end(r);
         }
     }
@@ -158,7 +160,23 @@ final class ReadQueue {
 
     void speak(String text, boolean chatgpt, boolean own, boolean quiet, Glasses.Reading reading, int base) {
         fifo.add(new Item(text, chatgpt, own, quiet, reading, base));
+        if (reading != null && base == 0) reading.bind(out.now());
         pump();
+    }
+
+    /** Speech was queued before the display listener heard this message. */
+    void bind(Sessions.Msg msg) {
+        Glasses.Reading reading = cur == null ? null : cur.item.reading;
+        if (reading != null && reading.msg == msg) {
+            reading.bind(out.now());
+            return;
+        }
+        for (Item item : fifo) {
+            if (item.reading != null && item.reading.msg == msg) {
+                item.reading.bind(out.now());
+                return;
+            }
+        }
     }
 
     boolean active() {
@@ -166,20 +184,24 @@ final class ReadQueue {
     }
 
     void stop() {
+        for (Item item : fifo) {
+            if (item.reading != null) item.reading.ended(0, "stopped");
+        }
         fifo.clear();
         Reading r = cur;
         cur = null;
         if (r == null) return;
-        abandon(r, "stopped");
-        r.item.reading = null;
         if (r.s != null) r.s.cancel();
-        out.stopProducers(r.s);
+        out.stopProducers(r.s, "stopped");
+        abandon(r, "stopped", 0);
+        r.item.reading = null;
     }
 
-    /** An unheard part is a gap even if a later part plays on the phone. */
-    private void abandon(Reading r, String why) {
+    /** Stop page following for a gap or watch playback. Remaining parts still protect the display. */
+    private void abandon(Reading r, String why, long playbackAt) {
         Glasses.Reading reading = r.item.reading;
         if (reading == null) return;
+        if (cur == null || reading.lastPart(r.item.base, r.item.text)) reading.ended(playbackAt, why);
         if (reading.engine != null) reading.finish(why);
         else reading.manual(why);
     }
@@ -189,9 +211,9 @@ final class ReadQueue {
         final Reading r = cur = new Reading(fifo.poll());
         out.after(READ_MAX_MS, () -> {
             if (cur != r) return;
-            abandon(r, "timeout");
             if (r.s != null) r.s.cancel();
-            out.stopProducers(r.s);
+            out.stopProducers(r.s, "timeout");
+            abandon(r, "timeout", 0);
             end(r);
         });
         start(r);
@@ -245,7 +267,7 @@ final class ReadQueue {
     /** The phone's own path, no notice: ChatGPT's or ElevenLabs' voice is not waited for, the phone's voice is. */
     private void quiet(Reading r) {
         if (r.item.own) {
-            abandon(r, "cloud");
+            abandon(r, "cloud", 0);
             out.here(r.item.text);
             end(r);
         } else {

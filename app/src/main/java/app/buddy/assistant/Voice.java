@@ -738,7 +738,10 @@ final class Voice {
         if (phoneVoice || AudioRoute.waiting(c) || link || WatchVoice.active()) {
             Glasses.Reading reading = reply == null ? null : new Glasses.Reading(reply, clean);
             WatchVoice.speak(c, clean, WatchVoice.quiet(link, Prefs.audioDevice(c)), phoneVoice, reading);
-        } else here(c, clean);
+        } else {
+            if (reply != null) Glasses.readingLog("timing outcome=direct clock=60s");
+            here(c, clean);
+        }
     }
 
     /** A reply as it is read aloud: code blocks and links become the (localized) words "code" and "link", markup goes. */
@@ -1056,7 +1059,7 @@ final class Voice {
             if (reading == null) return;
             if (failure != null) reading.manual(failure);
             if (reading.lastPart(base, text)) {
-                reading.ended(playbackAt);
+                reading.ended(playbackAt, playbackAt == 0 ? failure : "phone");
                 reading.finish(null);
             }
         }
@@ -1221,6 +1224,10 @@ final class Voice {
 
     /** Forget every routed request and stop what the engine is doing for them (main thread). Their done never runs. */
     static void dropRouted() {
+        dropRouted("dropped");
+    }
+
+    static void dropRouted(String why) {
         boolean tapped;
         synchronized (taps) {
             routedGen++;
@@ -1232,8 +1239,9 @@ final class Voice {
         if (appCtx != null) readFile().delete();
         if (tapped && tts != null && ttsReady) tts.stop();
         if (r != null && r.reading != null) {
-            if (r.reading.lastPart(r.base, r.text)) r.reading.ended(r.reading.receivedAt);
-            r.reading.finish("dropped");
+            if (r.reading.lastPart(r.base, r.text))
+                r.reading.ended(r.reading.receivedAt, r.reading.receivedAt == 0 ? why : "phone");
+            r.reading.finish(why);
         }
     }
 

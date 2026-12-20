@@ -673,8 +673,10 @@ public class GlassesLinkTest {
         String voice = source("Voice.java");
         int queue = voice.indexOf("if (phoneVoice || AudioRoute.waiting(c) || link || WatchVoice.active())");
         int tag = voice.indexOf("new Glasses.Reading(reply, clean)", queue);
-        int direct = voice.indexOf("else here(c, clean)", tag);
-        assertTrue(queue > 0 && tag > queue && direct > tag);
+        int fallback = voice.indexOf("} else {", tag);
+        int direct = voice.indexOf("here(c, clean)", fallback);
+        assertTrue(queue > 0 && tag > queue && fallback > tag && direct > fallback);
+        assertTrue(voice.substring(fallback, direct).contains("if (reply != null) Glasses.readingLog(\"timing outcome=direct clock=60s\")"));
         assertTrue(voice.contains("tts.speak(text, TextToSpeech.QUEUE_ADD, new Bundle(), \"buddy-\""));
     }
 }

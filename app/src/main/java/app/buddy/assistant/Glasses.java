@@ -148,7 +148,7 @@ final class Glasses {
         boolean silentSuffix;
 
         void reconcile() {
-            if (reading != null && reading.receivedAt != 0) reading.ended(reading.receivedAt);
+            if (reading != null && reading.receivedAt != 0) reading.ended(reading.receivedAt, "phone");
         }
 
         long deadline() {
@@ -381,8 +381,8 @@ final class Glasses {
             l.reply = "private"; // view sends only the placeholder
             return;
         }
-        l.deadline = s.deadline();
         if (s.plain == null && (!l.running || paged) && l.card == null && !s.expired(now)) s.render(plain);
+        l.deadline = s.deadline();
         if (s.plain != null) {
             l.reply = s.plain;
             l.pages = s.pages;
@@ -405,7 +405,7 @@ final class Glasses {
         String reason, engine;
         volatile boolean ranges;
         boolean logged;
-        private boolean bound, ended;
+        private boolean bound, terminal;
         volatile long receivedAt; // final audible onDone, published before its main-thread post
 
         Reading(Sessions.Msg msg, String clean) {
@@ -419,24 +419,29 @@ final class Glasses {
 
         void bind(long now) {
             Shown s = shown;
-            if (bound || ended || s == null || s.key != msg || s.privateAnswer || index(s) < 0 || s.expired(now)) return;
+            if (bound || terminal || s == null || s.key != msg || s.privateAnswer || index(s) < 0 || s.expired(now)) return;
             bound = true;
             s.reading = this;
             changed();
         }
 
         /** Main thread. Zero restores the ordinary reveal/turn clock. */
-        void ended(long playbackAt) {
-            if (ended) return;
-            ended = true;
+        void ended(long playbackAt, String outcome) {
+            if (terminal) return;
+            terminal = true;
             Shown s = shown;
-            if (s == null || s.reading != this || epoch != generation) return;
-            s.reading = null;
-            if (paged && paired() && !s.privateAnswer) {
-                s.playedAt = playbackAt;
-                s.silentSuffix = s.key != msg;
+            boolean owner = s != null && s.reading == this && epoch == generation;
+            boolean live = owner && paged && paired() && !s.privateAnswer;
+            if (owner) {
+                s.reading = null;
+                if (live) {
+                    s.playedAt = playbackAt;
+                    s.silentSuffix = s.key != msg;
+                }
+                changed();
             }
-            changed();
+            String clock = bound && !live ? "retired" : playbackAt == 0 ? "60s" : "30s";
+            readingLog("timing outcome=" + outcome + " clock=" + clock);
         }
 
         private int index(Shown s) {
@@ -537,7 +542,7 @@ final class Glasses {
             logged = true;
             if (failure != null) manual(failure);
             else finished();
-            log("reading engine=" + (engine == null ? "unknown" : engine) + " ranges=" + ranges
+            readingLog("reading engine=" + (engine == null ? "unknown" : engine) + " ranges=" + ranges
                     + " outcome=" + (reason == null ? "followed" : reason));
         }
 
@@ -732,6 +737,14 @@ final class Glasses {
 
     private static void log(String line) {
         logger.accept(line);
+    }
+
+    static void readingLog(String line) {
+        try {
+            log(line);
+        } catch (RuntimeException ignored) {
+            // A diagnostic must never prevent the next reading or producer cleanup.
+        }
     }
 
     private static void say(String text) {
@@ -976,7 +989,9 @@ final class Glasses {
                     public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
                         synchronized (lock) {
                             if (!connected || !paired()) return;
-                            shown = heard(shown, Prefs.glassesChat(c), ses, msg, System.currentTimeMillis());
+                            Shown previous = shown;
+                            shown = heard(previous, Prefs.glassesChat(c), ses, msg, now());
+                            if (shown != null && shown != previous) WatchVoice.bind(msg);
                         }
                         changed();
                     }
