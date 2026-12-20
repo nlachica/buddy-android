@@ -894,9 +894,7 @@ final class ChatHub {
         final boolean lite = liteBefore(ses);
         // (lite: the leader carrying on by itself starts a conversation of its own too, so it is told the user's
         // request it carries on with; that request stays the one Continue tells again)
-        if (lite && sendingOwn && !ses.liteAsk.isEmpty()) {
-            forAgent += "\n\n[The user's last message to you, which the team works on:]\n\n" + ses.liteAsk;
-        }
+        if (lite && sendingOwn) forAgent = withAsk(ses, forAgent);
         final String ask = forAgent; // (what a lite run is for: Continue tells it again)
         final boolean fresh = ses.handover != null || ses.reseed;
         if (fresh) forAgent = (ses.handover != null ? handover(ses) : reseedText(ses)) + forAgent;
@@ -928,13 +926,7 @@ final class ChatHub {
             autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
             return e.getMessage() == null ? app.getString(R.string.hub_something_wrong) : e.getMessage();
         }
-        if (!ses.isolated && !lite) {
-            ses.liteAsk = "";
-            ses.liteEarlier = "";
-        } else if (!ses.isolated && !resuming && !sendingOwn) { // (Continue's own text says the task, from this)
-            ses.liteAsk = ask;
-            ses.liteEarlier = earlier;
-        }
+        keepAsk(ses, lite, resuming || sendingOwn, ask, earlier); // (Continue's own text says the task, from this)
         ses.interrupted = false;
         // the user writing in an archived chat brings it back (not a sub-agent's: its parent's chat lists it)
         if (!scheduled && !rule && !sendingOwn && ses.parent.isEmpty()) ses.archived = false;
@@ -976,6 +968,27 @@ final class ChatHub {
         run[0] = ses.runId;
         watch(ses);
         return null;
+    }
+
+    /** A lite leader carrying on by itself: its prompt, then the user's request the team works on. */
+    static String withAsk(Sessions.Session ses, String prompt) {
+        return ses.liteAsk.isEmpty() ? prompt
+                : prompt + "\n\n[The user's last message to you, which the team works on:]\n\n" + ses.liteAsk;
+    }
+
+    /**
+     * Lite: what the chat keeps as the user's request (liteAsk, liteEarlier), told again on Continue and when a team's
+     * leader carries on. toldAgain: this run is one of those two. fork 064: a background job's note is never it.
+     */
+    static void keepAsk(Sessions.Session ses, boolean lite, boolean toldAgain, String ask, String earlier) {
+        if (ses.isolated) return;
+        if (!lite) {
+            ses.liteAsk = "";
+            ses.liteEarlier = "";
+        } else if (!toldAgain && !ask.startsWith(JobWake.TAG)) {
+            ses.liteAsk = ask;
+            ses.liteEarlier = earlier;
+        }
     }
 
     /** A run has started: when its agent is slow, the chat says so, and after long enough the run is given up on. */

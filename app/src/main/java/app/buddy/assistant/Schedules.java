@@ -53,7 +53,9 @@ public final class Schedules extends BroadcastReceiver {
     static final class Later {
         final String id;
         final long at;
-        final String text;
+        String text; // (not final: a job's waiting note takes the next one in, see jobNote)
+        /** fork 064: a note from a background job (buddy-wake), not a message the agent scheduled. */
+        boolean job;
         /** A plain reminder: at its time the user gets it as a notification, and the agent doesn't run. */
         boolean remind;
         /** The run may end without a notification when there's no news (see ChatHub, QUIET). */
@@ -67,15 +69,22 @@ public final class Schedules extends BroadcastReceiver {
 
         JSONObject toJson() {
             try {
-                return new JSONObject().put("id", id).put("at", at).put("text", text).put("remind", remind).put("quiet", quiet);
+                // (a job's note has a key of its own: a Buddy without this feature skips the record, instead of sending
+                // it as "you scheduled this, do what it says")
+                return new JSONObject().put("id", id).put("at", at).put(job ? "jobText" : "text", text).put("remind", remind)
+                        .put("quiet", quiet);
             } catch (Exception e) {
                 return new JSONObject();
             }
         }
 
         static Later of(JSONObject o) {
-            if (o == null || o.optString("id").isEmpty() || o.optLong("at") <= 0 || o.optString("text").trim().isEmpty()) return null;
-            Later l = new Later(o.optString("id"), o.optLong("at"), o.optString("text"));
+            if (o == null || o.optString("id").isEmpty() || o.optLong("at") <= 0) return null;
+            boolean job = o.has("jobText");
+            String text = o.optString(job ? "jobText" : "text");
+            if (text.trim().isEmpty()) return null;
+            Later l = new Later(o.optString("id"), o.optLong("at"), text);
+            l.job = job;
             l.remind = o.optBoolean("remind");
             l.quiet = o.optBoolean("quiet");
             return l;
@@ -736,7 +745,9 @@ public final class Schedules extends BroadcastReceiver {
         Later l = claim == null ? null : claim.later;
         String text = l != null ? l.text : s.schedule.text;
         boolean locked = Triggers.locked(app);
-        StringBuilder prompt = new StringBuilder(l != null
+        boolean job = l != null && l.job; // fork 064: outside text, marked and fenced
+        String fence = job ? Untrusted.code() : null;
+        StringBuilder prompt = new StringBuilder(job ? JobWake.head(fence) : l != null
                 ? "[BUDDY_SCHEDULED] Earlier in this chat you scheduled the message below for " + english(l.at)
                 + " (schedule_message), and Buddy sent it now: the user may not be watching. Do what it says; approval "
                 + "cards still wait for them.\n"
@@ -763,9 +774,10 @@ public final class Schedules extends BroadcastReceiver {
                     .append(ChatHub.QUIET).append(", and Buddy won't notify them. Leave it out whenever there's news, ")
                     .append("a problem, or something for them to do.\n");
         }
-        prompt.append('\n').append(text);
+        prompt.append('\n').append(job ? JobWake.body(fence, text) : text);
         Plan sent = l == null ? s.schedule.copy() : null;
-        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString(), isolated, code -> {
+        String line = shown(l, text, job ? app.getString(R.string.job_wake_shown) : null);
+        String err = ChatHub.get(app).sendScheduled(s, line, prompt.toString(), isolated, code -> {
             boolean retry = code == Helper.BUSY;
             if (claim != null && !finishClaim(s, claim, retry && ChatHub.get(app).sessions.find(s.id) == s)) return;
             if (retry) busy(s, l, sent, event);
@@ -936,6 +948,55 @@ public final class Schedules extends BroadcastReceiver {
 
     private static final int MAX_LATER = 10;
     private static final long MAX_AHEAD_MS = 30 * 24 * 3600_000L;
+    /** fork 064: the most a chat's waiting job note holds. */
+    private static final int MAX_JOB_NOTES = 4000;
+
+    /** What the chat shows for a run: never a job's note (Smart review takes the chat's line as what the user asked). */
+    static String shown(Later l, String text, String jobLine) {
+        return l != null && l.job ? jobLine : text;
+    }
+
+    /**
+     * fork 064: a job's note waits in the chat, due at once. One that already waits takes it on a new line, so jobs that
+     * ended during one turn make one run. Null: too much waits already.
+     */
+    static Later jobNote(Sessions.Session s, String text, long now) {
+        for (Later l : s.later) {
+            if (!l.job) continue;
+            if (l.text.length() + 1 + text.length() > MAX_JOB_NOTES) return null;
+            l.text += "\n" + text;
+            return l;
+        }
+        Later l = new Later(java.util.UUID.randomUUID().toString().substring(0, 6), now, text);
+        l.job = l.quiet = true;
+        insertLater(s, l);
+        return l;
+    }
+
+    /** fork 064: POST /wake's note goes into its chat (from the server's thread): null once it waits there, or why not. */
+    static String jobWake(Context c, String chat, String text) {
+        java.util.concurrent.FutureTask<String> t = new java.util.concurrent.FutureTask<>(() -> {
+            ChatHub hub = ChatHub.get(c);
+            Sessions.Session s = hub.sessions.find(chat);
+            if (s == null) return "This chat is gone.";
+            if (!s.parent.isEmpty()) return "Only a main chat can be woken by a job: tell your leader instead.";
+            Later l = jobNote(s, text, System.currentTimeMillis());
+            if (l == null) return "Too many job notes are waiting in this chat.";
+            listen(c);
+            hub.sessions.save(s);
+            hub.changed();
+            fireLater(c, chat, l.id); // waits while the chat is busy, as a scheduled message does
+            return null;
+        });
+        main.post(t);
+        try {
+            return t.get();
+        } catch (Exception e) {
+            android.util.Log.w("BuddyWake", e);
+            return "Buddy couldn't queue it.";
+        }
+    }
+
 
     /**
      * schedule_message, list_scheduled and cancel_scheduled, from a phone tool's thread: what the agent is told. The
@@ -993,10 +1054,14 @@ public final class Schedules extends BroadcastReceiver {
                 + (exact(c) ? "" : " Android allows Buddy no exact alarms, so it may come a few minutes late.");
     }
 
-    private static String list(Sessions.Session s) {
+    static String list(Sessions.Session s) {
         if (s.later.isEmpty()) return "No scheduled messages in this chat.";
         StringBuilder b = new StringBuilder("Scheduled in this chat:");
-        for (Later l : s.later) b.append("\n").append(l.id).append(": ").append(english(l.at)).append(": ").append(l.text);
+        for (Later l : s.later) { // (a job's note is outside text: never listed as a message the agent scheduled)
+            b.append("\n").append(l.id).append(": ").append(english(l.at)).append(": ").append(l.job
+                    ? "(a note from a background job, not a message you scheduled: Buddy passes it on when the chat is free)"
+                    : l.text);
+        }
         return b.toString();
     }
 

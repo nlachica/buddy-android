@@ -543,7 +543,9 @@ final class Team {
                 // (not Buddy's own line from starting the team: "The team is on: go ahead.")
                 if (x.kind == Bubble.Kind.USER && !(x.isolated && x.scheduled) && x.toLeader && !x.text.trim().isEmpty()
                         && !x.text.trim().equals(BuddyApp.str(R.string.team_started_go))
-                        && !x.text.trim().equals(BuddyApp.str(R.string.team_setup_sent))) {
+                        && !x.text.trim().equals(BuddyApp.str(R.string.team_setup_sent))
+                        // fork 064: nor the line of a background job's note
+                        && !(x.scheduled && x.text.equals(BuddyApp.str(R.string.job_wake_shown)))) {
                     asked = x.text.trim();
                     break;
                 }

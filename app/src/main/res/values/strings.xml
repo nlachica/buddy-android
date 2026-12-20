@@ -983,6 +983,7 @@
     <string name="schedule_quiet_info">When a run finds nothing new, it ends without a notification. Its reply is still in the chat, and a problem always notifies you.</string>
     <string name="schedule_reminder_title">Reminder</string>
     <string name="schedule_reminder_line">Reminder: %1$s</string>
+    <string name="job_wake_shown">Automated note from a background job.</string>
     <string name="steps_view">View steps</string>
     <string name="steps_title">Steps</string>
     <string name="steps_intro">What the agent did on the phone in this chat\'s last 3 runs, with how the screen looked after each step. Kept only on this phone, deleted with the chat. Tap a picture to see it bigger.</string>
