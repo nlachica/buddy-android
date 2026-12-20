@@ -121,6 +121,7 @@ final class StepLog {
     private static void shoot(BuddyService svc, String chat, File out) {
         try {
             Thread.sleep(600);
+            if (CoreMode.holds(chat)) return; // 054: no picture of the Core thread
             if (Background.on(svc, chat) && Background.displayOf(chat) != Display.DEFAULT_DISPLAY) {
                 // a background chat's steps happen on its own display: the picture comes from there
                 byte[] jpg = Background.frame(svc, chat, SHORT_SIDE, 60);
@@ -129,6 +130,7 @@ final class StepLog {
                 }
                 return;
             }
+            if (CoreMode.hides(svc, Display.DEFAULT_DISPLAY)) return; // 054: the Claude app was moved here
             java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(1);
             svc.takeScreenshot(Display.DEFAULT_DISPLAY, svc.getMainExecutor(), new AccessibilityService.TakeScreenshotCallback() {
                 @Override
@@ -136,7 +138,7 @@ final class StepLog {
                     try {
                         Bitmap hw = Bitmap.wrapHardwareBuffer(r.getHardwareBuffer(), r.getColorSpace());
                         r.getHardwareBuffer().close();
-                        if (hw != null) {
+                        if (hw != null && !CoreMode.hides(svc, Display.DEFAULT_DISPLAY)) { // 054: or it came meanwhile
                             float scale = Math.min(1f, (float) SHORT_SIDE / Math.min(hw.getWidth(), hw.getHeight()));
                             Bitmap full = hw.copy(Bitmap.Config.ARGB_8888, false);
                             hw.recycle();

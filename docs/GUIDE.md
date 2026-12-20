@@ -145,6 +145,8 @@ Commands, including lights and home scenes, need the **Linux tools** chip on in 
 
 If a request takes over 20 seconds, Buddy also notifies you on the phone when it finishes. After two minutes Buddy ends the glasses reply and keeps working. You can find the answer in the chat that took the question.
 
+**Core mode** is a fast lane to the **Core** project in the Claude app. Say “Hi Memo, start core”; Buddy answers “Core mode on” once the Core thread is open. Until you say “exit core” (also “stop core” or “end core”), every question is typed into that thread by Buddy itself, with no agent of Buddy’s in between, and Core’s answer is read out and shown like any Hi Memo reply. Nothing of it is kept in a Buddy chat. It needs the Claude app signed in to your work account, with no other chat or project of yours named “Core”, and **Work in the background** on for the **Glasses** chat; that chat can’t use its hidden screen while the mode is on, and no chat can open the Claude app, or use a screen it is showing on. Buddy only reads and sends: it never approves what Core asks to do. If something goes wrong you hear why and the mode stays on; two failures in a row, or 10 minutes without a question, turn it off. If Buddy can’t get to the end of an answer it says “Answer cut off, see the phone”. The glasses’ long press does not leave Core mode, and questions that are not for work also go to Core while it is on.
+
 Turn off **Enable OpenClaw** to go back to Memo AI. To disable access in Buddy too, ask the agent to run `buddy_settings glasses/key ""` and approve removal. Making a new key disconnects the old one, so paste the replacement into both token fields.
 
 ### Phone tools in your own sessions

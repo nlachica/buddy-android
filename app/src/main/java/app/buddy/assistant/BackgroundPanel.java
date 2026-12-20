@@ -164,6 +164,7 @@ final class BackgroundPanel extends LinearLayout {
                 if (!wanted) return;
                 setVisibility(hasApp || always ? VISIBLE : GONE);
                 if (b != null) picture.setImageBitmap(b);
+                else if (CoreMode.noPicture(ses.id)) picture.setImageDrawable(null); // 054
                 app.setText(label);
                 if (Background.displayOf(ses.id) == android.view.Display.DEFAULT_DISPLAY
                         || (!always && android.os.SystemClock.elapsedRealtime() - ses.phoneToolAt > IDLE_MS)) {

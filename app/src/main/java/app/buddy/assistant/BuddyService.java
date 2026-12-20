@@ -118,6 +118,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         bubble = new Bubble(this);
         control = new ControlIndicator(this);
         ChatHub.get(this).addListener(workNotice);
+        CoreMode.settle(); // 054: a screen Core mode still held when Buddy stopped is closed
         workNotice.update(); // (clears one left by a process that was killed mid-run)
         bubble.show();
         WakeWord.ensure(this); // after a reboot or an update nothing else resumes: starts it, or posts the tap to start
