@@ -38,6 +38,47 @@ public class WorkNoticeTest {
         assertTrue(work.contains(".addAction(new Notification.Action.Builder(null, svc.getString(R.string.control_stop), stop)"));
     }
 
+    private static final int KEEP = WorkNotice.Gate.KEEP, POST = WorkNotice.Gate.POST, CANCEL = WorkNotice.Gate.CANCEL;
+
+    @Test
+    public void postsNothingWhileGlassesAreConnectedAndAgainAfter() {
+        WorkNotice.Gate g = new WorkNotice.Gate();
+        assertEquals(POST, g.next("a", false));
+        assertEquals(CANCEL, g.next("a", true)); // they connect
+        assertEquals(KEEP, g.next("a, b", true)); // chats start, stop and change: nothing is posted
+        assertEquals(KEEP, g.next(null, true));
+        assertEquals(KEEP, g.next("b", true));
+        assertEquals(POST, g.next("b", false)); // they disconnect
+    }
+
+    /** A pending first Bluetooth lookup reads as connected. */
+    @Test
+    public void startupLookupThenGlasses() {
+        WorkNotice.Gate g = new WorkNotice.Gate();
+        assertEquals(CANCEL, g.next("a", true)); // clears a leftover, posts nothing
+        assertEquals(KEEP, g.next("a, b", true)); // a due task starts before the answer
+        assertEquals(KEEP, g.next("a, b", true)); // the answer: glasses
+        assertEquals(POST, g.next("a, b", false));
+    }
+
+    @Test
+    public void startupLookupWithoutGlasses() {
+        WorkNotice.Gate g = new WorkNotice.Gate();
+        assertEquals(CANCEL, g.next("a", true));
+        assertEquals(POST, g.next("a", false)); // the first answer, or the timeout
+    }
+
+    @Test
+    public void withoutGlassesItBehavesAsBefore() {
+        WorkNotice.Gate g = new WorkNotice.Gate();
+        assertEquals(CANCEL, g.next(null, false)); // fresh: clears one left by an earlier process
+        assertEquals(POST, g.next("a", false));
+        assertEquals(KEEP, g.next("a", false));
+        assertEquals(POST, g.next("b", false));
+        assertEquals(CANCEL, g.next(null, false));
+        assertEquals(KEEP, g.next(null, false));
+    }
+
     @Test
     public void workTitlesLeaveTheAppNameToAndroid() throws Exception {
         Pattern title = Pattern.compile("<string name=\"work_title\"[^>]*>(.*?)</string>", Pattern.DOTALL);

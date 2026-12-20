@@ -7,30 +7,48 @@ import android.content.Intent;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * While a chat works without the phone's screen (on a hidden screen, in the background browser, with Linux tools, or
  * thinking), a quiet notification says so and can stop it. The bubble says the same, but it can be hidden, and with
  * the phone locked or a full-screen app in front nothing else told that an agent was at work. A task on the phone's
  * own screen has the control chip (ControlIndicator), a paused one AutoPause's notification: then this one goes.
+ * While MemoMind glasses are connected it isn't posted at all (057).
  */
 final class WorkNotice implements ChatHub.Listener {
     static final String ACTION_STOP = "app.buddy.assistant.STOP_RUNS", EXTRA_OUTSIDE_ONLY = "outsideOnly",
             EXTRA_OUTSIDE = "outside";
     private static final int ID = 11;
 
+    /** What update() does with the notification next. No Android in it, so the tests run it. */
+    static final class Gate {
+        static final int KEEP = 0, POST = 1, CANCEL = 2;
+        /** The chats it names now (null: not showing), so it's posted again only when they change. */
+        private String shown;
+        /** Nothing was posted or cleared yet: a notice left by an earlier process (killed mid-run) may still be there. */
+        private boolean fresh = true;
+
+        int next(String want, boolean glasses) {
+            if (glasses) want = null; // 057: MemoMind puts every post on the glasses, over the reply
+            if (!fresh && java.util.Objects.equals(want, shown)) return KEEP;
+            fresh = false;
+            shown = want;
+            return want == null ? CANCEL : POST;
+        }
+    }
+
     private final BuddyService svc;
-    /** The chats it names now (null: not showing), so it's posted again only when they change. */
-    private String shown;
-    /** Nothing was posted or cleared yet: a notice left by an earlier process (killed mid-run) may still be there. */
-    private boolean fresh = true;
+    private final BooleanSupplier glasses;
+    private final Gate gate = new Gate();
     /** The service is going (see remove): nothing is posted any more. */
     private boolean gone;
 
     private final Runnable recheck = this::update;
 
-    WorkNotice(BuddyService svc) {
+    WorkNotice(BuddyService svc, BooleanSupplier glasses) {
         this.svc = svc;
+        this.glasses = glasses;
     }
 
     @Override
@@ -66,11 +84,10 @@ final class WorkNotice implements ChatHub.Listener {
         // (which sessions too: two computers can have the same name, and Stop must stop the ones named now)
         String want = names.isEmpty() ? null : key + "\n" + android.text.TextUtils.join(", ", names) + "\n"
                 + android.text.TextUtils.join(",", outside);
-        if (!fresh && (want == null ? shown == null : want.equals(shown))) return;
-        fresh = false;
-        shown = want;
+        int next = gate.next(want, glasses.getAsBoolean());
+        if (next == Gate.KEEP) return;
         NotificationManager nm = svc.getSystemService(NotificationManager.class);
-        if (want == null) {
+        if (next == Gate.CANCEL) {
             nm.cancel(ID);
             return;
         }
@@ -105,7 +122,6 @@ final class WorkNotice implements ChatHub.Listener {
     /** The service is going: nothing of it stays in the shade. */
     void remove() {
         gone = true;
-        shown = null;
         svc.getSystemService(NotificationManager.class).cancel(ID);
     }
 }

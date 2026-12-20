@@ -62,7 +62,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
     private McpServer server;
     private AutoPause autoPause;
     private final KeepAwake keepAwake = new KeepAwake(this);
-    private final WorkNotice workNotice = new WorkNotice(this);
+    private final WorkNotice workNotice = new WorkNotice(this, () -> false);
 
     /** An outside session started or stopped working on the phone (main thread): the notification follows. */
     void outsideChanged() {
