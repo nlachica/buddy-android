@@ -83,3 +83,7 @@ result), and its group is taken from the first sample that has it.
 F4: accepted - the sentence now says AOSP predicts no difference between the two requests (the own-group flag wins
 either way, a group other than 0 for both), that this phone answers 0 with the flag, and that its answer without is
 unknown.
+
+## Round 3 - Plan Reviewer (gpt-6.3-astra)
+F1 [major] The device checks can send private content from outside the test app to the agent - Runs 2 and 3 request `read_screen` (plan.md:176-185). Even a successful hidden-screen read includes a toast from any other app in the last eight seconds, with no display or package filter tying it to the test app (Tools.java:725,1519-1520,2686, BuddyService.java:294-312). Also, in a Lite chat, if the app has no accessible window yet, the ordinary run's unlocked read switches to the user's real screen (Tools.java:654-660,1397-1411). Choosing a nonprivate test app doesn't cover either source (brief.md:16). -> Remove the reads from both test prompts and explicitly stop on a failed launch. Use the timed hidden-screen `open_app` results and filtered display, power and lock samples to verify the current blocker. Keep any later proof of UI contents pending until it can be confined to the test app.
+VERDICT: REVISE
