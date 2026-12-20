@@ -105,3 +105,11 @@
 - Question 1: take the recommended answer. Buddy's Linux is one trusted space; a wake credential works for its own chat only, and Buddy refuses screen text, notifications without a shell, chats without Linux tools and anything without a valid credential. Nicholas's standing rule is to decide small things and keep work moving.
 - Round 3 F1 (major) is binding for the coder: a wake note must never become the chat's "user's last message", meaning `ses.liteAsk` or the team's replay under "The user's last message to you". Store or replay it only as an automated note, like a scheduled message. Add a test that shows a Lite team leader woken by a job still replays the user's real last message.
 - Everything else in the plan stands. Proceed to code.
+
+## 2026-12-20 - A job's run is never a lite chat's kept request (orchestrator's F1)
+- Options: (a) a `[BUDDY_JOB]` run leaves `liteAsk`/`liteEarlier` as they were, and `Team.carried` skips the job's line;
+  (b) keep the note too, under a heading of its own, for carry-on and Continue (plan review round 3).
+- Choice: (a), in `ChatHub.keepAsk`/`withAsk` (pure, tested), because it needs no saved field. So Continue after a
+  cut-off job run, and a lite leader carrying on after one, retell the user's request and not the note. This replaces
+  the plan's "no `ChatHub` change" and its accepted "a member's handoff quotes that line as the latest message".
+- By: Coder (claude-sonnet-5-5)
