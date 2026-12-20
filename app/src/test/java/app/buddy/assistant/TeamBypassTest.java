@@ -7,6 +7,8 @@ import static org.junit.Assert.assertTrue;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.junit.Test;
 
@@ -217,6 +219,33 @@ public class TeamBypassTest {
         inOrder(body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money, boolean skipped)"),
                 "if (skipped) skippedTabs.add(tab);", "Browser.answerDialog(key, ok);", "skippedTabs.remove(tab);");
         has(body("BrowserTools", "private String tabs("), "skippedTabs.remove(id);");
+    }
+
+    // -------------------------------------------------- what the user reads where the mode is chosen
+
+    @Test
+    public void everyTextThatOffersBypassSaysMembersFollow() throws Exception {
+        String[] card = new String[1];
+        SettingsTool.change(SettingsTool.approvals("c1", "Trip", null, () -> "", v -> { }), "bypass",
+                "%1$s / %2$s / %3$s", text -> {
+                    card[0] = text;
+                    return "APPROVED";
+                }, Runnable::run);
+        Matcher m = Pattern.compile("<string name=\"chat_approvals_bypass_sum\">(.*?)</string>")
+                .matcher(source("res/values/strings.xml"));
+        assertTrue(m.find());
+        String guide = source("assets/linux/GUIDE.md");
+        for (String text : new String[]{m.group(1).replace("\\'", "'"), card[0], line(guide, "- **Bypass** (nlachica fork)")}) {
+            has(text, "working team members");
+            has(text, "Buddy's cards");
+        }
+        has(line(guide, "- **Approvals:** a member can't ask you questions."), "**Bypass**");
+    }
+
+    private static String line(String text, String start) {
+        int from = text.indexOf(start);
+        assertTrue(start, from >= 0);
+        return text.substring(from, text.indexOf('\n', from));
     }
 
     private static String source(String path) throws Exception {

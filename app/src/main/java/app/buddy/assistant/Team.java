@@ -327,7 +327,7 @@ final class Team {
                 + (look ? "- Only look things up. Never send, post, buy, pay, book, delete, install or change settings, and "
                 + "don't sign in anywhere: Buddy refuses those for you. If your part needs one, say what should be done.\n"
                 : "- You work like the chat's agent: you may make and change things. What you send, post, buy or delete "
-                + "comes to the user on a card first, in your name.\n")
+                + "may come to the user on a card first, in your name: the chat's approvals setting decides.\n")
                 + "- You can't ask the user questions: where something is unclear, decide sensibly and say what you assumed.\n"
                 + (screen ? (TURN.equals(t.apps) ? "- You have a hidden phone screen of your own. An app another member "
                 + "uses is yours when it is free: open_app waits for it.\n"
