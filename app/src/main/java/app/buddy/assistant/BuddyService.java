@@ -62,7 +62,9 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
     private McpServer server;
     private AutoPause autoPause;
     private final KeepAwake keepAwake = new KeepAwake(this);
-    private final WorkNotice workNotice = new WorkNotice(this);
+    /** 057: the work notice is held back while MemoMind glasses are connected. */
+    private final GlassesBt glassesBt = new GlassesBt(this, () -> this.workNotice.update());
+    private final WorkNotice workNotice = new WorkNotice(this, glassesBt::connected);
 
     /** An outside session started or stopped working on the phone (main thread): the notification follows. */
     void outsideChanged() {
@@ -499,6 +501,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         keepAwake.remove();
         ChatHub.get(this).removeListener(workNotice);
         workNotice.remove();
+        glassesBt.stop();
         if (marks != null) marks.clear();
         if (bubble != null) bubble.remove();
         if (control != null) control.end();
