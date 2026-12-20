@@ -77,7 +77,7 @@ final class Browser {
     private static final Map<String, JSONObject> pages = new ConcurrentHashMap<>();
     /** A JavaScript dialog (alert, confirm, …) waiting on a tab, by session. */
     private static final Map<String, JSONObject> dialogs = new ConcurrentHashMap<>();
-    /** 059: tabs whose last tap or Enter went ahead on a card Bypass skipped, until their dialog is answered. */
+    /** 059: tabs whose last tap, Enter or dialog went ahead on a card Bypass skipped. */
     static final Set<String> skippedTabs = ConcurrentHashMap.newKeySet();
     /** Live views: chat key → its frame sinks, and the session its screencast runs in. */
     private static final Map<String, List<Frames>> viewers = new ConcurrentHashMap<>();

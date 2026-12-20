@@ -100,3 +100,10 @@
 - Choice: ask when `WebDevices.money` or `Bypass.secretOrMoney` matches the whole message, only after a skipped opener,
   because a word list would miss the next phrasing and other chats keep upstream's behaviour.
 - By: Coder (claude-sonnet-5-5), on Code Reviewer (gpt-6.3-astra) F1
+
+## 2026-12-19 - Only a person's answer ends a tab's skipped sequence (code review round 2 F1)
+- Options: clear the mark on any answered "Are you sure?" (the entry above and amendment 2); set it again when the
+  dialog's own card was skipped, clear it only on a person's OK or Cancel.
+- Choice: the second, because a skipped dialog card approved nothing either, so the page's next question ("Withdraw
+  funds?") must still ask. An OK with no card leaves the mark. This replaces the clearing rule above.
+- By: Coder (claude-sonnet-5-5), on Code Reviewer (gpt-6.3-astra) round 2 F1

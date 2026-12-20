@@ -222,16 +222,32 @@ public class TeamBypassTest {
                 "Browser.answerDialog(key, ok);"); // a denial sends Cancel
     }
 
+    /** A dialog card Bypass skipped is a skipped action too: a second question in that tab asks, whatever it says. */
+    @Test
+    public void aSecondDialogAfterASkippedOneStillAsks() throws Exception {
+        for (String second : new String[]{"Withdraw funds?", "Share password?"}) {
+            assertFalse(second, BrowserTools.dialogAsks(false, true, false, second)); // without the mark: OK
+            for (boolean bypass : new boolean[]{true, false}) {
+                assertTrue(second, BrowserTools.dialogAsks(false, bypass, true, second));
+            }
+        }
+        assertTrue(WebDevices.money("Withdraw funds?")); // phone-only
+        String s = body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money, boolean skipped)");
+        inOrder(s, "ok = answer.startsWith(\"APPROVED\");", "mark(tab, BuddyService.BYPASSED.equals(answer));",
+                "Browser.answerDialog(key, ok);");
+        assertFalse(s, s.contains("mark(tab, false)")); // an OK with no card leaves the mark
+    }
+
     /** The skip outlives the check 500 ms after the tap, for that tab only. */
     @Test
-    public void theSkipStaysWithItsTabUntilItsDialogIsAnswered() throws Exception {
+    public void theSkipStaysWithItsTabUntilAPersonAnswers() throws Exception {
         has(body("BrowserTools", "private void markSkipped("), "mark(Browser.tab(key, false), skipped);");
         inOrder(body("BrowserTools", "private static void mark("), "if (tab == null) return;",
                 "if (skipped) Browser.skippedTabs.add(tab);", "else Browser.skippedTabs.remove(tab);");
         has(body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money) throws"),
                 "pendingDialog(key, approved, money, tab != null && Browser.skippedTabs.contains(tab))");
         inOrder(body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money, boolean skipped)"),
-                "if (skipped) mark(tab, true);", "Browser.answerDialog(key, ok);", "mark(tab, false);");
+                "if (skipped) mark(tab, true);", "Browser.answerDialog(key, ok);");
     }
 
     /** A tab that goes (closed by anyone, or with the whole browser) takes its mark, and only its own. */

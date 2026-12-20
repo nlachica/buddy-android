@@ -577,9 +577,11 @@ final class BrowserTools {
             String answer = WebDevices.money(judged) ? WebDevices.askOnPhone(svc, ask)
                     : svc.askConfirm(ask, false, !money && !moneySite(key) && !Bypass.secretOrMoney(full));
             ok = answer.startsWith("APPROVED");
+            // 059: a card Bypass skipped is a new skipped action; only a person's answer ends that. Before answering:
+            // the page may ask again at once
+            mark(tab, BuddyService.BYPASSED.equals(answer));
         }
         Browser.answerDialog(key, ok);
-        mark(tab, false);
         return "The page asked “" + msg + "”: Buddy answered " + (ok ? "OK" : "Cancel (the user didn't approve)") + ".";
     }
 }
