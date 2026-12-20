@@ -45,3 +45,10 @@ Verifier records the checks.
 F5: accepted - the pending device check now names its preconditions (Phone commands on, background mode set up,
 Linux tools on in the chat, the chat's "ask before phone commands" in effect, a command with no earlier confirm) and
 repeats the same command with the chat set to Ask, where the card must come back.
+
+## Round 2 - Plan Reviewer (gpt-6.3-astra)
+F1 [major] A payment dialog already open when Bypass ends can still get an automatic OK - Round 1's fix handles short prompts. A page can open its dialog immediately after a skipped Send, before the leader switches to Ask during the 500 ms wait. Buddy already holds the full message (`Browser.java:486-488,658-660`). I checked the risk pattern against 301 neutral characters followed by “ Pay $20?”. It matches the full message and misses the display text (`ChatHub.java:3409-3412`). With the proposed `approved=false` and Bypass now off, `BrowserTools.java:538-546` therefore sends OK without reaching either card. Clipping also affects which device can approve. If the same message starts with “Send ”, the risk check passes but `WebDevices.money(msg)` misses Pay and the card loses its phone-only routing (`WebDevices.java:160-175`). Ordinary Ask previously required the user's approval for the Send itself. No one approved either step here. -> Carry the skipped result into the dialog check for click, retry and Enter. For a skipped opener, use the full message for both risk and phone-only routing and let the current mode decide whether an eligible card skips. Leave other openers unchanged. Test both long prompts after revocation and that denial prevents OK.
+
+F2 [minor] The routing checks omit location - The plan names location as an inherited skip (`plan.md:7-9`), but the tests at `plan.md:137-149` and the smoke check would pass if it stopped opting in or lost its Android permission check. -> Include `PhoneTools.location` in the existing source checks. Verify the three-argument opt-in, the return on denial and the separate Android permission gate before location access (`PhoneTools.java:816-824`).
+
+VERDICT: REVISE
