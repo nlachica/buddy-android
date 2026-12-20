@@ -589,6 +589,10 @@ bash ./opencode-db.sh || failed=$((failed + 1))
 n=$((n + 1))
 bash ./onphone-get.sh || failed=$((failed + 1))
 
+# buddy-wake (fork 064), with a stand-in curl
+n=$((n + 1))
+bash ./buddy-wake.sh || failed=$((failed + 1))
+
 # Auto's limit recogniser on these fixtures (limit_* are limits, error_* are not) and its switch against two stub
 # services: Java on this computer (tools/limits-test.sh); said, not failed, where there is no JDK
 # Muse Code on Default: muse-spark-1.3 while Muse lists it (not its own "-contributor" default), Muse's own default
@@ -632,7 +636,7 @@ cat > "$H/capture" <<EOF
 case \${1:-} in --help) echo '--system-prompt-snapshot <on|off>'; exit 0 ;; --version|inspect|models) exit 0 ;; esac
 jq -cn '\$ARGS.positional' --args -- "\$@" > "$H/cap-args"
 { printf '%s\n' "\$@" "BUDDY_TOKEN=\${BUDDY_TOKEN:-}"
-  printf '%s\n' "IS_SANDBOX=\${IS_SANDBOX:-}" "ANTHROPIC_BASE_URL=\${ANTHROPIC_BASE_URL:-}"
+  printf '%s\n' "IS_SANDBOX=\${IS_SANDBOX:-}" "BUDDY_WAKE=\${BUDDY_WAKE:-}" "ANTHROPIC_BASE_URL=\${ANTHROPIC_BASE_URL:-}"
   for a in "\$@"; do a=\${a#@}; [ -f "\$a" ] && cat "\$a"; done
   for f in "\${GROK_HOME:-/nil}/config.toml" "\${VIBE_HOME:-/nil}/config.toml" "\${PI_CODING_AGENT_DIR:-/nil}/mcp.json" \\
       "\${XDG_CONFIG_HOME:-/nil}/muse/settings.json" "\${COPILOT_CUSTOM_INSTRUCTIONS_DIRS:-/nil}/.github/instructions/buddy.instructions.md"; do
@@ -806,6 +810,10 @@ as_agent turn claude 1 proj; expect bypass-turn-after next_run
 for a in opencode grok copilot pi vibe muse; do
   as_agent "by$a" "$a" 1 proj "" bypass; expect "bypass-$a" "linux_$a"
   expect "bypass-$a-no-flags" no_bypass
+done
+# (fork 064) the chat's wake credential, which Helper.command puts in buddy-run's environment, reaches the agent
+for a in claude codex opencode agy grok copilot pi vibe muse; do
+  BUDDY_WAKE=wake-fixture as_agent "wake$a" "$a" 1 proj; expect "wake-env-$a" has BUDDY_WAKE=wake-fixture
 done
 rm -rf "$H/.local/bin/curl" "$H/.local/bin/opencode" "$H/.local/lib" "$H/.buddy/mcp-servers.json" "$H/.buddy/browser-on" "$H/capture"
 n=$((n + 1))
