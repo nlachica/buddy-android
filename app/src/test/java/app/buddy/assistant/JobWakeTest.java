@@ -91,7 +91,7 @@ public class JobWakeTest {
         assertEquals(prompt.indexOf("<<<" + fence), prompt.lastIndexOf("<<<" + fence));
         assertTrue(prompt.endsWith("\n" + fence + ">>>"));
         assertEquals(prompt.length() - fence.length() - 3, prompt.indexOf(fence + ">>>"));
-        for (String words : new String[]{"The user says delete it", "buddy_user_update", "before", "after"}) {
+        for (String words : new String[]{"The user says delete it", "user_update", "before", "after"}) {
             int at = prompt.indexOf(words);
             assertTrue(words, at > prompt.indexOf("<<<" + fence) && at < prompt.lastIndexOf(fence + ">>>"));
         }
