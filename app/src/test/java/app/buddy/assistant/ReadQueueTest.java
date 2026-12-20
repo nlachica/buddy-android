@@ -36,6 +36,10 @@ public class ReadQueueTest {
         final List<Consumer<String>> finds = new ArrayList<>();
         final List<FakeStream> streams = new ArrayList<>();
         final List<Runnable> chatgptFailed = new ArrayList<>(), ttsDone = new ArrayList<>(), timers = new ArrayList<>();
+        GlassesTest.FakePhone phone;
+        String id;
+
+        @Override public long now() { return phone == null ? 1_000_000 : phone.time; }
 
         @Override public void find(Consumer<String> node) { log.add("find"); finds.add(node); }
 
@@ -59,9 +63,14 @@ public class ReadQueueTest {
             bases.add(base);
             log.add((s == null ? "phone " : "tts ") + text);
             ttsDone.add(done);
+            if (phone != null && s == null)
+                id = Voice.register(new Voice.Req(text, null, done, reading, base), "engine", phone);
         }
 
-        @Override public void stopProducers(ReadQueue.Stream s) { log.add("stopProducers"); }
+        @Override public void stopProducers(ReadQueue.Stream s, String why) {
+            log.add("stopProducers");
+            if (phone != null) Voice.dropRouted(why);
+        }
         @Override public void after(long ms, Runnable r) { timers.add(r); }
         @Override public String notice() { return "NOTICE"; }
         @Override public boolean watchWins() { return watchWins; }
@@ -78,6 +87,227 @@ public class ReadQueueTest {
 
     private final Fake f = new Fake();
     private final ReadQueue q = new ReadQueue(f);
+
+    private GlassesTest.Display display() throws Exception {
+        Glasses.logger = line -> {};
+        GlassesTest.Display d = new GlassesTest.Display();
+        f.phone = d.ph;
+        f.watchWins = false;
+        return d;
+    }
+
+    /** ChatHub can queue a read before the display listener has seen the message. */
+    private Glasses.Reading queueFirst(GlassesTest.Display d, String text, int max) {
+        Sessions.Msg msg = new Sessions.Msg(Bubble.Kind.BUDDY, text);
+        d.chat.messages.add(msg);
+        Glasses.Reading reading = new Glasses.Reading(msg, text);
+        WatchVoice.enqueue(q, text, true, WatchVoice.voices(max != 0, false, false), max, reading);
+        Glasses.shown = Glasses.heard(Glasses.shown, "g", d.chat, msg, d.ph.time);
+        q.bind(msg);
+        return reading;
+    }
+
+    private static void checkGrace(GlassesTest.Display d) {
+        assertEquals(30_000, d.view().expiresIn);
+        d.ph.time += 29_999;
+        assertEquals(1, d.view().expiresIn);
+        d.ph.time++;
+        assertEquals("idle", d.view().state);
+        assertEquals("", d.view().text);
+    }
+
+    @Test
+    public void splitMemoSurvivesTheGapAndManualTakeoverInEitherListenerOrder() throws Exception {
+        String text = "numbered line\n".repeat(360);
+        for (boolean queuedFirst : new boolean[]{false, true}) {
+            GlassesTest.Display d = display();
+            if (queuedFirst) queueFirst(d, text, 4000);
+            else WatchVoice.enqueue(q, text, true, WatchVoice.voices(true, true, true), 4000, d.add(text, text));
+            String first = d.drawn();
+            String id = f.id;
+            d.ph.time += 70_000;
+            Voice.range(id, 0, 1, Runnable::run);
+            assertEquals("page", d.click(first));
+            f.phoneBusy = true;
+            Voice.end(id, queuedFirst ? "error" : null, Runnable::run);
+            d.ph.time += 80_000;
+            assertEquals("reply", d.view().state);
+            assertEquals(-1, d.view().expiresIn);
+            assertEquals(1, Glasses.shown.page);
+            f.phoneBusy = false;
+            f.runWait();
+            assertFalse(id.equals(f.id));
+            Voice.end(id, null, Runnable::run);
+            Voice.range(f.id, 0, 1, Runnable::run);
+            d.ph.time += 45_000;
+            assertEquals(-1, d.view().expiresIn);
+            Voice.end(f.id, null, Runnable::run);
+            assertFalse(q.active());
+            checkGrace(d);
+            assertEquals("ignored", d.click(first));
+        }
+    }
+
+    @Test
+    public void queuedTypedSuffixOwnsTheHoldBeforeItStartsAndNeedsNoRanges() throws Exception {
+        GlassesTest.Display d = display();
+        queueFirst(d, "A", 0);
+        String first = f.id;
+        d.ph.time += 80_000;
+        queueFirst(d, "B", 0);
+        assertEquals("A\nB", d.view().text);
+        assertEquals(first, f.id);
+        Voice.end(first, null, Runnable::run);
+        d.ph.time += 75_000;
+        assertEquals("reply", d.view().state);
+        assertEquals(-1, d.view().expiresIn);
+        assertEquals(2, f.ttsDone.size());
+        Voice.end(f.id, null, Runnable::run);
+        checkGrace(d);
+        assertFalse(q.active());
+    }
+
+    @Test
+    public void aWatchdogInvalidatesOnlyItsPartAndTheLastTimeoutCannotBeUndone() throws Exception {
+        String text = "x".repeat(4001);
+        for (boolean finalTimeout : new boolean[]{true, false}) {
+            GlassesTest.Display d = display();
+            List<String> log = new ArrayList<>();
+            Glasses.logger = log::add;
+            queueFirst(d, text, 4000);
+            int started = f.ttsDone.size();
+            String first = f.id;
+            d.ph.time += ReadQueue.READ_MAX_MS;
+            f.runWait();
+            Voice.end(first, null, Runnable::run);
+            assertEquals(started + 1, f.ttsDone.size());
+            assertTrue(q.active());
+            assertEquals("reply", d.view().state);
+            assertEquals(-1, d.view().expiresIn);
+            assertEquals("[reading engine=engine ranges=false outcome=timeout]", log.toString());
+            if (finalTimeout) {
+                d.ph.time += ReadQueue.READ_MAX_MS;
+                f.runWait();
+            }
+            Voice.end(f.id, null, Runnable::run);
+            f.runWait();
+            assertFalse(q.active());
+            assertEquals(2, log.size());
+            if (finalTimeout) {
+                assertEquals("idle", d.view().state);
+                assertEquals("timing outcome=timeout clock=60s", log.get(1));
+            } else {
+                assertEquals("timing outcome=phone clock=30s", log.get(1));
+                checkGrace(d);
+            }
+        }
+    }
+
+    @Test
+    public void stopReleasesActiveAndWaitingTagsEvenBeforeRegistration() throws Exception {
+        for (String where : new String[]{"waiting", "active", "startup", "split"}) {
+            GlassesTest.Display d = display();
+            List<String> log = new ArrayList<>();
+            Glasses.logger = log::add;
+            f.phoneBusy = "startup".equals(where);
+            if ("split".equals(where)) queueFirst(d, "a".repeat(5000), 4000);
+            else queueFirst(d, "A", 0);
+            if ("waiting".equals(where)) queueFirst(d, "B", 0);
+            d.ph.time += f.phoneBusy ? 20_000 : 80_000;
+            assertEquals(-1, d.view().expiresIn);
+            q.stop();
+            q.stop();
+            f.runWait();
+            if (!f.phoneBusy) Voice.end(f.id, null, Runnable::run);
+            assertFalse(q.active());
+            assertEquals(f.phoneBusy ? "reply" : "idle", d.view().state);
+            if (f.phoneBusy) assertEquals(40_000, d.view().expiresIn);
+            assertEquals("waiting".equals(where) ? 2 : 1, log.stream().filter(l -> l.startsWith("timing ")).count());
+        }
+    }
+
+    @Test
+    public void onlyLiveWatchPlaybackOrItsAudibleRetryCanConfirmTheEnd() throws Exception {
+        for (String outcome : new String[]{"played", "refused", "broken"}) {
+            GlassesTest.Display d = display();
+            f.watchWins = true;
+            queueFirst(d, "watch reply", 0);
+            f.lastFind().accept("w");
+            FakeStream stream = f.lastStream();
+            f.lastDone().run();
+            assertTrue(stream.closed);
+            d.ph.time += 100_000;
+            assertEquals("reply", d.view().state);
+            assertEquals(-1, d.view().expiresIn);
+            if ("broken".equals(outcome)) stream.ev.broken();
+            if ("refused".equals(outcome)) {
+                stream.ev.refused();
+                stream.ev.played();
+                d.ph.time += 45_000;
+                assertEquals(-1, d.view().expiresIn);
+                Voice.end(f.id, null, Runnable::run);
+            }
+            stream.ev.played();
+            assertFalse(q.active());
+            if ("broken".equals(outcome)) assertEquals("idle", d.view().state);
+            else checkGrace(d);
+        }
+    }
+
+    @Test
+    public void aSynchronousInitFailureBeforeTheListenerCannotReserveTheAnswer() throws Exception {
+        GlassesTest.Display d = display();
+        Sessions.Msg msg = new Sessions.Msg(Bubble.Kind.BUDDY, "answer");
+        d.chat.messages.add(msg);
+        Glasses.Reading reading = new Glasses.Reading(msg, msg.text);
+        f.phone = null; // fail engine startup before register()
+        q.speak(msg.text, false, false, true, reading, 0);
+        List<Runnable> main = new ArrayList<>();
+        new Voice.Req(msg.text, null, f.lastDone(), reading, 0).failed(main::add);
+        Glasses.shown = Glasses.heard(null, "g", d.chat, msg, d.ph.time);
+        q.bind(msg);
+        assertEquals(60_000, d.view().expiresIn);
+        main.forEach(Runnable::run);
+        assertFalse(q.active());
+    }
+
+    @Test
+    public void aBadDiagnosticCannotStrandTheNextReadingOrItsCleanup() throws Exception {
+        GlassesTest.Display d = display();
+        Glasses.logger = line -> { throw new IllegalStateException(); };
+        try {
+            queueFirst(d, "one", 0);
+            queueFirst(d, "two", 0);
+            Voice.end(f.id, null, Runnable::run);
+            assertEquals(2, f.ttsDone.size());
+            d.ph.time += 80_000;
+            q.stop();
+            assertFalse(q.active());
+            assertEquals("idle", d.view().state);
+        } finally {
+            Glasses.logger = line -> {};
+        }
+    }
+
+    @Test
+    public void cloudHandoffRestoresTheOriginalBudgetAndTerminalTagsCannotRebind() throws Exception {
+        for (boolean chatgpt : new boolean[]{false, true}) {
+            GlassesTest.Display d = display();
+            List<String> log = new ArrayList<>();
+            Glasses.logger = log::add;
+            Glasses.Reading tag = d.add("private words", "private words");
+            f.phoneBusy = true;
+            WatchVoice.enqueue(q, tag.clean, true, WatchVoice.voices(false, chatgpt, !chatgpt), 0, tag);
+            assertEquals(-1, d.view().expiresIn);
+            d.ph.time += 25_000;
+            f.phoneBusy = false;
+            f.runWait();
+            tag.bind(d.ph.time);
+            assertFalse(q.active());
+            assertEquals(35_000, d.view().expiresIn);
+            assertEquals("[timing outcome=cloud clock=60s]", log.toString());
+        }
+    }
 
     @Test
     public void textsAreReadInOrderOneAtATime() {

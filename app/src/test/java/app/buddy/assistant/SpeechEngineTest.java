@@ -41,6 +41,109 @@ public class SpeechEngineTest {
     private static final int ROW_8 = TEXT.indexOf("8"), ROW_15 = TEXT.indexOf("15");
 
     @Test
+    public void delayedCompletionUsesReceiptTimeEvenWithoutUsableRanges() throws Exception {
+        for (boolean invalid : new boolean[]{false, true}) {
+            GlassesTest.Display d = new GlassesTest.Display();
+            Glasses.Reading tag = d.narrate(TEXT);
+            Glasses.logger = line -> {};
+            String first = d.drawn();
+            List<Runnable> main = new ArrayList<>();
+            int[] done = {0};
+            String id = Voice.register(new Voice.Req(TEXT, null, () -> done[0]++, tag, 0), "engine", d.ph);
+            d.ph.time += 90_000;
+            if (invalid) Voice.range(id, 0, TEXT.length() + 1, Runnable::run);
+            Voice.end(id, null, main::add);
+            d.ph.time += 12_000;
+            Voice.end(id, null, main::add);
+            Voice.range(id, ROW_8, ROW_8 + 1, main::add);
+            assertEquals(18_000, d.view().expiresIn);
+            assertEquals(0, done[0]);
+            if (invalid) {
+                d.ph.time += 18_000;
+                assertEquals("ignored", d.click(first));
+                assertEquals("idle", d.view().state);
+            } else {
+                assertEquals("page", d.click(first));
+                assertEquals(30_000, d.view().expiresIn);
+            }
+            main.forEach(Runnable::run);
+            assertEquals(1, done[0]);
+            assertEquals(invalid ? -1 : 30_000, d.view().expiresIn);
+            assertEquals(invalid ? "idle" : "reply", d.view().state);
+        }
+    }
+
+    @Test
+    public void firstClaimWinsBetweenFinalReceiptAndDropWithoutAdvancingAStaleQueue() throws Exception {
+        for (boolean receiptFirst : new boolean[]{true, false}) {
+            GlassesTest.Display d = new GlassesTest.Display();
+            Glasses.Reading tag = d.narrate(TEXT);
+            List<String> log = new ArrayList<>();
+            Glasses.logger = log::add;
+            List<Runnable> main = new ArrayList<>();
+            String id = Voice.register(new Voice.Req(TEXT, null, () -> {
+                throw new AssertionError("advanced after drop");
+            }, tag, 0), "engine", d.ph);
+            d.ph.time += 90_000;
+            if (receiptFirst) Voice.end(id, null, main::add);
+            Voice.dropRouted();
+            d.ph.time += 12_000;
+            Voice.end(id, null, main::add);
+            main.forEach(Runnable::run);
+            assertEquals(receiptFirst ? "reply" : "idle", d.view().state);
+            assertEquals(receiptFirst ? 18_000 : -1, d.view().expiresIn);
+            assertEquals("[timing outcome=" + (receiptFirst ? "phone clock=30s" : "dropped clock=60s")
+                    + ", reading engine=engine ranges=false outcome=dropped]", log.toString());
+        }
+    }
+
+    @Test
+    public void pendingPostCannotExtendACoveredOrAlreadyExpiredAnswer() throws Exception {
+        for (boolean card : new boolean[]{true, false}) {
+            GlassesTest.Display d = new GlassesTest.Display();
+            Glasses.Reading tag = d.narrate(TEXT);
+            Glasses.logger = line -> {};
+            List<Runnable> main = new ArrayList<>();
+            String id = Voice.register(new Voice.Req(TEXT, null, () -> {}, tag, 0), "engine", d.ph);
+            Voice.end(id, null, main::add);
+            d.ph.time += 10_000;
+            if (card) d.settle(true);
+            d.ph.time += 50_000;
+            if (card) d.settle(false);
+            else d.add("new", "new");
+            main.forEach(Runnable::run);
+            assertEquals(card ? 20_000 : 60_000, d.view().expiresIn);
+            assertEquals(card ? 0 : 1, Glasses.shown.earliest);
+        }
+    }
+
+    @Test
+    public void onlyAFinalFailureReleasesTheHoldIncludingFailedEngineStartup() throws Exception {
+        for (String failure : new String[]{"engine failed", "error", "rejected", "stopped", "dropped"}) {
+            GlassesTest.Display d = new GlassesTest.Display();
+            Glasses.Reading tag = d.narrate(TEXT);
+            Glasses.logger = line -> {};
+            int[] advances = {0};
+            for (int base : new int[]{0, ROW_8}) {
+                String part = base == 0 ? TEXT.substring(0, ROW_8) : TEXT.substring(ROW_8);
+                Voice.Req r = new Voice.Req(part, null, () -> advances[0]++, tag, base);
+                d.ph.time += 70_000;
+                if ("engine failed".equals(failure)) {
+                    Voice.routedPending = r;
+                    Voice.retryOnDefault(false, Runnable::run);
+                } else {
+                    String id = Voice.register(r, "engine", d.ph);
+                    if ("dropped".equals(failure)) Voice.dropRouted();
+                    else Voice.end(id, failure, Runnable::run);
+                    Voice.end(id, null, Runnable::run);
+                }
+                assertEquals(base == 0 ? "reply" : "idle", d.view().state);
+            }
+            assertEquals("dropped".equals(failure) ? 0 : 2, advances[0]);
+        }
+    }
+
+    @Test
     public void onlyLiveValidAudibleRangesMovePagesAcrossPartsAndLogOnce() throws Exception {
         GlassesTest.Display d = new GlassesTest.Display();
         Glasses.Reading tag = d.add(TEXT, TEXT);
@@ -81,7 +184,7 @@ public class SpeechEngineTest {
         assertEquals(2, Glasses.shown.page);
         Voice.end(two, null, Runnable::run);
         assertEquals(2, done[0]);
-        assertEquals("[reading engine=example.tts ranges=true outcome=followed]", log.toString());
+        assertEquals("[timing outcome=phone clock=30s, reading engine=example.tts ranges=true outcome=followed]", log.toString());
     }
 
     @Test
@@ -104,7 +207,8 @@ public class SpeechEngineTest {
             main.forEach(Runnable::run);
             assertEquals(0, Glasses.shown.page);
             assertEquals("dropped".equals(failure) ? 0 : 1, done[0]);
-            assertEquals("[reading engine=unknown ranges=true outcome=" + failure + "]", log.toString());
+            assertEquals("[timing outcome=" + failure + " clock=60s, reading engine=unknown ranges=true outcome="
+                    + failure + "]", log.toString());
             assertEquals("page", d.click(d.drawn()));
         }
     }
@@ -125,7 +229,7 @@ public class SpeechEngineTest {
             Voice.range(later, 0, 2, Runnable::run);
             Voice.end(later, null, Runnable::run);
             assertEquals(0, Glasses.shown.page);
-            assertEquals("[reading engine=engine ranges=true outcome="
+            assertEquals("[timing outcome=phone clock=30s, reading engine=engine ranges=true outcome="
                     + (invalid ? "unusable ranges" : "no ranges") + "]", log.toString());
         }
     }
@@ -138,7 +242,7 @@ public class SpeechEngineTest {
         Glasses.logger = log::add;
         String id = Voice.register(new Voice.Req(TEXT, null, () -> {}, tag, 0), "engine", d.ph);
         Voice.end(id, null, Runnable::run);
-        assertEquals("[reading engine=engine ranges=false outcome=no ranges]", log.toString());
+        assertEquals("[timing outcome=phone clock=30s, reading engine=engine ranges=false outcome=no ranges]", log.toString());
         assertEquals(0, Glasses.shown.page);
         assertEquals("page", d.click(d.drawn()));
     }
@@ -166,7 +270,7 @@ public class SpeechEngineTest {
         Voice.range(id, 2, 3, Runnable::run);
         assertEquals(1, Glasses.shown.page);
         Voice.end(id, null, Runnable::run);
-        assertEquals("[reading engine=engine ranges=true outcome=followed]", log.toString());
+        assertEquals("[timing outcome=phone clock=30s, reading engine=engine ranges=true outcome=followed]", log.toString());
     }
 
     @Test
@@ -177,7 +281,9 @@ public class SpeechEngineTest {
         String notice = Voice.register(new Voice.Req(TEXT, null, () -> {}, null, 0), "engine", null);
         Voice.range(notice, ROW_8, ROW_8 + 1, Runnable::run);
         Voice.range("buddy-123", ROW_8, ROW_8 + 1, Runnable::run);
+        Voice.end("buddy-123", null, Runnable::run);
         Voice.end(notice, null, Runnable::run);
+        assertEquals(60_000, d.view().expiresIn);
         Glasses.logger = line -> {};
         Voice.Req waiting = new Voice.Req(TEXT, null, () -> {}, tag, 0);
         Voice.routedPending = waiting;

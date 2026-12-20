@@ -27,7 +27,19 @@ that handle it. For plugin talk or enabled read-aloud on the GitHub release, sel
 Direct reads on builds without the watch link, cloud playback and watch playback stay manual. Use clicks if the
 engine gives no useful positions, speech skips text, drawing lags, or a card or interruption breaks the timing.
 
-Each appended answer has a fresh 60 seconds from reveal. A page turn refreshes that time and a waiting card pauses it.
+Buddy keeps the reply through queued phone narration and watch playback, even between speech chunks.
+The phone starts a **30-second** clock at the final audible phone completion or the watch's playback
+acknowledgement. If Thinking or an approval still hides the answer, the full time starts at reveal.
+An approval pauses a running clock. Advancing a page after speech gives another 30 seconds.
+The latest spoken addition sets the clock. Silent text gets **60 seconds** from reveal or a turn.
+When silent text arrives during speech, the combined answer stays for the longer of the two periods.
+
+Direct speech and phone playback with ChatGPT or ElevenLabs keep the ordinary 60 seconds and can still
+be speaking when the reply disappears. A failure or stop, including a stop to listen, restores the original
+60-second clock. A long reply can clear immediately. Missing end signals can keep a reply up for as long as
+11 minutes per part, including route waits, plus the time for earlier items in the queue.
+
+Keep the existing 0.1.2 installation. Pair again after a restart or reboot.
 On wake or reconnect, 0.1.2 asks Buddy for the current view before redrawing phone content. Local pairing and
 error messages can reappear immediately. The phone ignores stale clicks. Re-pairing clears the old view.
 
@@ -96,19 +108,21 @@ With the plugin open and paired, select **Phone** as Voice output. Ask for a sil
 pages, then lock the phone. Check that the status, count and both ends of the text stay visible alongside
 notifications.
 
-1. Turn the silent page by click. Try narration through both Hi Memo and plugin talk.
-   Compare each turn with the first words you hear on the new page. Include a Hi Memo reply longer than
-   4,000 characters to cross a speech chunk.
-2. Click mid-read to take over. Stop a separate reading and continue by click. Check that a stale click
-   never starts the microphone. Compare the timing with the `BuddyGlasses` reading summary, which reports
-   the engine, presence of ranges and outcome without reply text.
-3. Leave an approval over a live page for over a minute. Check that private card text stays hidden and the
-   same page returns with its remaining time. Continue by click. Wake and reconnect before expiry, then
-   check that an expired answer stays gone. Each turn starts another 60 seconds.
+1. Turn a silent page and check it clears after 60 seconds. Try Hi Memo, plugin talk and typed read-aloud
+   with **Phone** selected. Include a Hi Memo reply over 4,000 characters and a minute long. Check that
+   the page stays up across the split and compare each automatic turn with the first words on the new page.
+2. Compare the last audible word, the `BuddyGlasses` timing outcome and blanking about 30 seconds later.
+   The separate paging summary reports the engine and whether ranges arrived. Record any Bluetooth or
+   redraw delay without personal text. Click mid-read to take over, then advance a page 20 seconds after
+   speech and check for a fresh 30 seconds. A stale click must never start the microphone.
+3. Cover a live page with an approval for over a minute. Check private card text stays hidden. Expect
+   30 seconds on uncover if speech ended under the card, or 20 if the card opened 10 seconds afterwards.
+4. Stop a long reading after its original 60 seconds and check for immediate expiry. Wake and reconnect
+   before and after expiry. After restarting Buddy, pair again and check that only new answers appear.
 
 Physical fit, timing and visibility remain pending until checked on the glasses.
 
-Check that pairing instructions are legible and that startup idle, an expired reply (60 seconds) and an expired
+Check that pairing instructions are legible and that startup idle, an expired reply and an expired
 note (10 seconds) leave no header, text or outline, including at the corners. Try a single click from blank,
 an incoming reply and an approval over it. Wake and reconnect both before and after expiry. Check for stale text,
 accidental talk, missed events or changes to other apps' content. A bridge that rejects spaces may show generic

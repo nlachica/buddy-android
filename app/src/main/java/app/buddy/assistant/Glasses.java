@@ -32,7 +32,7 @@ final class Glasses {
     /** The click that starts a turn. The plugin has the same constant (glasses/plugin/buddy.js, TALK). */
     static final String TALK_EVENT = "button", TALK_ACTION = "single";
     /** How long a reply stays on the glasses after its run ends, and a "didn't catch that". */
-    static final long REPLY_MS = 60_000, NOTE_MS = 10_000;
+    static final long REPLY_MS = 60_000, AFTER_SPEECH_MS = 30_000, NOTE_MS = 10_000;
     /** Preview limit in UTF-16 units for legacy replies, cards and notes. */
     static final int MAX_TEXT = 280;
     /** Estimated rows and columns for the 580×260 body. Reserve four Studio line pitches for device wrapping. */
@@ -58,6 +58,7 @@ final class Glasses {
          */
         String reply = "";
         long replyAt;
+        long deadline; // paged live reply only, -1 while awaiting playback
         /** 051: the reply's page on the glasses, when it was turned to (0: never), and which answer it is. */
         int page;
         List<String> pages;
@@ -141,8 +142,33 @@ final class Glasses {
         String manual, guarded;
         long finalEcho = -1;
 
+        // Playback can continue after page following stops, even across a silent append.
+        Reading reading;
+        long playedAt;
+        boolean silentSuffix;
+
+        void reconcile() {
+            if (reading != null && reading.receivedAt != 0) reading.ended(reading.receivedAt, "phone");
+        }
+
+        long deadline() {
+            reconcile();
+            if (reading != null) return -1;
+            long ordinary = Math.max(at, turnedAt) + REPLY_MS;
+            if (playedAt == 0) return ordinary;
+            long spoken = playedAt + AFTER_SPEECH_MS;
+            return silentSuffix ? Math.max(ordinary, spoken) : spoken;
+        }
+
         boolean expired(long now) {
-            return !pending && coveredAt == 0 && now >= Math.max(at, turnedAt) + REPLY_MS;
+            long by = deadline();
+            return !pending && by != -1 && (coveredAt == 0 ? now : coveredAt) >= by;
+        }
+
+        void reveal(long now) {
+            pending = false;
+            at = now;
+            if (playedAt != 0) playedAt = now;
         }
 
         boolean matches(List<Sessions.Msg> answers) {
@@ -295,6 +321,7 @@ final class Glasses {
                     next.earliest = s.earliest;
                     next.speaking = s.speaking;
                     next.completed = s.completed;
+                    if (!next.privateAnswer) next.reading = s.reading;
                 }
             }
         }
@@ -310,20 +337,21 @@ final class Glasses {
      */
     static void settle(Shown s, Sessions.Session ses, boolean card, long now) {
         if (s == null || ses == null) return;
+        s.reconcile();
         if (card) {
             sent = echo = retry = null;
             if (s.speaking >= 0) s.manual = "covered";
         }
         if (s.pending) {
             if (thinking(ses) || card) return;
-            s.at = now;
-            s.pending = false;
+            s.reveal(now);
         } else if (card) {
-            if (s.coveredAt == 0 && now < Math.max(s.at, s.turnedAt) + REPLY_MS) s.coveredAt = now;
+            if (s.coveredAt == 0 && !s.expired(now)) s.coveredAt = now;
         } else if (s.coveredAt != 0) { // back on the same page, with the time it had left
             long covered = now - s.coveredAt;
             s.at += covered;
             if (s.turnedAt != 0) s.turnedAt += covered;
+            if (s.playedAt != 0) s.playedAt += now - Math.max(s.coveredAt, s.playedAt);
             s.coveredAt = 0;
         }
     }
@@ -346,12 +374,15 @@ final class Glasses {
         if (l.incognito || s.privateAnswer) {
             l.incognito = s.privateAnswer = true;
             s.manual = "private";
+            s.reading = null;
+            s.playedAt = 0;
             s.plain = null;
             s.pages = null;
             l.reply = "private"; // view sends only the placeholder
             return;
         }
         if (s.plain == null && (!l.running || paged) && l.card == null && !s.expired(now)) s.render(plain);
+        l.deadline = s.deadline();
         if (s.plain != null) {
             l.reply = s.plain;
             l.pages = s.pages;
@@ -374,10 +405,43 @@ final class Glasses {
         String reason, engine;
         volatile boolean ranges;
         boolean logged;
+        private boolean bound, terminal;
+        volatile long receivedAt; // final audible onDone, published before its main-thread post
 
         Reading(Sessions.Msg msg, String clean) {
             this.msg = msg;
             this.clean = clean;
+        }
+
+        boolean lastPart(int base, String part) {
+            return base + part.length() == clean.length();
+        }
+
+        void bind(long now) {
+            Shown s = shown;
+            if (bound || terminal || s == null || s.key != msg || s.privateAnswer || index(s) < 0 || s.expired(now)) return;
+            bound = true;
+            s.reading = this;
+            changed();
+        }
+
+        /** Main thread. Zero restores the ordinary reveal/turn clock. */
+        void ended(long playbackAt, String outcome) {
+            if (terminal) return;
+            terminal = true;
+            Shown s = shown;
+            boolean owner = s != null && s.reading == this && epoch == generation;
+            boolean live = owner && paged && paired() && !s.privateAnswer;
+            if (owner) {
+                s.reading = null;
+                if (live) {
+                    s.playedAt = playbackAt;
+                    s.silentSuffix = s.key != msg;
+                }
+                changed();
+            }
+            String clock = bound && !live ? "retired" : playbackAt == 0 ? "60s" : "30s";
+            readingLog("timing outcome=" + outcome + " clock=" + clock);
         }
 
         private int index(Shown s) {
@@ -447,8 +511,7 @@ final class Glasses {
                     return;
                 }
                 if (s.pending && msg == s.key && s.pages.size() > 1) {
-                    s.pending = false;
-                    s.at = now;
+                    s.reveal(now);
                     sent = echo = null; // an echo of Thinking cannot acknowledge the first page
                     changed();
                 }
@@ -479,7 +542,7 @@ final class Glasses {
             logged = true;
             if (failure != null) manual(failure);
             else finished();
-            log("reading engine=" + (engine == null ? "unknown" : engine) + " ranges=" + ranges
+            readingLog("reading engine=" + (engine == null ? "unknown" : engine) + " ranges=" + ranges
                     + " outcome=" + (reason == null ? "followed" : reason));
         }
 
@@ -543,8 +606,9 @@ final class Glasses {
         if (l.card != null) return new View("waiting", l.cardHidden ? "Waiting on the phone" : clip(l.card), -1);
         if (l.running && !(pages && l.revealed)) return new View("thinking", "", -1);
         if (l.note != null && now - l.noteAt < NOTE_MS) return new View("note", clip(l.note), l.noteAt + NOTE_MS - now);
-        long left = Math.max(l.replyAt, l.turnedAt) + REPLY_MS - now;
-        if (l.reply.isEmpty() || left <= 0) return new View("idle", "", -1);
+        long by = pages && l.deadline != 0 ? l.deadline : Math.max(l.replyAt, l.turnedAt) + REPLY_MS;
+        if (l.reply.isEmpty() || by != -1 && now >= by) return new View("idle", "", -1);
+        long left = by == -1 ? -1 : by - now;
         if (l.incognito) return new View("reply", "The reply is on the phone", left);
         if (!pages) return new View("reply", clip(l.reply), left);
         List<String> p = l.pages != null ? l.pages : pages(l.reply);
@@ -675,6 +739,14 @@ final class Glasses {
         logger.accept(line);
     }
 
+    static void readingLog(String line) {
+        try {
+            log(line);
+        } catch (RuntimeException ignored) {
+            // A diagnostic must never prevent the next reading or producer cleanup.
+        }
+    }
+
     private static void say(String text) {
         Shown s = shown;
         if (s != null && s.speaking >= 0) s.manual = "covered";
@@ -715,6 +787,7 @@ final class Glasses {
         s.manual = "tap";
         s.page = l.page + 1;
         s.turnedAt = now;
+        if (s.playedAt != 0 && !s.silentSuffix) s.playedAt = now;
         changed();
         return new String[]{"page", null, " " + (s.page + 1) + "/" + w.pages};
     }
@@ -916,7 +989,9 @@ final class Glasses {
                     public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
                         synchronized (lock) {
                             if (!connected || !paired()) return;
-                            shown = heard(shown, Prefs.glassesChat(c), ses, msg, System.currentTimeMillis());
+                            Shown previous = shown;
+                            shown = heard(previous, Prefs.glassesChat(c), ses, msg, now());
+                            if (shown != null && shown != previous) WatchVoice.bind(msg);
                         }
                         changed();
                     }

@@ -143,6 +143,10 @@ final class WatchVoice {
         return queue != null && queue.active();
     }
 
+    static void bind(Sessions.Msg msg) {
+        if (queue != null) queue.bind(msg);
+    }
+
     static void stop() {
         if (queue != null) queue.stop();
     }
@@ -153,6 +157,11 @@ final class WatchVoice {
 
         Phone(Context app) {
             this.app = app;
+        }
+
+        @Override
+        public long now() {
+            return System.currentTimeMillis();
         }
 
         @Override
@@ -193,9 +202,9 @@ final class WatchVoice {
         }
 
         @Override
-        public void stopProducers(ReadQueue.Stream s) {
+        public void stopProducers(ReadQueue.Stream s, String why) {
             CodexSpeech.cancel(s);
-            Voice.dropRouted();
+            Voice.dropRouted(why);
         }
 
         @Override
