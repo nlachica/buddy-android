@@ -24,3 +24,13 @@ F2: accepted - Dropped the shorter hint and synthetic list test. The existing hi
 F3: accepted - Step 2 assigns the Coder the exact Studio inputs in `studio-inputs.md` before the orchestrator's run. Clipping goes back to the Coder for a recorded budget reduction, fresh inputs and another comparison.
 
 F4: accepted - Specified one replacement in `pages(String)` before both passes and one regression test for the suffix after NUL.
+
+## Round 2 - Plan Reviewer (claude-opus-5-5)
+
+Checked the round 1 responses against plan.md, decisions.md and the code. F1: the README check and `verify.md` now hold spare rows below E08 and the first-wrap position for separate 60-digit and 60-W probes (each 2 estimated rows, one page). A follow-up retune is named and 060's budget stays fixed. F2: the shorter-hint branch is gone. `(i+1)+"/"+n+" - click for more"` is 2d+18 columns, so 30 at six digits (`Glasses.java:539`), and the 9→10/99→100 tests remain. F3: Step 2 has the Coder write `studio-inputs.md` from shipping `view(l, true, now)` → `screen({state,text,v})`. `View` exposes exactly `state`/`text`/`v` (`Glasses.java:497`), `screen` takes them (`glasses/plugin/buddy.js:16`). A clip now goes back to the Coder with a decisions.md entry and regenerated inputs. F4: NUL→U+FFFD is one line in `pages(String)`, so view bodies, the `Shown` cache and `Reading.align` see the same strings, with one regression test. Other checks: `build.yml` has `workflow_dispatch` (line 8), so the branch dispatch works without a PR. The ruler rows are 3+24+3 = 30 columns and the wide variant 3+12×2+3 = 30. 8 rows give one unlabelled page, 14 give 7+7, 15 give 7+7+1, 241 W gives 210+31. Every done-when item maps to a step or test-plan line, and physical fit stays `PARTIAL`.
+
+F1 [nit] The `studio-inputs.md` generator is a "temporary JVM test" and is not kept - a Studio clip loops back to the Coder, who must "regenerate the pairs" after lowering the budget, and the Verifier has to trust the file matches shipping code. -> Put the exact command/snippet used (or the test name, if committed under `src/test` as a plain printing test) at the top of `studio-inputs.md`, with the source commit SHA. No new assertion machinery.
+
+F2 [nit] The calibration ruler depends on the model replying with the exact text (24 W, numbered markers, one row per LF). Markdown cleaning leaves such lines intact, but an LLM may miscount W's. The plan already says to compare the phone reply with what appeared. -> In the README, have Nicholas paste the ruler and ask for it "verbatim, nothing else", and check the phone reply's row lengths first, so a wrong ruler is not read as a wrap.
+
+VERDICT: APPROVE
