@@ -328,6 +328,8 @@ final class ChatHub {
         }
         viewing.remove(s);
         Team.releaseApps(s.id);
+        isolate(s, false);
+        s.previousOutcome = s.previousReply = null;
         // (a team member's own folder is the user's work: it stays; one that only looked things up has a helper's)
         if (!s.parent.isEmpty() && s.dev && (s.member.isEmpty() || !s.works)) { // a helper's own folder goes with it
             final String dir = Helpers.folder(s.id);
@@ -504,9 +506,17 @@ final class ChatHub {
      * A scheduled task's run (see Schedules): the user's saved message, shown as theirs and marked "Scheduled", with
      * the chat's own settings (Linux tools included). The agent gets it with a line saying when and why it came.
      */
-    String sendScheduled(Sessions.Session ses, String text, String prompt, Runnable busy) {
+    String sendScheduled(Sessions.Session ses, String text, String prompt, boolean isolated, java.util.function.IntConsumer exited) {
         if (ses.running) return app.getString(R.string.schedule_skip_running);
-        return send(ses, text, null, prompt, true, false, busy);
+        isolate(ses, isolated);
+        String err = send(ses, text, null, prompt, true, false, exited);
+        if (err != null) isolate(ses, false);
+        return err;
+    }
+
+    static void isolate(Sessions.Session ses, boolean isolated) {
+        if (ses.isolated != isolated) Guard.forget(ses.id);
+        ses.isolated = isolated;
     }
 
     /** A helper's one run (see Helpers): the chat shows its task, the agent gets it with the helper's rules. */
@@ -577,6 +587,7 @@ final class ChatHub {
                 Sessions.Msg um = ses.messages.get(ses.messages.size() - 1);
                 um.to = sendingTo;
                 um.toLeader = false;
+                um.isolated = ses.isolated;
                 if (hasLinux) um.linux.addAll(linux);
                 sessions.save(ses);
                 for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, um);
@@ -628,8 +639,23 @@ final class ChatHub {
         return err;
     }
 
-    /** Members' answers a run of the leader is told of (main thread): heard once that run has started. */
-    private final List<Sessions.Msg> heardNow = new ArrayList<>();
+    static String teamPrompt(Sessions.Session ses, String earlier, String also, List<Sessions.Msg> heard) {
+        Team team = ses.team;
+        if (ses.isolated) {
+            return "[Do this scheduled task yourself. The team is busy with earlier work. If you need it, say so."
+                    + (team == null || team.rules.isEmpty() ? "" : " Team rules: " + clip(team.rules, 800))
+                    + "]\n\n" + earlier;
+        }
+        return Team.brief(team, ses) + earlier + Team.digest(ses, heard)
+                + (also == null ? "" : "[This message also went to " + also + " directly: what they "
+                + "answer shows in the chat, so don't pass it on to them.]\n\n");
+    }
+
+    static void commitDigest(Sessions.Session ses, List<Sessions.Msg> heard) {
+        if (ses.isolated) return;
+        for (Sessions.Msg m : heard) m.heard = true;
+        ses.teamAt = ses.messages.size();
+    }
 
     /**
      * A team the user set up from one they asked for in the chat: started once the leader's turn is over (it was told
@@ -688,8 +714,12 @@ final class ChatHub {
             sendingOwn = false;
         }
         if (err != null) {
+            // Keep the unread answers for the next user turn, without rearming a failed carry on each poll.
+            ses.carriedOn = Team.MAX_CARRY_ON;
             note(ses, Bubble.Kind.ERROR, err);
-            if (scheduled) KeepAwake.notifyEnded(app, ses);
+            if (scheduled && !ses.carryQuietSaid)
+                KeepAwake.notifyEnded(app, ses, Team.carryOutcome(ses), Team.carryReply(ses));
+            ses.carryQuiet = ses.carryQuietSaid = false;
         } else if (scheduled) {
             ses.quietRun = quiet;
             Schedules.carriedOn(app, ses);
@@ -758,7 +788,7 @@ final class ChatHub {
         changed();
         // (the leader isn't waiting for that member any more: it carries on with what the others answered; with the
         // team off, a scheduled run whose end waited for the team is told now)
-        if (wasWorking || (team == null && ses.carryScheduled)) Team.carryOnSoon(this, ses);
+        if (wasWorking || (team == null && (ses.carryScheduled || ses.previousReply != null))) Team.carryOnSoon(this, ses);
     }
 
     private String send(final Sessions.Session ses, String text, List<String> files, String prompt) {
@@ -775,9 +805,9 @@ final class ChatHub {
         return send(ses, text, files, prompt, scheduled, rule, null);
     }
 
-    /** busy: what to do if the helper refuses this run as BUSY (fork 027: a scheduled run is put back, see Schedules). */
+    /** exited: settle a scheduled claim even if the chat has moved on (see Schedules). */
     private String send(final Sessions.Session ses, String text, List<String> files, String prompt, boolean scheduled,
-                        boolean rule, Runnable busy) {
+                        boolean rule, java.util.function.IntConsumer exited) {
         if (ses.running) {
             if (files != null && !files.isEmpty()) return app.getString(R.string.hub_still_working_attachments);
             return addNote(ses, text, userSend);
@@ -877,41 +907,34 @@ final class ChatHub {
         final String earlier = !lite || rule ? "" : goesOn ? ses.liteEarlier : liteHistory(ses, ses.messages.size(), null);
         // a chat with a team: its agent leads it, and hears what was said past it since its last turn
         final Team team = rule || !ses.parent.isEmpty() ? null : ses.team;
-        if (team == null) forAgent = earlier + forAgent;
-        else {
-            forAgent = Team.brief(team, ses) + earlier + Team.digest(ses, heardNow)
-                    + (sendingAlso == null ? "" : "[This message also went to " + sendingAlso + " directly: what they "
-                    + "answer shows in the chat, so don't pass it on to them.]\n\n") + forAgent;
-        }
+        List<Sessions.Msg> heardNow = new ArrayList<>();
+        forAgent = (team == null ? earlier : teamPrompt(ses, earlier, sendingAlso, heardNow)) + forAgent;
         // a new chat gets a folder of its own with its first message, named after it: until now every chat without a
         // project worked in the one shared workspace, where one chat's files got in another's way
         if (!rule) settleOwn(ses, text, files);
         BuddyService svc = BuddyService.get();
         // only the user's own message lifts a Stop: a queued rule run must not undo it
         if (svc != null && prompt == null) svc.allowControl();
-        if (!sendingOwn) ses.carriedOn = 0; // (the user's word: the leader may carry on by itself again)
+        if (!sendingOwn && !ses.isolated) ses.carriedOn = 0; // (the user's word: the leader may carry on by itself again)
         final int[] run = {-1}; // this run's id, once it has started
         try {
             // a rule's run works for someone else's message: with the rules screen's switch off, no shell, files or web, even with
             // Linux tools on; with it on (fork 038) shell and files, whatever this chat's own Linux setting says
-            Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, busy), HELPER_GONE_MS),
+            Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, exited), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, rule ? ruleMode(Prefs.ruleFiles(app)) : devArg(ses), forAgent,
                     model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort, fresh ? "fresh" : "",
                     lite ? "lite" : "", ses.folder, sendingGlasses ? "quick" : "", Bypass.agentArg(ses, sessions));
         } catch (Exception e) {
-            heardNow.clear();
             autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
-            return e.getMessage();
+            return e.getMessage() == null ? app.getString(R.string.hub_something_wrong) : e.getMessage();
         }
-        if (!lite) {
+        if (!ses.isolated && !lite) {
             ses.liteAsk = "";
             ses.liteEarlier = "";
-        } else if (!resuming && !sendingOwn) { // (Continue's own text says the task, from this)
+        } else if (!ses.isolated && !resuming && !sendingOwn) { // (Continue's own text says the task, from this)
             ses.liteAsk = ask;
             ses.liteEarlier = earlier;
         }
-        for (Sessions.Msg m : heardNow) m.heard = true; // (the leader has them now)
-        heardNow.clear();
         ses.interrupted = false;
         // the user writing in an archived chat brings it back (not a sub-agent's: its parent's chat lists it)
         if (!scheduled && !rule && !sendingOwn && ses.parent.isEmpty()) ses.archived = false;
@@ -924,7 +947,7 @@ final class ChatHub {
         if (sendingOwn) um.turn = true;
         if (team != null) {
             if (!sendingOwn) um.to = sendingTo != null ? sendingTo : app.getString(R.string.team_leader);
-            ses.teamAt = ses.messages.size(); // the leader has had word of everything up to here
+            commitDigest(ses, heardNow);
             sessions.save(ses);
         }
         if (sendingLinux != null) {
@@ -935,6 +958,7 @@ final class ChatHub {
         }
         if (scheduled && !sendingOwn) {
             um.scheduled = true;
+            um.isolated = ses.isolated;
             sessions.save(ses);
         }
         if (rule) { // (its line holds someone else's message: a lite chat's history leaves it out)
@@ -1000,14 +1024,23 @@ final class ChatHub {
      * outright (Android freeing memory, Buddy's Linux crashing): then the chat stayed "working" for good, and a chat
      * waiting for it as its sub-agent with it. The run ends here, as failed.
      */
-    private void helperGone(Sessions.Session ses, int runId, int code, Runnable busy) {
+    private void helperGone(Sessions.Session ses, int runId, int code, java.util.function.IntConsumer exited) {
         // fork 027: a refusal is about the occurrence that was sent, whatever the chat does by now (the earlier run
         // may have ended meanwhile, and the Schedule must still start)
-        if (code == Helper.BUSY && busy != null) busy.run();
+        if (exited != null) exited.accept(code);
         if (!ses.running || ses.runId != runId) return;
         // the chat's earlier run is still going (this helper only said so): that run's own end ends the chat's work,
         // and until then Stop must still reach it
-        if (code == Helper.BUSY) return;
+        if (code == Helper.BUSY) {
+            if (ses.isolated) {
+                Schedules.finished(app, ses);
+                Team.releaseApps(ses.id);
+                isolate(ses, false);
+                ses.scheduledRun = ses.quietRun = ses.quietSaid = false;
+                changed();
+            }
+            return;
+        }
         // with how it ended, for a report: 137 is a kill from outside (Android ending an app's child processes)
         // 137: killed from outside, which on a phone is Android ending an app's child processes when there are too
         // many (confirmed on a Pixel 10 Pro with sub-agents, issue #50): say what lets them run
@@ -1618,13 +1651,20 @@ final class ChatHub {
         return transcript(ses, ses.messages.size());
     }
 
+    static boolean pendingTeamMessage(Sessions.Session ses, Sessions.Msg m, int i) {
+        return ses.team != null && ses.parent.isEmpty() && ((!m.from.isEmpty() && !m.heard)
+                || (m.kind == Bubble.Kind.USER && !m.toLeader && i >= ses.teamAt));
+    }
+
     /** As above, up to the message at end (left out, with what follows it). */
     private static String[] transcript(Sessions.Session ses, int upTo) {
         // lite (a small model): never this; its every run gets the chat's words from liteHistory (see liteBefore)
         if (Lite.on(ses)) return new String[]{"", ""};
         StringBuilder b = new StringBuilder();
         List<Sessions.Msg> msgs = new ArrayList<>(ses.messages);
-        for (Sessions.Msg m : msgs.subList(0, Math.max(0, Math.min(upTo, msgs.size())))) {
+        for (int i = 0; i < Math.min(upTo, msgs.size()); i++) {
+            Sessions.Msg m = msgs.get(i);
+            if (ses.isolated && pendingTeamMessage(ses, m, i)) continue;
             if (m.kind != Bubble.Kind.USER && m.kind != Bubble.Kind.BUDDY) continue;
             if (m.text == null || m.text.trim().isEmpty()) continue;
             // (in a chat with a team: who a message went to, and which member said what)
@@ -1644,7 +1684,6 @@ final class ChatHub {
      * isn't a new task: what came after it belongs to the task it carried on.
      */
     private String liteHistory(Sessions.Session ses, int upTo, java.util.Set<Sessions.Msg> skip) {
-        boolean leader = ses.team != null && ses.parent.isEmpty();
         String[] noted = app.getString(R.string.hub_note_added, "\u0000").split("\u0000", -1);
         String resumed = app.getString(R.string.hub_resume_message).trim();
         List<Sessions.Msg> msgs = new ArrayList<>(ses.messages);
@@ -1652,13 +1691,12 @@ final class ChatHub {
         int end = Math.max(0, Math.min(upTo, msgs.size()));
         for (int i = 0; i < end; i++) {
             Sessions.Msg m = msgs.get(i);
-            if (skip != null && skip.contains(m)) continue;
+            if (pendingTeamMessage(ses, m, i) || skip != null && skip.contains(m)) continue;
             if (m.thought != null) continue; // (its thinking: never in what an agent gets, nor a step that cuts an answer)
             LiteHistory.Kind k = LiteHistory.Kind.OTHER;
             String who = "";
             String text = m.text == null ? "" : m.text.trim();
             if (m.kind == Bubble.Kind.USER) {
-                if (leader && !m.toLeader && i >= ses.teamAt) continue;
                 boolean note = i + 1 < msgs.size() && noteLine(msgs.get(i + 1), noted); // (its line may be past upTo)
                 // a rule's run: its line holds someone else's message (and older ones, from before the mark, start
                 // with the rule's bell or Check again's arrows); Continue: the task it carried on goes on
@@ -1667,7 +1705,6 @@ final class ChatHub {
                 else k = note ? LiteHistory.Kind.NOTE : LiteHistory.Kind.USER;
                 who = m.to.isEmpty() || m.toLeader && !m.to.contains(",") ? "" : m.to;
             } else if (m.kind == Bubble.Kind.BUDDY && !m.from.isEmpty()) {
-                if (leader && !m.heard) continue;
                 k = LiteHistory.Kind.MEMBER;
                 who = m.fromName;
             } else if (m.kind == Bubble.Kind.BUDDY) {
@@ -2178,9 +2215,14 @@ final class ChatHub {
             // (and its leader doesn't carry on by itself, also when it wasn't working: until the user writes again)
             if (ses.team != null) ses.carriedOn = Team.MAX_CARRY_ON;
         }
-        if (!ses.running) return;
         BuddyService svc = BuddyService.get();
-        if (svc != null) svc.stopPaused();
+        if (ses.running && svc != null) svc.stopPaused();
+        stopLeader(ses);
+    }
+
+    /** An isolated schedule's unlock timeout ends that attempt alone, leaving a user pause in place. */
+    void stopLeader(Sessions.Session ses) {
+        if (!ses.running) return;
         try {
             Helper.run(app, "stop", ses.id);
             // set now: the run's own buddy_done can arrive before buddy_stopped, and must not send the notes
@@ -2198,6 +2240,7 @@ final class ChatHub {
                 Sessions.Msg last = ses.messages.isEmpty() ? null : ses.messages.get(ses.messages.size() - 1);
                 if (last == null || !stopped.equals(last.text)) add(ses, Bubble.Kind.STEP, stopped);
                 autoEnd(ses); // (stopped: never handed on; Auto's try lets its held errors go)
+                if (ses.isolated) boxLimitedNotes(ses);
                 runEnded(ses);
                 if (!ses.member.isEmpty()) Team.reported(this, ses); // (its team's leader isn't waiting for it any more)
                 changed();
@@ -2403,7 +2446,7 @@ final class ChatHub {
                 for (int i = ses.messages.size() - 1; i >= 0 && !shown; i--) {
                     Sessions.Msg m = ses.messages.get(i);
                     if (m.kind == Bubble.Kind.USER || m.turn) break;
-                    if (m.kind != Bubble.Kind.BUDDY) continue;
+                    if (m.kind != Bubble.Kind.BUDDY || !m.from.isEmpty()) continue;
                     for (String f : m.files) if (Attachments.isImage(f)) shown = true; // (a saved PDF's chip isn't one)
                 }
                 if (shown) break;
@@ -2466,7 +2509,11 @@ final class ChatHub {
                         // keep this post BEFORE the changed() below with no changed() in between: the watch link
                         // (WatchLink) decides a run is over in a post of its own from onChatsChanged, and relies on
                         // this continuation having had its turn by then
-                        main.post(() -> leftover(ses, msg, -1));
+                        ses.followUpPosted = true;
+                        main.post(() -> {
+                            ses.followUpPosted = false;
+                            leftover(ses, msg, -1);
+                        });
                     }
                 }
                 break;
@@ -2562,7 +2609,7 @@ final class ChatHub {
      * into a rule's run or its "Check again" (038), which may have the shell: it waits for the run's end.
      */
     static boolean liveInput(Sessions.Session ses) {
-        return ses.running && ses.turnOver && !"stopped".equals(ses.outcome)
+        return ses.running && !ses.isolated && ses.turnOver && !"stopped".equals(ses.outcome)
                 && !(ses.autoRun && "failed".equals(ses.outcome)) && !Triggers.outsideRun(ses.id);
     }
 
@@ -2572,7 +2619,7 @@ final class ChatHub {
      */
     static boolean takesNotes(Sessions.Session s, String chat) {
         // (a sub-agent's phone step must not take what the user told its parent, which waits in delegate)
-        return s.running && (chat != null ? s.id.equals(chat) : s.parent.isEmpty()) && !Triggers.outsideRun(s.id);
+        return s.running && !s.isolated && (chat != null ? s.id.equals(chat) : s.parent.isEmpty()) && !Triggers.outsideRun(s.id);
     }
 
     /**
@@ -2595,11 +2642,11 @@ final class ChatHub {
     }
 
     /**
-     * fork 038 (F24): a rule's run or "Check again" given up on: its helper may still live (a timeout doesn't stop it),
+     * A rule or isolated run given up on: its helper may still live (a timeout doesn't stop it),
      * so what the user added can't start a run yet, and no end of this one may come: back to the message box.
      */
     static void boxLimitedNotes(Sessions.Session ses) {
-        if (!Triggers.outsideRun(ses.id)) return;
+        if (!ses.isolated && !Triggers.outsideRun(ses.id)) return;
         String left = endNotes(ses, false);
         if (left != null) ses.unsent = ses.unsent == null ? left : ses.unsent + "\n" + left;
     }
@@ -2694,6 +2741,7 @@ final class ChatHub {
     private void sendNoteAsMessage(Sessions.Session ses, String text) {
         final int[] run = {-1}; // this run's id, once it has started (as in send)
         boolean team = ses.team != null && ses.parent.isEmpty();
+        List<Sessions.Msg> heardNow = new ArrayList<>();
         String earlier = "";
         if (Lite.on(ses)) { // (a conversation of its own too, with the chat in words: see liteBefore)
             ses.liteGroups.clear();
@@ -2716,23 +2764,22 @@ final class ChatHub {
         try {
             Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, null), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, devArg(ses),
-                    (team ? Team.brief(ses.team, ses) + earlier + Team.digest(ses, heardNow) : earlier)
+                    (team ? teamPrompt(ses, earlier, null, heardNow) : earlier)
                             + "(Added while you were working; if it asks something, answer it:) " + text, model(ses), "", ses.effort,
                     "", Lite.on(ses) ? "lite" : "", ses.folder, "", Bypass.agentArg(ses, sessions)); // (in its project folder, as its other runs)
         } catch (Exception e) {
-            heardNow.clear();
+            ses.unsent = ses.unsent == null ? text : ses.unsent + "\n" + text;
             add(ses, Bubble.Kind.ERROR, e.getMessage());
+            changed();
             return;
         }
-        for (Sessions.Msg m : heardNow) m.heard = true;
-        heardNow.clear();
         if (Lite.on(ses) && !team) { // (Continue tells this run's message again, with the words it was given; a
             // leader's stays the user's message the team works on, which it is told when it carries on)
             ses.liteAsk = "(Added while you were working; if it asks something, answer it:) " + text;
             ses.liteEarlier = earlier;
         }
         if (team) {
-            ses.teamAt = ses.messages.size(); // (the leader has had word of everything up to here)
+            commitDigest(ses, heardNow);
             sessions.save(ses); // (so a restart doesn't tell it again)
         }
         if (!ses.member.isEmpty()) { // a member's late note is what this run answers
@@ -2885,6 +2932,8 @@ final class ChatHub {
         ses.autoSkip = false;
         ses.failedSoon.clear();
         ses.otherToolAt = 0;
+        if (!ses.isolated && ses.carryScheduled) Team.endScheduled(this, ses);
+        Team.beginTurn(ses);
         ses.outcome = null;
         ses.gotText = false;
         ses.lastReply = "";
@@ -2934,7 +2983,7 @@ final class ChatHub {
         }
         if (ses.schedule == null && !handed) ses.allowed.clear(); // a scheduled chat keeps them for its next scheduled run
         // a team's leader ended its turn while members' answers to it came in: it carries on (see Team.carryOn)
-        if (ses.team != null && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
+        if ((ses.team != null || ses.isolated) && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
         if (!handed) CodexLive.agentDone(ses, ses.outcome, !ses.lastReply.isEmpty());
         if (!handed) switchSoon(ses);
         // a quiet scheduled run that found nothing new ends without a notification (a failed one always says so)
@@ -2945,15 +2994,24 @@ final class ChatHub {
         // (a helper's end is its parent's business: no notification)
         // (nor a run from the watch: the watch says it itself, and Galaxy Wearable would buzz the wrist again)
         // (a scheduled turn of a team's leader whose team isn't done: its end is told when the team is, see Team.carryOn)
-        boolean teamGoesOn = ses.scheduledRun && ses.parent.isEmpty() && Team.moreToCome(this, ses);
-        ses.carryScheduled = teamGoesOn;
-        ses.carryQuiet = teamGoesOn && ses.quietRun;
-        ses.carryQuietSaid = teamGoesOn && quiet; // (a quiet run that said "no news": its end isn't told later either)
-        if ((ses.awake || ses.scheduledRun || away) && !quiet && ses.parent.isEmpty() && !teamGoesOn && !handed && !ses.watch) KeepAwake.notifyEnded(app, ses);
+        boolean teamGoesOn = finishSchedule(ses, quiet, !ses.isolated && ses.scheduledRun
+                && ses.parent.isEmpty() && Team.moreToCome(this, ses));
+        boolean timedOut = ses.scheduledRun && Schedules.finished(app, ses);
+        if (!timedOut && (ses.awake || ses.scheduledRun || away) && !quiet && ses.parent.isEmpty() && !teamGoesOn
+                && !handed && (!ses.watch || ses.isolated)) KeepAwake.notifyEnded(app, ses);
+        isolate(ses, false);
         ses.scheduledRun = false;
         ses.spokenRun = false;
         ses.quietRun = false;
         ses.quietSaid = false;
+    }
+
+    static boolean finishSchedule(Sessions.Session ses, boolean quiet, boolean more) {
+        if (ses.isolated) return false;
+        ses.carryScheduled = ses.scheduledRun && more;
+        ses.carryQuiet = ses.carryScheduled && ses.quietRun;
+        ses.carryQuietSaid = ses.carryScheduled && quiet;
+        return ses.carryScheduled;
     }
 
     void add(Sessions.Session ses, Bubble.Kind kind, String text) {
@@ -3033,20 +3091,21 @@ final class ChatHub {
         // the agent a chat was switched to has answered: the conversation is its own from here on
         if (kind == Bubble.Kind.BUDDY && ses.handover != null) ses.handover = null;
         if (kind == Bubble.Kind.BUDDY) ses.reseed = false; // (a fork's agent has the conversation now too)
-        sessions.add(ses, kind, text, files);
+        Sessions.Msg m = new Sessions.Msg(kind, text, files);
+        m.isolated = ses.isolated;
+        sessions.add(ses, m);
         if (ses.team != null && ses.parent.isEmpty() && (kind == Bubble.Kind.USER || kind == Bubble.Kind.BUDDY)) {
-            Sessions.Msg made = ses.messages.get(ses.messages.size() - 1);
             if (kind == Bubble.Kind.USER) { // (a message added while the chat works: who it went to)
-                made.to = sendingTo != null ? sendingTo : app.getString(R.string.team_leader);
-                made.toLeader = sendingTo == null || sendingToLeader;
+                m.to = sendingTo != null ? sendingTo : app.getString(R.string.team_leader);
+                m.toLeader = sendingTo == null || sendingToLeader;
             } else { // the leader's words; the first after a message of the user's come with that message, as a member's do
-                made.fromName = app.getString(R.string.team_leader);
-                made.fromOn = Account.nameOf(ses.backend) + (ses.model == null || ses.model.isEmpty() ? "" : " · " + Models.label(ses.backend, ses.model));
+                m.fromName = app.getString(R.string.team_leader);
+                m.fromOn = Account.nameOf(ses.backend) + (ses.model == null || ses.model.isEmpty() ? "" : " · " + Models.label(ses.backend, ses.model));
                 for (int i = ses.messages.size() - 2; i >= 0; i--) {
                     Sessions.Msg x = ses.messages.get(i);
                     if ((x.kind == Bubble.Kind.BUDDY && x.from.isEmpty()) || x.turn) break; // (a turn it began itself answers no message)
-                    if (x.kind == Bubble.Kind.USER && x.toLeader) {
-                        made.quote = clip(x.label(), 300);
+                    if (x.kind == Bubble.Kind.USER && x.toLeader && (!ses.isolated || x.scheduled)) {
+                        m.quote = clip(x.label(), 300);
                         break;
                     }
                 }
@@ -3054,7 +3113,6 @@ final class ChatHub {
             sessions.save(ses);
         }
         if (kind == Bubble.Kind.BUDDY && !viewing.contains(ses) && ses.parent.isEmpty()) ses.unread = true;
-        Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);
         // not during a live voice call: the voice tells the user itself (nor a helper's report, which is for its parent,
         // nor a run from the watch, which speaks on the watch)
         if (kind == Bubble.Kind.BUDDY && !text.isEmpty() && (Prefs.speakReplies(app) || ses.spokenRun) && !CodexLive.on() && ses.parent.isEmpty()

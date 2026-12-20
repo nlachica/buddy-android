@@ -507,7 +507,35 @@ final class Tools {
     private static final java.util.Set<String> UNSEEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer"));
 
+    static boolean blocksTeamTool(Sessions.Session caller, String name) {
+        return caller != null && caller.isolated
+                && ("team".equals(name) || "team_start".equals(name) || "team_change".equals(name));
+    }
+
+    static boolean phoneCall(String name, JSONObject a) {
+        if ("routine".equals(name)) return a != null && "run".equals(a.optString("action"));
+        return SCREEN.contains(name) || "phone_shell".equals(name)
+                || "clipboard_read".equals(name) || "clipboard_write".equals(name);
+    }
+
     JSONObject call(String name, JSONObject a) throws Exception {
+        Sessions.Session caller = ChatHub.get(svc).sessions.find(McpServer.CALLER_CHAT.get());
+        if (blocksTeamTool(caller, name)) return text("BUSY: The team is working on an earlier task. "
+                + "Do this scheduled task yourself or tell the user what needs the team.");
+        Sessions.Session parent = phoneCall(name, a) ? Team.phoneParent(ChatHub.get(svc), caller) : null;
+        if (parent == null) return dispatch(name, a);
+        boolean leader = caller == parent;
+        if (!Team.tryPhone(parent, leader)) return text(Team.BUSY);
+        try {
+            if (parent.isolated && Team.manual(ChatHub.get(svc).sessions.all, parent)) return text(Team.BUSY);
+            return dispatch(name, a);
+        } finally {
+            Team.releasePhone(parent, leader);
+            Schedules.recheck();
+        }
+    }
+
+    private JSONObject dispatch(String name, JSONObject a) throws Exception {
         // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
         // call is then one arrival and one report by its agent, and the two are told apart (see ChatHub.ownStep)
         if ("team".equals(name) || "team_change".equals(name)) {
@@ -598,6 +626,17 @@ final class Tools {
                             + "asks something, answer it in your final reply too, not only the first task:\n" + notes));
         }
         return r;
+    }
+
+    /** A takeover or Stop may have arrived while waiting for an unlock, approval or app. */
+    private String teamHold() {
+        ChatHub hub = ChatHub.get(svc);
+        Sessions.Session caller = hub.sessions.find(McpServer.CALLER_CHAT.get());
+        Sessions.Session parent = Team.phoneParent(hub, caller);
+        if (parent == null) return null;
+        if (!caller.running || "stopped".equals(caller.outcome) || svc.controlRevoked() != null)
+            return "STOPPED: phone control ended.";
+        return parent.isolated && Team.manual(hub.sessions.all, parent) ? Team.BUSY : null;
     }
 
     private JSONObject call0(String name, JSONObject a) throws Exception {
@@ -716,6 +755,10 @@ final class Tools {
         }
         // 054: again, as the Claude app may have come to the screen while this call waited for an unlock or a resume
         if (SCREEN.contains(name) && !background() && CoreMode.hides(svc, Display.DEFAULT_DISPLAY)) return text(coreClaude());
+        if (phoneCall(name, a)) {
+            String held = teamHold();
+            if (held != null) return text(held);
+        }
         svc.onToolActivity(name, background());
         String step = activity(name, a);
         if (step != null) svc.showActivity(step, pictureKey());
@@ -946,6 +989,8 @@ final class Tools {
                     !own && !remote && !Bypass.secretOrMoney(cmd)); // 020
             if (!answer.startsWith("APPROVED")) return "Not run. " + answer;
         }
+        String held = teamHold();
+        if (held != null) return held;
         svc.showActivity(svc.getString(R.string.activity_shell), null);
         String[] r;
         try {
@@ -1863,6 +1908,7 @@ final class Tools {
         // a routine finds each target afresh: the user having used the phone doesn't make its steps stale
         if (routine && held != null && held.startsWith("SCREEN CHANGED")) held = null;
         if (held == null) held = stoppedNow();
+        if (held == null) held = teamHold();
         if (held != null) {
             out.append(i + 1).append(". stopped: ").append(held).append('\n');
             return false;
@@ -2875,7 +2921,7 @@ final class Tools {
                 ? detail.trim() : svc.getString(R.string.tools_card_quote, detail.trim()));
         CARD_SHOWN.set(true);
         String answer = ask(summary, send, what, !money && !Bypass.secretOrMoney(summary));
-        if (answer.startsWith("APPROVED")) return null;
+        if (answer.startsWith("APPROVED")) return teamHold();
         if (answer.startsWith("CHANGES")) return "Not tapped: the user wants changes first. " + answer;
         return "BLOCKED by Buddy's safety rule: the user did not approve “" + what + "”. Don't retry it; "
                 + "ask the user what they want.";
@@ -3399,6 +3445,17 @@ final class Tools {
         return out;
     }
 
+    private String takeApp(String pkg) throws InterruptedException {
+        String chat = McpServer.CALLER_CHAT.get();
+        String taken = CoreMode.afterWait(() -> Team.takeApp(svc, chat, pkg),
+                () -> CoreApp.PACKAGE.equals(pkg) && CoreMode.holding(), Tools::coreClaude,
+                () -> Team.releaseApp(chat, pkg));
+        if (taken != null) return taken;
+        String held = teamHold();
+        if (held != null) Team.releaseApp(chat, pkg);
+        return held;
+    }
+
     private String openApp(String query) throws InterruptedException {
         PackageManager pm = svc.getPackageManager();
         String q = query.trim().toLowerCase(Locale.ROOT);
@@ -3436,10 +3493,7 @@ final class Tools {
         if (launch == null) return "App " + bestLabel + " cannot be launched.";
         // 054: opening it would move its one task, Core's thread with it
         if (CoreApp.PACKAGE.equals(best) && CoreMode.holding()) return coreClaude();
-        // a team whose members take turns in an app: this one waits while another member has it
-        String taken = CoreMode.afterWait(() -> Team.takeApp(svc, McpServer.CALLER_CHAT.get(), best),
-                () -> CoreApp.PACKAGE.equals(best) && CoreMode.holding(), Tools::coreClaude, // 054: or it began meanwhile
-                () -> Team.releaseApp(McpServer.CALLER_CHAT.get(), best));
+        String taken = takeApp(best);
         if (taken != null) return taken;
         if (background()) {
             if (launch.getComponent() == null) {
@@ -3456,7 +3510,12 @@ final class Tools {
             return "Opened " + bestLabel + " (" + best + ") on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
         }
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-        svc.startActivity(launch);
+        try {
+            svc.startActivity(launch);
+        } catch (RuntimeException e) {
+            Team.releaseApp(McpServer.CALLER_CHAT.get(), best);
+            throw e;
+        }
         Thread.sleep(1500);
         return "Opened " + bestLabel + " (" + best + "). Call read_screen to see it.";
     }
@@ -3797,17 +3856,26 @@ final class Tools {
         }
         if (to != null && to.activityInfo != null && CoreApp.PACKAGE.equals(to.activityInfo.packageName)
                 && CoreMode.holding()) return coreClaude(); // 054
+        if (background() && (url.indexOf('\t') >= 0 || url.indexOf('\n') >= 0)) return "That's not a link.";
+        String pkg = to == null || to.activityInfo == null ? null : to.activityInfo.packageName;
+        String taken = takeApp(pkg);
+        if (taken != null) return taken;
         if (background()) {
-            if (url.indexOf('\t') >= 0 || url.indexOf('\n') >= 0) return "That's not a link.";
             try {
                 Background.call(svc, "view\t" + screenKey() + "\t" + url);
             } catch (java.io.IOException e) {
+                Team.releaseApp(McpServer.CALLER_CHAT.get(), pkg);
                 return "Could not open " + url + " in the background: " + e.getMessage();
             }
             Thread.sleep(1500);
             return "Opened " + url + " on " + (Background.outside(screenKey()) ? "your" : "this chat's") + " background screen. Call read_screen to see it.";
         }
-        svc.startActivity(i);
+        try {
+            svc.startActivity(i);
+        } catch (RuntimeException e) {
+            Team.releaseApp(McpServer.CALLER_CHAT.get(), pkg);
+            throw e;
+        }
         Thread.sleep(1500);
         return "Opened " + url + ". Call read_screen to see it.";
     }

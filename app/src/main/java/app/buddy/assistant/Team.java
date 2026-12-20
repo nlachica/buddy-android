@@ -370,7 +370,7 @@ final class Team {
 
     private static List<Sessions.Session> members(List<Sessions.Session> chats, String parent) {
         List<Sessions.Session> l = new ArrayList<>();
-        for (Sessions.Session s : new ArrayList<>(chats)) if (parent.equals(s.parent) && !s.member.isEmpty()) l.add(s);
+        for (Sessions.Session s : new ArrayList<>(chats)) if (s != null && parent.equals(s.parent) && !s.member.isEmpty()) l.add(s);
         return l;
     }
 
@@ -541,7 +541,7 @@ final class Team {
             for (int i = parent.messages.size() - 1; i >= 0; i--) {
                 Sessions.Msg x = parent.messages.get(i);
                 // (not Buddy's own line from starting the team: "The team is on: go ahead.")
-                if (x.kind == Bubble.Kind.USER && x.toLeader && !x.text.trim().isEmpty()
+                if (x.kind == Bubble.Kind.USER && !(x.isolated && x.scheduled) && x.toLeader && !x.text.trim().isEmpty()
                         && !x.text.trim().equals(BuddyApp.str(R.string.team_started_go))
                         && !x.text.trim().equals(BuddyApp.str(R.string.team_setup_sent))) {
                     asked = x.text.trim();
@@ -709,8 +709,13 @@ final class Team {
      */
     static void carryOnSoon(final ChatHub hub, final Sessions.Session parent) {
         if (parent.running || !parent.parent.isEmpty()) return;
-        parent.carrySoonUntil = SystemClock.elapsedRealtime() + 4000;
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> carryOn(hub, parent), 1500);
+        long until = SystemClock.elapsedRealtime() + 4000;
+        parent.carrySoonUntil = until;
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (parent.carrySoonUntil != until) return;
+            carryOn(hub, parent);
+            Schedules.recheck();
+        }, 1500);
     }
 
     /** A team's leader is about to carry on by itself (see carryOnSoon). */
@@ -720,32 +725,67 @@ final class Team {
         return false;
     }
 
-    static void carryOn(ChatHub hub, Sessions.Session parent) {
-        parent.carrySoonUntil = 0;
-        if (parent.running || !hub.sessions.all.contains(parent)) return;
-        if (parent.team == null) { // (turned off meanwhile: a scheduled run whose end waited for the team is over)
-            endScheduled(hub, parent);
-            return;
+    static void beginTurn(Sessions.Session parent) {
+        if (!parent.isolated) parent.previousOutcome = parent.previousReply = null;
+        else if (parent.previousReply == null) {
+            parent.previousOutcome = parent.outcome;
+            parent.previousReply = parent.lastReply;
         }
-        BuddyService svc = BuddyService.get();
-        // not after a Stop (the chat's, or the bubble's on everything: phone control is taken back then), a failed
-        // turn, or too many turns of its own
-        boolean held = "stopped".equals(parent.outcome) || "failed".equals(parent.outcome) || parent.carriedOn >= MAX_CARRY_ON
-                || (svc != null && svc.controlRevoked() != null);
-        List<String> who = new ArrayList<>();
-        if (!held) {
-            for (Sessions.Session h : all(hub, parent.id)) if (h.running && !h.toldBy.isEmpty()) return; // (more to come)
-            synchronized (parent.messages) {
-                for (int i = Math.max(0, parent.teamAt); i < parent.messages.size(); i++) {
-                    Sessions.Msg m = parent.messages.get(i);
-                    // (answers: a member that only failed doesn't set the leader off by itself, turn after turn; its
-                    // error is in the chat for the user, and in the leader's next digest)
-                    if (m.kind == Bubble.Kind.BUDDY && !m.from.isEmpty() && !m.direct && !m.heard && !who.contains(m.fromName)) who.add(m.fromName);
-                }
+    }
+
+    static String carryOutcome(Sessions.Session parent) {
+        return parent.previousReply == null ? parent.outcome : parent.previousOutcome;
+    }
+
+    static String carryReply(Sessions.Session parent) {
+        return parent.previousReply == null ? parent.lastReply : parent.previousReply;
+    }
+
+    enum Carry { NONE, WAITING, READY }
+
+    static Carry carryState(List<Sessions.Session> chats, Sessions.Session parent, String outcome,
+                            boolean revoked, List<String> who, java.util.function.Predicate<Sessions.Session> live) {
+        if (parent.team == null || revoked || "stopped".equals(outcome) || "failed".equals(outcome)
+                || parent.carriedOn >= MAX_CARRY_ON) return Carry.NONE;
+        for (Sessions.Session h : members(chats, parent.id)) {
+            if (!h.toldBy.isEmpty() && (h.running || h.interrupted && live.test(h))) return Carry.WAITING;
+        }
+        synchronized (parent.messages) {
+            for (int i = Math.max(0, parent.teamAt); i < parent.messages.size(); i++) {
+                Sessions.Msg m = parent.messages.get(i);
+                if (m.kind != Bubble.Kind.BUDDY || m.from.isEmpty() || m.direct || m.heard) continue;
+                if (who == null) return Carry.READY;
+                if (!who.contains(m.fromName)) who.add(m.fromName);
             }
         }
-        if (who.isEmpty()) { // nothing to carry on with: a scheduled run whose end waited for the team is over now
-            endScheduled(hub, parent);
+        return who == null || who.isEmpty() ? Carry.NONE : Carry.READY;
+    }
+
+    static Carry carryState(ChatHub hub, Sessions.Session parent, List<String> who) {
+        BuddyService svc = BuddyService.get();
+        return carryState(hub.sessions.all, parent, carryOutcome(parent), svc != null && svc.controlRevoked() != null,
+                who, h -> Helper.live(hub.app, h.id));
+    }
+
+    static void carryOn(ChatHub hub, Sessions.Session parent) {
+        parent.carrySoonUntil = 0;
+        if (parent.running || parent.followUpPosted || !hub.sessions.all.contains(parent)) return;
+        List<String> who = new ArrayList<>();
+        Carry state = carryState(hub, parent, who);
+        if (state == Carry.WAITING) return;
+        if (state == Carry.NONE) {
+            if (parent.carryScheduled) {
+                endScheduled(hub, parent);
+                hub.changed(); // Schedules can release the wake lock
+            }
+            // A failed earlier turn must still suppress answers arriving after a successful check-in.
+            if (parent.team == null || (!working(hub, parent)
+                    && carryState(hub.sessions.all, parent, null, false, null, h -> Helper.live(hub.app, h.id)) == Carry.NONE))
+                parent.previousOutcome = parent.previousReply = null;
+            return;
+        }
+        if (Helper.live(hub.app, parent.id)) {
+            carryOnSoon(hub, parent);
             return;
         }
         parent.carriedOn++;
@@ -757,11 +797,11 @@ final class Team {
     }
 
     /** A scheduled run whose end waited for the team (ChatHub.runEnded) is over: told now, unless it was quiet and said so. */
-    private static void endScheduled(ChatHub hub, Sessions.Session parent) {
+    static void endScheduled(ChatHub hub, Sessions.Session parent) {
         if (!parent.carryScheduled) return;
         parent.carryScheduled = false;
-        if (!parent.carryQuietSaid) KeepAwake.notifyEnded(hub.app, parent);
-        hub.changed(); // (Schedules lets the wake lock go)
+        if (!parent.carryQuietSaid) KeepAwake.notifyEnded(hub.app, parent, carryOutcome(parent), carryReply(parent));
+        parent.carryQuiet = parent.carryQuietSaid = false;
     }
 
     /**
@@ -769,16 +809,7 @@ final class Team {
      * scheduled run's end is told when the team is, see ChatHub.runEnded.) Not when it won't carry on anyway.
      */
     static boolean moreToCome(ChatHub hub, Sessions.Session parent) {
-        if (parent.team == null || "stopped".equals(parent.outcome) || "failed".equals(parent.outcome)
-                || parent.carriedOn >= MAX_CARRY_ON) return false;
-        for (Sessions.Session h : all(hub, parent.id)) if (h.running && !h.toldBy.isEmpty()) return true;
-        synchronized (parent.messages) {
-            for (int i = Math.max(0, parent.teamAt); i < parent.messages.size(); i++) {
-                Sessions.Msg m = parent.messages.get(i);
-                if (m.kind == Bubble.Kind.BUDDY && !m.from.isEmpty() && !m.direct && !m.heard) return true;
-            }
-        }
-        return false;
+        return carryState(hub, parent, null) != Carry.NONE;
     }
 
     /** Whether the chat's leader waits in a team call for one of its members now (its state: Waiting). */
@@ -1215,35 +1246,75 @@ final class Team {
 
     // ------------------------------------------------------------------ one app at a time
 
-    /** Which member's chat has an app (apps: one at a time), by parent chat and package. */
-    private static final java.util.Map<String, String> held = new java.util.concurrent.ConcurrentHashMap<>();
+    static boolean phoneBusy(Sessions.Session parent) {
+        synchronized (parent) {
+            return parent.memberCalls > 0 || parent.leaderCalls > 0;
+        }
+    }
 
-    /**
-     * A member is about to open an app (its tool thread). In a team whose members take turns in an app, this waits
-     * while another member has it, up to 4 minutes. Null when the app is this member's now, else what to tell it.
-     */
+    static boolean tryPhone(Sessions.Session parent, boolean leader) {
+        synchronized (parent) {
+            if (leader ? parent.memberCalls > 0 : parent.leaderCalls > 0) return false;
+            if (leader) parent.leaderCalls++;
+            else parent.memberCalls++;
+            return true;
+        }
+    }
+
+    static void releasePhone(Sessions.Session parent, boolean leader) {
+        synchronized (parent) {
+            if (leader) parent.leaderCalls--;
+            else parent.memberCalls--;
+        }
+    }
+
+    static Sessions.Session phoneParent(ChatHub hub, Sessions.Session caller) {
+        if (caller == null) return null;
+        if (caller.isolated) return caller;
+        return caller.member.isEmpty() ? null : hub.sessions.find(caller.parent);
+    }
+
+    static boolean manual(List<Sessions.Session> chats, Sessions.Session parent) {
+        if (TakeOver.active(parent.id) || TakeOver.BUSY.contains(parent.id)) return true;
+        for (Sessions.Session h : members(chats, parent.id))
+            if (TakeOver.active(h.id) || TakeOver.BUSY.contains(h.id)) return true;
+        return false;
+    }
+
+    static final String BUSY = "BUSY: another task or the user has the phone. Nothing was done. Try again later.";
+
+    // One current package per caller. Even members that don't take turns must exclude an isolated leader.
+    private static final java.util.Map<String, String> held = new java.util.HashMap<>();
+
+    enum App { TAKEN, WAIT, REFUSE }
+
+    static synchronized App tryApp(Sessions.Session parent, Sessions.Session caller, String pkg) {
+        String key = parent.id + "|" + pkg;
+        Team team = parent.team;
+        if (team == null) return App.REFUSE;
+        for (java.util.Map.Entry<String, String> e : held.entrySet()) {
+            if (!key.equals(e.getValue()) || caller.id.equals(e.getKey())) continue;
+            if (caller == parent || parent.id.equals(e.getKey())) return App.REFUSE;
+            if (TURN.equals(team.apps)) return App.WAIT;
+        }
+        held.put(caller.id, key);
+        return App.TAKEN;
+    }
+
+    /** Only fellow TURN members wait. Across tasks, refuse before launching so the owner can proceed. */
     static String takeApp(Context c, String chat, String pkg) throws InterruptedException {
         ChatHub hub = ChatHub.get(c);
-        Sessions.Session h = chat == null ? null : hub.sessions.find(chat);
-        if (h == null || h.member.isEmpty() || pkg == null) return null;
-        Sessions.Session parent = hub.sessions.find(h.parent);
-        if (parent == null || parent.team == null || !TURN.equals(parent.team.apps)) return null;
-        String key = parent.id + "|" + pkg;
+        Sessions.Session h = hub.sessions.find(chat);
+        Sessions.Session parent = phoneParent(hub, h);
+        if (parent == null || pkg == null) return null;
         long end = SystemClock.elapsedRealtime() + 4 * 60_000;
         while (true) {
-            String by = held.putIfAbsent(key, h.id);
-            if (by == null || by.equals(h.id)) {
-                // (one app at a time for a member too: the one it had before is free for the others now it has this one)
-                held.entrySet().removeIf(e -> e.getValue().equals(h.id) && !e.getKey().equals(key));
-                return null;
-            }
-            Sessions.Session other = hub.sessions.find(by);
-            if (other == null || !other.running) { // it is done there: the app is free
-                held.remove(key, by);
-                continue;
-            }
-            if (!h.running || SystemClock.elapsedRealtime() > end) {
-                return other.title + " still uses this app, and an app can only be open in one place. Do another part "
+            if (!h.running || "stopped".equals(h.outcome)) return "STOPPED: the run ended.";
+            App result = tryApp(parent, h, pkg);
+            if (result == App.TAKEN) return null;
+            if (result == App.REFUSE) return BUSY;
+            if (SystemClock.elapsedRealtime() > end) {
+                return "Another member still uses this app, and an app can only be open in one place. Do another part "
                         + "of your work first, or say in your answer that you are waiting for it.";
             }
             Thread.sleep(1000);
@@ -1251,13 +1322,14 @@ final class Team {
     }
 
     /** A member couldn't open the app it took (its launch failed): free for the others again. */
-    static void releaseApp(String chat, String pkg) {
+    static synchronized void releaseApp(String chat, String pkg) {
         if (chat == null || pkg == null) return;
-        held.entrySet().removeIf(e -> e.getValue().equals(chat) && e.getKey().endsWith("|" + pkg));
+        String key = held.get(chat);
+        if (key != null && key.endsWith("|" + pkg)) held.remove(chat);
     }
 
     /** A member's run ended: the apps it had are free. */
-    static void releaseApps(String chat) {
-        held.values().removeIf(chat::equals);
+    static synchronized void releaseApps(String chat) {
+        held.remove(chat);
     }
 }

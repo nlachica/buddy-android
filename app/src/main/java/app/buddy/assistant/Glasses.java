@@ -246,12 +246,25 @@ final class Glasses {
                 && ses.id.equals(Prefs.glassesChat(c)) ? msg : null;
     }
 
-    /** The answer messages of the current turn: those after the last USER message. */
+    /** An intervening schedule has its own answer, even across queued text and late member reports. */
     private static List<Sessions.Msg> turnAnswers(List<Sessions.Msg> messages) {
-        int from = messages.size();
-        while (from > 0 && messages.get(from - 1).kind != Bubble.Kind.USER) from--;
         List<Sessions.Msg> out = new ArrayList<>();
-        for (Sessions.Msg m : messages.subList(from, messages.size())) if (answers(m)) out.add(m);
+        boolean isolated = false;
+        for (Sessions.Msg m : messages) {
+            if (m.kind == Bubble.Kind.USER) {
+                if (m.isolated && !m.scheduled) continue; // queued for the next turn
+                out.clear();
+                isolated = m.isolated;
+            } else if (m.turn && isolated) {
+                out.clear();
+                isolated = false;
+            } else if (answers(m)) {
+                if (isolated && !m.from.isEmpty()) continue;
+                if (m.isolated != isolated) out.clear();
+                isolated = m.isolated;
+                out.add(m);
+            }
+        }
         return out;
     }
 
@@ -265,13 +278,14 @@ final class Glasses {
     /** A chat got a message: what {@link #shown} becomes. Only the Glasses chat's count. */
     static Shown heard(Shown s, String glassesChat, Sessions.Session ses, Sessions.Msg msg, long now) {
         if (glassesChat == null || !glassesChat.equals(ses.id)) return s;
-        if (msg.kind == Bubble.Kind.USER) return null; // a new question: the old pages are gone
+        if (msg.kind == Bubble.Kind.USER) return msg.isolated && !msg.scheduled ? s : null; // a new question: the old pages are gone
         if (!answers(msg)) return s;
+        List<Sessions.Msg> turn = turnAnswers(ses.messages);
+        if (turn.isEmpty() || turn.get(turn.size() - 1) != msg) return s;
         Shown next = new Shown(msg, now, thinking(ses));
         next.privateAnswer = ses.incognito;
         if (s != null) {
-            List<Sessions.Msg> turn = turnAnswers(ses.messages);
-            if (!turn.isEmpty() && s.matches(turn.subList(0, turn.size() - 1))) {
+            if (s.matches(turn.subList(0, turn.size() - 1))) {
                 next.turn.addAll(s.turn);
                 next.privateAnswer |= s.privateAnswer;
                 if (s.expired(now)) next.earliest = s.turn.size();

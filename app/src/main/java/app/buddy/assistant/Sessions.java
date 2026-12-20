@@ -34,6 +34,8 @@ final class Sessions {
         List<String> linux = new ArrayList<>();
         /** A user message Buddy sent on its own at a scheduled time (see Schedules): the chat marks it so. */
         boolean scheduled;
+        /** The isolated scheduled turn, its output, or user text queued during it. */
+        boolean isolated;
         /** A notification rule's run (see Triggers): its line holds someone else's message (lite history leaves it out). */
         boolean rule;
         /**
@@ -232,6 +234,13 @@ final class Sessions {
         volatile String toldBy = "", told = "";
         /** A team's chat, not saved: how often its leader carried on by itself since the user last wrote (Team.carryOn). */
         int carriedOn;
+        /** Latched before dispatch through run end, also read by phone tools. */
+        volatile boolean isolated;
+        /** Earlier team turn, retained across isolated schedules. Null reply means no retained turn. */
+        String previousOutcome, previousReply;
+        boolean followUpPosted;
+        /** Guarded by this session. A team edit replaces the Team object while calls may still be running. */
+        int memberCalls, leaderCalls;
         /**
          * A team's chat, not saved: its leader's scheduled turn ended while its team wasn't done, so that run's end
          * wasn't told yet; the turn it carries on with is that scheduled run still (quiet: as it was), see Team.carryOn.
@@ -665,6 +674,7 @@ final class Sessions {
             if (!m.files.isEmpty()) mo.put("f", new JSONArray(m.files));
             if (!m.linux.isEmpty()) mo.put("lx", new JSONArray(m.linux));
             if (m.scheduled) mo.put("s", true);
+            if (m.isolated) mo.put("isolated", true);
             if (m.rule) mo.put("r", true);
             if (m.cut) mo.put("ct", true);
             if (m.edited) mo.put("e", true);
@@ -815,6 +825,7 @@ final class Sessions {
             JSONArray lx = m.optJSONArray("lx");
             if (lx != null) for (int k = 0; k < lx.length(); k++) msg.linux.add(lx.getString(k));
             msg.scheduled = m.optBoolean("s");
+            msg.isolated = m.optBoolean("isolated");
             msg.rule = m.optBoolean("r");
             msg.cut = m.optBoolean("ct");
             msg.edited = m.optBoolean("e");

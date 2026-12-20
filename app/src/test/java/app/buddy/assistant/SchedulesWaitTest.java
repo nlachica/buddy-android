@@ -21,6 +21,54 @@ import java.util.Set;
 public class SchedulesWaitTest {
     private static final long H = 3600_000L, T0 = 1_000_000L;
     private static final String[] KEYS = {"b", "b/x"}; // a Schedule, and the agent's own message
+    private void saved(String... ids) {
+        java.util.List<String> actual = new java.util.ArrayList<>();
+        for (Schedules.Later l : b.later) actual.add(Schedules.Later.of(l.toJson()).id);
+        assertEquals(Arrays.asList(ids), actual);
+    }
+
+    @Test public void onlyTheCurrentUncancelledBusyClaimRestoresOnceInOrder() {
+        Schedules.Later x = new Schedules.Later("x", T0, "task");
+        b.later.add(x);
+        b.later.add(new Schedules.Later("y", T0 + H, "later"));
+        saved("x", "y");
+        b.later.remove(x); // cancelled before dispatch
+        assertEquals(null, Schedules.claimLater(b, x));
+        saved("y");
+        b.later.add(0, x);
+        Schedules.Claim first = Schedules.claimLater(b, x);
+        saved("y");
+        assertEquals(null, Schedules.claimLater(b, x));
+        assertTrue(Schedules.finishClaim(b, first, true));
+        saved("x", "y");
+        Schedules.Claim second = Schedules.claimLater(b, x);
+        assertFalse(Schedules.finishClaim(b, first, true));
+        assertTrue(Schedules.cancelClaim(b, "x"));
+        assertFalse(Schedules.finishClaim(b, second, true));
+        saved("y");
+        for (boolean retry : new boolean[]{false, true}) {
+            b.later.add(0, x);
+            Schedules.Claim next = Schedules.claimLater(b, x);
+            assertEquals(retry, Schedules.finishClaim(b, next, retry));
+            assertFalse(Schedules.finishClaim(b, next, true));
+            if (retry) assertTrue(b.later.remove(x)); // cancel after requeue
+            saved("y");
+        }
+        assertEquals(null, Schedules.refused(null, b, x, null, null, false, waiting, because, T0));
+        assertTrue(waiting.isEmpty());
+    }
+
+    @Test public void retryDoesNotMoveTheNextOccurrence() {
+        b.schedule = new Schedules.Plan();
+        long next = b.schedule.next(T0);
+        Schedules.Plan sent = b.schedule.copy();
+        waiting.put("b", T0);
+        assertEquals("b", Schedules.refused(null, b, null, sent, null, true, waiting, because, T0));
+        assertEquals(1, waiting.size());
+        assertEquals(Long.valueOf(T0 + H), waiting.get("b"));
+        assertEquals(next, b.schedule.next(T0));
+    }
+
 
     private final Sessions.Session a = new Sessions.Session("a", "claude"); // the pipeline
     private final Sessions.Session b = new Sessions.Session("b", "claude"); // the task's chat
@@ -30,7 +78,7 @@ public class SchedulesWaitTest {
 
     /** One look, as pump() makes it, for the task's chat. */
     private Schedules.Due look(String key, boolean paused, boolean stopped, boolean online, long now) {
-        return Schedules.due(waiting, key, Schedules.atWork(all, b, now), paused, stopped, online, now);
+        return Schedules.due(waiting, key, admission(all, now, null, false).waits(), paused, stopped, online, now);
     }
 
     @Test public void anotherChatAtWorkDoesNotHoldATaskUp() {
@@ -142,36 +190,109 @@ public class SchedulesWaitTest {
         return m;
     }
 
-    @Test public void aDueEventWaitsForItsOwnTeamAndTheLeadersContinuation() {
-        Sessions.Session mine = member("m", "b"), theirs = member("n", "a");
-        b.team = new Team();
+    private Schedules.Admission admission(List<Sessions.Session> chats, long now, Sessions.Session live, boolean phone) {
+        return Schedules.admit(chats, b, now, h -> h == live,
+                Team.carryState(chats, b, Team.carryOutcome(b), false, null, h -> h == live), phone);
+    }
+
+    @Test public void independentWorkersLeaveTheLeaderFree() {
+        Sessions.Session mine = member("m", "b"), second = member("n", "b"), theirs = member("t", "a");
+        List<Sessions.Session> chats = Arrays.asList(a, b, mine, second, theirs);
+        a.running = theirs.running = true;
         a.team = new Team();
-        List<Sessions.Session> chats = Arrays.asList(a, b, mine, theirs);
-        // another chat that is busy, and its team, don't hold it up
-        a.running = true;
-        theirs.running = true;
         a.carrySoonUntil = T0 + 4000;
-        assertFalse(Schedules.atWork(chats, b, T0));
-        // its own member works
-        mine.running = true;
-        because.put("b", "the charger is connected");
-        waiting.put("b", T0 + H);
-        assertEquals(Schedules.Due.WAIT, Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0), false, false, true, T0));
-        // the member answered: the leader is about to carry on
-        mine.running = false;
+        assertEquals(Schedules.Admission.NORMAL, admission(chats, T0, a, false));
+        b.team = new Team();
+        assertEquals(Schedules.Admission.NORMAL, admission(chats, T0, theirs, false));
+        for (String by : new String[]{"", "leader"}) {
+            mine.toldBy = by;
+            for (int mode = 0; mode < 3; mode++) {
+                mine.running = mode != 1;
+                mine.interrupted = !mine.running;
+                second.running = mode == 2;
+                second.toldBy = by.isEmpty() ? "leader" : "";
+                because.clear();
+                for (String key : new String[]{"b/x", "b", "b"}) {
+                    waiting.put(key, T0 + H);
+                    Schedules.Admission result = admission(chats, T0, mine.interrupted ? mine : null, false);
+                    assertEquals(Schedules.Admission.ISOLATED, result);
+                    assertEquals(Schedules.Due.START, Schedules.due(waiting, key, result.waits(), false, false, true, T0));
+                    assertFalse(waiting.containsKey(key));
+                    if (key.equals("b")) because.put(key, "charging");
+                }
+            }
+        }
+        mine.running = second.running = false;
+        mine.interrupted = true;
+        assertEquals(Schedules.Admission.NORMAL, admission(chats, T0, null, false));
+        b.carryScheduled = true;
+        assertEquals(Schedules.Admission.ISOLATED, admission(chats, T0, null, false));
+    }
+
+    @Test public void imminentAndReadyCarriesGoFirstButWaitingForAnotherWorkerDoesNotBlock() {
+        Sessions.Session m = member("m", "b");
+        b.team = new Team();
+        List<Sessions.Session> chats = Arrays.asList(a, b, m);
+        Sessions.Msg reply = new Sessions.Msg(Bubble.Kind.BUDDY, "first");
+        reply.from = "other";
+        b.messages.add(reply);
+        m.toldBy = "leader";
+        m.running = true;
+        assertEquals(Schedules.Admission.ISOLATED, admission(chats, T0, null, false));
+        m.running = false;
+        m.interrupted = true;
+        assertEquals(Schedules.Admission.ISOLATED, admission(chats, T0, m, false));
         b.carrySoonUntil = T0 + 4000;
-        assertEquals(Schedules.Due.WAIT,
-                Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0 + 1000), false, false, true, T0 + 1000));
-        // the leader's turn
-        b.carrySoonUntil = 0;
-        b.running = true;
-        assertEquals(Schedules.Due.WAIT,
-                Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0 + 3 * H), false, false, true, T0 + 3 * H));
-        assertEquals(T0 + 4 * H, (long) waiting.get("b")); // its hour starts again
+        assertEquals(Schedules.Admission.WAIT, admission(chats, T0, null, false));
+        Schedules.Admission ready = admission(chats, T0 + 4000, null, false);
+        assertEquals(Schedules.Admission.CARRY_FIRST, ready);
+        waiting.put("b", T0 + H);
+        assertEquals(Schedules.Due.WAIT, Schedules.due(waiting, "b", ready.waits(), false, false, true, T0));
+        b.running = reply.heard = true;
+        assertEquals(Schedules.Admission.WAIT, admission(chats, T0 + 3 * H, null, false));
         b.running = false;
-        assertEquals(Schedules.Due.START,
-                Schedules.due(waiting, "b", Schedules.atWork(chats, b, T0 + 3 * H), false, false, true, T0 + 3 * H));
-        assertEquals("the charger is connected", because.get("b"));
+        assertEquals(Schedules.Admission.NORMAL, admission(chats, T0 + 3 * H, null, false));
+        assertEquals(Schedules.Admission.WAIT, admission(chats, T0 + 3 * H, b, false));
+        b.followUpPosted = true;
+        assertEquals(Schedules.Admission.WAIT, admission(chats, T0 + 3 * H, null, false));
+    }
+
+    @Test public void phoneConflictRenewsTheHourBeforePauseStopOrOffline() {
+        for (String key : KEYS) {
+            for (boolean[] hold : new boolean[][]{{true, false, true}, {false, true, true}, {false, false, false}}) {
+                waiting.put(key, T0 + H);
+                long now = T0 + 3 * H;
+                Schedules.Admission result = admission(all, now, null, true);
+                assertEquals(Schedules.Admission.WAIT, result);
+                assertEquals(Schedules.Due.WAIT, Schedules.due(waiting, key, result.waits(), true, true, false, now));
+                assertEquals(Long.valueOf(now + H), waiting.get(key));
+                assertEquals(Schedules.Due.WAIT, look(key, hold[0], hold[1], hold[2], now + H - 1));
+                assertEquals(Schedules.Due.GIVE_UP, look(key, hold[0], hold[1], hold[2], now + H));
+            }
+        }
+    }
+
+    @Test public void idleTeamsUseTheOrdinaryDigestAndCanDelegateOnBothTurns() {
+        b.team = new Team();
+        b.carrySoonUntil = T0 - 1;
+        for (Bubble.Kind kind : new Bubble.Kind[]{Bubble.Kind.BUDDY, Bubble.Kind.ERROR, Bubble.Kind.USER}) {
+            Sessions.Msg m = new Sessions.Msg(kind, "pending " + kind);
+            if (kind == Bubble.Kind.USER) {
+                m.to = "member";
+                m.toLeader = false;
+            } else {
+                m.from = "m";
+                m.direct = kind == Bubble.Kind.BUDDY;
+            }
+            b.messages.add(m);
+            for (int turn = 0; turn < 2; turn++) {
+                assertEquals(Schedules.Admission.NORMAL, admission(all, T0, null, false));
+                List<Sessions.Msg> heard = new java.util.ArrayList<>();
+                assertEquals(turn == 0, ChatHub.teamPrompt(b, "", null, heard).contains(m.text));
+                ChatHub.commitDigest(b, heard);
+                assertFalse(Tools.blocksTeamTool(b, "team"));
+            }
+        }
     }
 
     @Test public void aRefusedChargerRunAtACapOfOneIsRetriedWithItsReasonAndCountsOnce() {
@@ -240,7 +361,7 @@ public class SchedulesWaitTest {
         // the refusal is handled before the "chat is idle or has a new run" return: the earlier run may end first
         String hub = src("ChatHub.java");
         int gone = hub.indexOf("private void helperGone");
-        assertTrue(hub.indexOf("busy.run()", gone) > 0 && hub.indexOf("busy.run()", gone) < hub.indexOf("if (!ses.running", gone));
+        assertTrue(hub.indexOf("exited.accept(code)", gone) > 0 && hub.indexOf("exited.accept(code)", gone) < hub.indexOf("if (!ses.running", gone));
     }
 
     @Test public void aRefusedRunIsRetriedAsWhatWasSentAndOnlyIfStillWanted() {
@@ -277,9 +398,27 @@ public class SchedulesWaitTest {
         // the change notification comes after start() has claimed the chat, not before
         String s = src("Schedules.java");
         int pump = s.indexOf("private static void pump()");
-        int start = s.indexOf("else start(s, l, event);", pump);
+        int start = s.indexOf("else start(s, claim, event, admission == Admission.ISOLATED);", pump);
+        int claim = s.indexOf("claimLater(s, l)", pump);
+        int save = s.indexOf("hub.sessions.save(s)", claim);
+        assertTrue(claim > pump && save > claim && save < start);
         assertTrue(start > 0 && s.indexOf("hub.changed()", start) > start && s.indexOf("hub.changed()", start) < s.indexOf("main.removeCallbacks(look)", pump));
         assertFalse(s.substring(pump, start).contains("hub.changed()"));
+    }
+
+    @Test public void launchAndDeliveryGuardsPrecedeTheirSideEffects() throws Exception {
+        String schedules = src("Schedules.java"), hub = src("ChatHub.java"), team = src("Team.java"), tools = src("Tools.java");
+        int pump = schedules.indexOf("private static void pump()");
+        int live = schedules.indexOf("Helper.live(app, h.id)", pump);
+        assertTrue(live > pump && live < schedules.indexOf("claimLater(s, l)", pump));
+        assertTrue(schedules.contains("Math.max(System.currentTimeMillis(), at)"));
+        int carry = team.indexOf("if (Helper.live(hub.app, parent.id))");
+        assertTrue(carry > 0 && carry < team.indexOf("parent.carriedOn++", carry));
+        int gate = tools.indexOf("if (blocksTeamTool(caller, name))");
+        assertTrue(gate > 0 && gate < tools.indexOf("Team.tool(svc,"));
+        int done = hub.indexOf("case \"buddy_done\":");
+        int follow = hub.indexOf("leftover(ses, msg, -1)", done);
+        assertTrue(done > 0 && follow > done && follow < hub.indexOf("\n        changed();", done));
     }
 
     private static String src(String name) throws Exception {

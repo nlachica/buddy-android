@@ -286,4 +286,26 @@ public class LeftoverTest {
         assertEquals("p", x.autoPrompt);
         assertTrue(x.notes.isEmpty());
     }
+
+    @Test public void isolatedTurnDeliversTextOnlyAfterItsEnd() {
+        Sessions.Session x = s(true, null);
+        x.runId = 2;
+        x.turnOver = x.isolated = true;
+        x.notes.add("question");
+        assertFalse(ChatHub.liveInput(x));
+        assertFalse(ChatHub.takesNotes(x, x.id));
+        assertFalse(ChatHub.takesNotes(x, null));
+        assertNull(ChatHub.turnEndNotes(x));
+        assertEquals(ChatHub.LEFT_NOTES, ChatHub.placeLeftover(x, "late", true, 1));
+        x.running = x.isolated = false;
+        String text = ChatHub.endNotes(x, false);
+        assertEquals("question\nlate", text);
+        assertNull(ChatHub.endNotes(x, false));
+        assertEquals(ChatHub.LEFT_SEND, ChatHub.placeLeftover(x, text, true, -1));
+        x.isolated = true;
+        x.notes.add("unsent");
+        ChatHub.boxLimitedNotes(x);
+        assertEquals("unsent", x.unsent);
+        assertNull(ChatHub.endNotes(x, false));
+    }
 }

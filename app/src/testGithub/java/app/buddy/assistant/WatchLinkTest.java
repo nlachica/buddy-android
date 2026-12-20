@@ -122,4 +122,21 @@ public class WatchLinkTest {
         assertTrue(WatchLink.register(m, "w", "a", 5, false, 31 * 60_000L));
         assertEquals("a5", shown(m));
     }
+
+    @Test public void queuedWatchQuestionWaitsForItsOwnRun() {
+        Sessions.Session s = new Sessions.Session("p", "claude");
+        Sessions.Msg check = msg(Bubble.Kind.BUDDY, "check"), member = msg(Bubble.Kind.BUDDY, "worker");
+        check.isolated = s.isolated = true;
+        member.from = "w";
+        assertFalse(WatchLink.relayAnswer(s, check));
+        assertFalse(WatchLink.relayAnswer(s, member));
+        s.isolated = false;
+        s.followUpPosted = true;
+        assertFalse(WatchLink.relayAnswer(s, member));
+        s.followUpPosted = false;
+        assertFalse(WatchLink.relayAnswer(s, check));
+        assertTrue(WatchLink.relayAnswer(s, member));
+        assertTrue(WatchLink.relayAnswer(s, msg(Bubble.Kind.BUDDY, "answer")));
+        assertEquals(2, history(java.util.Arrays.asList(check, member)).length());
+    }
 }

@@ -1370,4 +1370,29 @@ public class GlassesTest {
         }
         assertEquals(Arrays.asList("**bold**"), converted);
     }
+
+    @Test public void anIsolatedAnswerStaysTogetherAcrossQueuedTextAndMemberReports() {
+        Sessions.Session s = chat("g");
+        Sessions.Msg task = msg(Bubble.Kind.USER, "scheduled");
+        task.scheduled = task.isolated = true;
+        Sessions.Msg first = msg(Bubble.Kind.BUDDY, "one"), second = msg(Bubble.Kind.BUDDY, "two");
+        Sessions.Msg queued = msg(Bubble.Kind.USER, "follow-up");
+        first.isolated = second.isolated = queued.isolated = true;
+        Sessions.Msg early = msg(Bubble.Kind.BUDDY, "early"), late = msg(Bubble.Kind.BUDDY, "late");
+        early.from = late.from = "worker";
+        for (Sessions.Msg m : Arrays.asList(task, first, early, queued, second, late)) {
+            s.messages.add(m);
+            Glasses.shown = Glasses.heard(Glasses.shown, "g", s, m, T);
+        }
+        assertEquals("one\n\ntwo", Glasses.answer(s.messages));
+        assertEquals(Arrays.asList(first, second), Glasses.shown.turn);
+        say(s, Bubble.Kind.BUDDY, "follow-up answer", T);
+        assertEquals("follow-up answer", Glasses.answer(s.messages));
+        s.messages.clear();
+        Sessions.Msg carry = msg(Bubble.Kind.NOTE, "carrying on");
+        carry.turn = true;
+        s.messages.addAll(Arrays.asList(task, first, late, carry, early));
+        say(s, Bubble.Kind.BUDDY, "ordinary team answer", T);
+        assertEquals("early\n\nordinary team answer", Glasses.answer(s.messages));
+    }
 }

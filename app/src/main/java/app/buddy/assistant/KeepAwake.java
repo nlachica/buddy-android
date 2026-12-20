@@ -123,10 +123,14 @@ final class KeepAwake {
     }
 
     static void notifyEnded(Context c, Sessions.Session ses) {
+        notifyEnded(c, ses, ses.outcome, ses.lastReply);
+    }
+
+    static void notifyEnded(Context c, Sessions.Session ses, String outcome, String reply) {
         ControlIndicator.channel(c);
-        int title = "stopped".equals(ses.outcome) ? R.string.run_end_stopped
-                : "failed".equals(ses.outcome) ? R.string.run_end_failed : R.string.run_end_done;
-        String text = ses.outcome == null && !ses.lastReply.isEmpty() ? Ui.linkText(ses.lastReply) : ses.label();
+        int title = "stopped".equals(outcome) ? R.string.run_end_stopped
+                : "failed".equals(outcome) ? R.string.run_end_failed : R.string.run_end_done;
+        String text = outcome == null && !reply.isEmpty() ? Ui.linkText(reply) : ses.label();
         PendingIntent open = PendingIntent.getActivity(c, ses.id.hashCode(), new Intent(c, ChatActivity.class)
                         .putExtra("id", ses.id).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
