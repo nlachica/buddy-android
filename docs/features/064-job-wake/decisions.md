@@ -100,3 +100,8 @@
   never needs one. `jobText`, because a Buddy without this feature (backup restored on an older or official build)
   then skips the record instead of sending it as "you scheduled this, do what it says"; same amount of code.
 - By: Planner (claude-fable-5-2), answering Plan Reviewer round 2
+
+## 2026-12-20 - orchestrator: plan loop (no APPROVE after 3 rounds)
+- Question 1: take the recommended answer. Buddy's Linux is one trusted space; a wake credential works for its own chat only, and Buddy refuses screen text, notifications without a shell, chats without Linux tools and anything without a valid credential. Nicholas's standing rule is to decide small things and keep work moving.
+- Round 3 F1 (major) is binding for the coder: a wake note must never become the chat's "user's last message", meaning `ses.liteAsk` or the team's replay under "The user's last message to you". Store or replay it only as an automated note, like a scheduled message. Add a test that shows a Lite team leader woken by a job still replays the user's real last message.
+- Everything else in the plan stands. Proceed to code.
