@@ -8,3 +8,15 @@ F3 [minor] Which outcomes release the hold for a split reading is ambiguous - "O
 F4 [nit] The queue has no clock for the watch acknowledgement - `ReadQueue.Out` has no `now()` (ReadQueue.java `interface Out`), yet the plan times `Ev.played()` "at the queue". -> Name the seam in step 3 (e.g. `Out.now()`, implemented by `WatchVoice.Phone` with `System.currentTimeMillis()` to stay in the `Phone.now()` domain, and by `ReadQueueTest.Fake`).
 F5 [nit] onDone-then-drop ordering - The plan records the final receipt time on the binder thread but also says "Validate cancellation/generation before consuming the signal"; `dropRouted` (Voice.java) still sees `routedActive == r` until the posted work runs and calls `finish("dropped")`. If a stop lands between the final `onDone` and its main-thread post, the generation check would discard a real completion and fall back to the 60 s clock (instant idle for long readings). Needs two near-coincident events; mild. -> State that a receipt captured while the tap was still registered counts, even if the generation changes before main consumes it.
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - Pause the full 30 seconds while the reply is still pending behind Thinking. Test reveal and same-turn append at +45 seconds. Check both A+B and the live `earliest` cutoff because `heard` retains the text even on an expired append.
+
+F2: accepted - Use the guide option. Stopping speech before confirmed completion restores the original 60-second budget, so an interrupted long reply can clear immediately. Add a test for that case.
+
+F3: accepted - Only the final part's outcome or discarding the remaining queue releases the hold. Separate that rule from paging cleanup, test an intermediate timeout and document the cumulative watchdog limit.
+
+F4: accepted - Step 3 specifies `ReadQueue.Out.now()` for watch playback, with the phone wall clock and a controllable test clock.
+
+F5: accepted - Honor a live final receipt captured before a drop for the same display owner. Test both orders and keep generation checks for queue advancement and ranges.

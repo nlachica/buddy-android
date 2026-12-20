@@ -30,3 +30,23 @@
 - Options were estimating playback length, extending every player and the plugin, or using the existing silent clock when no reliable end is available.
 - Choice is the original 60-second reveal/turn budget for direct and cloud phone speech, final failure, cancellation or timeout. Release active and discarded waiting holds, log the outcome without content and keep the existing per-item watchdog. This avoids a false success or an indefinite hold. The paired 0.1.2 plugin already blanks explicit idle and the phone already forgets pairing and display state on restart.
 - By Planner (GPT-6.3 Astra)
+
+## 2026-12-20 - Preserve the budget behind Thinking (F1)
+- Options were spending the 30 seconds while pending or pausing until the existing reveal transition.
+- Choice is to pause while pending so a single-page reply can still be read after a long tool call. An early reveal makes completion the clock origin even if the run continues.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-20 - Release on final outcome or queue cancellation (F2, F3)
+- Options were releasing on any paging failure, giving user stops a new grace period, or applying the existing fallback only when no parts remain to play.
+- Choice is to protect remaining parts across individual failures and restore the original budget on cancellation. A stop cannot confirm playback. Document immediate expiry when that budget is spent and the cumulative timeout for split readings.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-20 - Use the queue output clock for watch playback (F4)
+- Options were reading wall time directly in the queue or adding `now()` to its existing `Out`.
+- Choice is `Out.now()` so phone and watch timestamps share a time base and the queue fake can test exact deadlines.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-20 - Order receipt and cancellation at the utterance (F5)
+- Options were letting a later voice generation change erase a confirmed end or honoring whichever claimed the live request first.
+- Choice is first claim. A captured final receipt survives a later voice drop for the same display owner, while stale queue work stays suppressed. Main-thread delay cannot turn completed playback into cancellation.
+- By Planner (GPT-6.3 Astra)
