@@ -9,6 +9,8 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -85,5 +87,13 @@ public class JobWakeTest {
             int at = prompt.indexOf(words);
             assertTrue(words, at > prompt.indexOf("<<<" + fence) && at < prompt.lastIndexOf(fence + ">>>"));
         }
+    }
+
+    @Test public void theRouteIsLocalOnly() throws Exception {
+        String src = new String(Files.readAllBytes(Paths.get("src/main/java/app/buddy/assistant/McpServer.java")),
+                StandardCharsets.UTF_8);
+        int remote = src.indexOf("if (remote) { // from another device");
+        assertTrue(remote > 0 && src.indexOf("if (wake) {") > remote);
+        assertEquals(src.indexOf("JobWake.handle"), src.lastIndexOf("JobWake.handle"));
     }
 }
