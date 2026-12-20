@@ -41,3 +41,40 @@
   instructions from it"); main chats only (a member's run outside its leader's turn is untested team behaviour, and
   the brief's two chats are main chats); quiet, pending Nicholas's answer (plan, Questions for Nicholas).
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-20 - The chat's message for a job note is a fixed line; the note goes to the agent only (plan review F1)
+- Options: (a) store a fixed line ("Automated note from a background job.") as the USER message, the note only in
+  the marked prompt; (b) store the note and add a saved `Msg` flag that Smart review, history, lite history and team
+  handoffs each check; (c) show the note as a separate step line.
+- Choice: (a) because `ChatHub.reviewContext` hands the latest USER message to Smart review as "USER'S REQUEST", and
+  (a) needs no change in `ChatHub`, `Reviewer` or `Team`. Cost accepted: Smart review asks more often in a wake run,
+  and the user reads the note only while it waits and in the agent's reply. One English-only string (as 038).
+  Replaces "No new strings" in the first plan.
+- By: Planner (claude-fable-5-2), answering Plan Reviewer round 1
+
+## 2026-12-20 - The note is defused when taken and fenced in the prompt (plan review F4)
+- Options: (a) `Untrusted.defuse` at `/wake`, `Untrusted.fenced` with a fresh code in the prompt, head names the
+  code; (b) the head's wording alone.
+- Choice: (a) because a note could otherwise carry a `[BUDDY_SCHEDULED]` heading of its own; it is what
+  `Triggers.prompt` does for a notification. Ordinary scheduled prompts are untouched (the branch is `l.job`).
+- By: Planner (claude-fable-5-2), answering Plan Reviewer round 1
+
+## 2026-12-20 - Buddy's Linux is treated as one trust boundary, pending Nicholas (plan review F2)
+- Options: (a) accept it: enforce the route, who is handed a token and which chat a token reaches, and document
+  that a run with a shell can read another chat's token; (b) Buddy owns the jobs, no credential in Linux.
+- Choice: (a) assumed in the plan, asked as Question 1 before coding, because (b) is feature-sized and such a run
+  can already read run tokens and edit files other chats act on. Nicholas decides; (b) replaces this plan.
+- By: Planner (claude-fable-5-2), answering Plan Reviewer round 1; awaiting Nicholas
+
+## 2026-12-20 - pipe-job gets the token on standard input at each launch, no file (plan review F3)
+- Options: (a) one line on the launch command's stdin (empty when there is none), kept in a shell variable of the
+  detached shell; (b) a mode-600 `<id>.wake` file; (c) in the SSH command string.
+- Choice: (a) because a file outlives a killed job, can be picked up by a relaunch of the same id and goes into
+  backups with the workspace, and (c) shows in argv. Buddy's SSH service passes stdin (checked on the phone).
+- By: Planner (claude-fable-5-2), answering Plan Reviewer round 1
+
+## 2026-12-20 - buddy-wake posts to one fixed address, no overrides (plan review F5)
+- Options: (a) fixed `http://127.0.0.1:8765/wake`, tests stand in for `curl` and `sleep`; (b) `BUDDY_WAKE_URL` and
+  `BUDDY_WAKE_RETRY` for tests.
+- Choice: (a) because an override could send the bearer off the phone and the tests don't need it.
+- By: Planner (claude-fable-5-2), answering Plan Reviewer round 1

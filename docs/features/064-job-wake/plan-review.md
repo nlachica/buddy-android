@@ -14,3 +14,33 @@ F4 [major] The initial prompt still accepts forged Buddy markers - Changing only
 F5 [minor] The CLI needs no configurable destination - Plan.md:80-81 allows an environment override to send the bearer off loopback even though the test already substitutes curl (plan.md:106,124). -> Pin the loopback URL and have the stub assert it. Stub sleep for fast retry tests.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - the job's text no longer enters a USER message. `Schedules.start` gives `sendScheduled` a fixed line
+for a job note (`R.string.job_wake_shown`, "Automated note from a background job.", English only like 038's
+`rules_files`), so Smart review, history, lite history and team handoffs repeat only that line; the note goes to the
+agent in the marked prompt only (Design 3, step 2). No `ChatHub`, `Reviewer` or `Team` edit. Tests: `Schedules.shown`
+with a distinctive body, a source test on the `sendScheduled` call, and device check a. Cost, in Risks: under Smart
+approvals a wake run is reviewed against that fixed line, so the reviewer asks more often (the safe direction).
+
+F2: accepted - now Question 1 for Nicholas, before coding: accept Buddy's Linux as one trust boundary (recommended,
+the plan assumes it) or have Buddy own the jobs so no credential lives in Linux (feature-sized). Done-when 6, the
+non-goal, Risks and both docs now say exactly what is enforced (the route takes only a valid token; tokens go only to
+a chat's own run with Linux tools, never a rule run; a token queues into its own chat only) and what is not (a run
+with a shell, a rule run with "Shell and files" on included, can read another chat's token, as it can its run token).
+Tests added: two chats (A's token never queues into B, a token re-labelled for B is 403) and both rule modes get none.
+
+F3: accepted - no `.wake` file. `pipe-job` pipes one line (the token, or an empty line) into the launch command's
+standard input at every launch; the detached shell keeps it in a plain variable, out of argv, the job's environment,
+the log and `.pipelines/` (so out of backups). A same-id relaunch can only use its own launch's value. Checked on this
+phone: Buddy's SSH service passes stdin to a command. Step 7 and device check d (kill, relaunch without a token,
+relaunch with a bogus one) changed; `linux/AGENTS.md` now says stdin, not a file.
+
+F4: accepted - `JobWake.handle` runs the note through `Untrusted.defuse` before it is stored, and the prompt puts it
+in a fresh `Untrusted.fenced` block whose code the head names (as `Triggers.prompt`). The test builds the whole
+prompt from two joined notes holding `[BUDDY_SCHEDULED]`, `[ buddy_user_update]` and a fence-closing line. Ordinary
+scheduled prompts keep their path: the only branch is `l.job`, and a `Later` saved before this has `job` false (test).
+
+F5: accepted - `BUDDY_WAKE_URL` and `BUDDY_WAKE_RETRY` are gone. The address is fixed in the script, the stand-in
+`curl` fails the test on any other URL, and a stand-in `sleep` on PATH makes the retry cases fast.
