@@ -40,3 +40,31 @@
   itself fails); return -1 and treat only a real 0 as "ask again".
 - Choice: -1. Same safety as today (unknown counts as shared), and the second ask runs only on evidence.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-19 - Plan review round 1: no second ask; report the blocker, the helper's behaviour unchanged
+- Options: (a) keep the second ask and act on a group other than 0 (the entry of this date above); (b) keep it as a
+  diagnostic in the helper that only logs the group; (c) no second ask: report the blocker and add only the
+  regression test for the safe failure.
+- Choice: (c). Replaces the first and the fourth entry above (the `-1` group went with the probe). There is no
+  evidence that leaving bit 15 out helps, and a group number alone would have switched on sleep and wake calls on a
+  phone known to differ from AOSP, where the helper notices shared power only after the phone's screen has changed
+  (`Shell.java:435-446,503-512`). The brief asks for an evidence-backed fix or a blocker. (b) is still a release
+  whose result alone allows no fix; an experiment outside Buddy is cheaper and is Nicholas's call (plan.md,
+  Questions for Nicholas).
+- By: Planner (claude-fable-5-2), on Plan Reviewer F1, F4, F5
+
+## 2026-12-19 - The helper's version stays 14
+- Options: bump `Shell.VERSION` as for any helper change; leave it.
+- Choice: leave it. The protocol and behaviour don't change, and a bump is not harmless: after the update Buddy has
+  the old helper grant WRITE_SECURE_SETTINGS, ends it with every chat's hidden screen, and the new one writes
+  `adb_enabled=1` (`BuddyService.java:159`, `Background.java:936-947`, `Shell.java:352-356`), without Wi-Fi or
+  Wireless debugging. The brief rules out settings changes and grants.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F2
+
+## 2026-12-19 - Device checks use the Clock app and samples before, during and after
+- Options: the earlier checks (MemoMind, lock looked at on pickup, power readings optional, scheduled run only); a
+  nonprivate app with the phone's screen state, the lock and the hidden screen's group read at each of three
+  moments, for a scheduled start while locked and for an ordinary chat that goes on across locking.
+- Choice: the second. MemoMind's contents may be private, and a lock screen afterwards doesn't show the phone stayed
+  locked and dark during the run. A missing sample stays unverified; any light or unlock stops the checks.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F3

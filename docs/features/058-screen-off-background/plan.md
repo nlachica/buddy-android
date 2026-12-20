@@ -1,6 +1,7 @@
 # Plan: 058-screen-off-background
 
-2026-12-19 (Planner, claude-fable-5-2). Line numbers are `app/src/main/java/app/buddy/assistant/Shell.java` at
+2026-12-19 (Planner, claude-fable-5-2). Revised after plan review round 1: the second ask is gone, the plan is the
+blocker path. Line numbers are `app/src/main/java/app/buddy/assistant/Shell.java` at
 `ca48580c` unless a file is named. "The helper" is `Shell` (runs as the shell user); "the hidden screen" is a chat's
 virtual display; "group" is the Android display/power group (0 is the phone's own screen).
 
@@ -30,180 +31,171 @@ agents, turning keep-awake on, broad power hacks, raw phone logs, PR/merge/relea
    So this phone's group assignment differs from AOSP; why can't be read from here. Power: inside group 0 a public
    virtual display goes OFF with the phone, by AOSP design. No power call fixes that without acting on the phone's
    own screen.
-4. **So the only safe route to the goal is a group other than 0.** Everything else found is outside the brief
-   (alternatives below).
+4. **So the only safe route to the goal is a group other than 0,** and nothing found gets this phone one within
+   the brief (alternatives below).
+
+### Outcome: a blocker on this phone
+
+On the evidence there is, Buddy has no safe way to give a chat's hidden screen its own power on the S21 FE. The
+brief says what to do then: report the blocker, code no workaround. So this change leaves what the helper does
+exactly as it is: on this phone the hidden screen is never slept or woken, and a step with the phone's screen off
+answers the existing shared-power error. That is the safe failure, and it stays.
 
 ### What this plan builds
 
-There is no evidence-backed fix for this phone yet. There is exactly one thing in Buddy's own request that the brief
-names and that can be varied at no risk: the helper asks for "own display group" (bit 11) and "device display
-group" (bit 15) together. On AOSP bit 15 does nothing without a virtual device (research: LDM 1078-1097, DMS
-2168-2182). Buddy has it only because the flags were modelled on scrcpy's `NewDisplayCapture`, which sets the same
-pair with no stated reason (checked 2026-12-19:
-`raw.githubusercontent.com/Genymobile/scrcpy/master/server/src/main/java/com/genymobile/scrcpy/video/NewDisplayCapture.java`).
-Whether Samsung's build treats the pair differently is unknown and can only be learnt on the phone.
+Only the regression test the brief asks for, for that safe failure. `Shell`'s display and power calls can't run in a
+JVM test, so the one decision that protects the phone's screen ("may this display be slept or woken at all?") moves
+into a pure static method that the two existing guards call, and a test pins it together with the error text the
+app recognises. Same truth table as today; nothing else in the helper changes.
 
-So the change is a **second ask**, and it is a probe, not a proven fix:
-
-- When a new hidden screen reads group 0 on Android 14+ (the only versions where bit 15 is sent), the helper lets
-  that display go, makes it again without bit 15 and reads the group again.
-  - A group other than 0: that display is kept, and the helper leaves bit 15 off for every later display. The
-    existing own-power path then applies as on any phone that already works (wake and sleep that display alone,
-    with the existing check that the phone's screen didn't follow).
-  - Still 0 (or the second make fails): the helper makes the display the first way again and carries on exactly as
-    today: shared power, never slept or woken, the same error when the phone's screen is off.
-- Asked once per helper run, not per chat. No power call is part of it: it only makes and releases displays.
-- A phone whose first ask already gives its own group never reaches the second ask: nothing changes there.
-- A group that can't be read (reflection failed) counts as shared, as today, and is not probed.
-
-With that goes the regression test the brief asks for. `Shell`'s display calls can't run in a JVM test, so three
-decisions move into pure static methods and are tested: the flags, "may this display be slept or woken at all",
-and "ask again?".
-
-If the phone answers 0 both ways, the brief's blocker stands, now on an observation instead of a reading: on this
-phone Buddy alone has no safe independently powered hidden screen. That gets reported; no workaround is coded.
+The helper's version number stays 14: its protocol and behaviour are unchanged, so the running helper is left alone.
 
 ### Why this shape
 
-- Smallest: one file of production code (`Shell.java`), one new test file, the helper's version number.
-- Safe on failure: the failing case ends with a display made exactly as today and the same guards.
-- It reuses the whole existing own-power path and its shared-power fallback; nothing new touches the phone's screen.
+- The brief asks for an evidence-backed fix or a blocker. There is no evidence for a fix (round 1, F1).
+- Smallest: a few lines in `Shell.java` with no change in behaviour, and one new test file.
+- Nothing new can reach the phone's screen, its lock, its settings or its permissions.
 
 ### Alternatives considered
 
+- **A second ask without the device-group flag (bit 15), kept when it gives a group other than 0** (this plan before
+  round 1): rejected. AOSP says bit 15 does nothing without a virtual device, so nothing says it helps; and a group
+  number alone would have switched on sleep and wake calls on a phone already known to differ from AOSP, where the
+  helper only notices shared power after the phone's screen has lit or gone dark. It also needed a helper version
+  bump (see Risks).
+- **The same ask as a diagnostic inside the helper (log the group, change nothing):** not in this feature. It is
+  still a release, and its result alone would not allow a fix. Option 2 under "Questions for Nicholas" is cheaper.
 - **Private "never blank" display** (research route 1): rejected. Accessibility ignores it, so `read_screen`,
-  TakeOver, Core mode and HiddenMute stop working there; input still follows group 0's wakefulness (my reading of
-  the native input policy for injected events, unverified); and a later AOSP change stops treating such displays
-  as never blank (bug 421917324, seen in a frameworks/base commit mirror, unverified which release). Feature-sized
-  and unproven.
+  TakeOver, Core mode and HiddenMute stop working there; and it is unproven on Samsung. Feature-sized.
 - **Virtual device with a device display group** (route 2): rejected. Needs a companion-device association for the
   shell package, which changes device state and grants a role: a non-goal.
 - **Panel off while the phone stays awake** (scrcpy's `--turn-screen-off`, `cmd display power-off 0`): rejected.
   The phone must be woken first and its touch panel stays live in a pocket: contrary to the goal.
 - **Keep the screen on / Wake the phone for this task:** exist already; Nicholas ruled them out.
-- **Drop bit 15 for every phone:** one line less, but it changes phones that work today on the strength of an AOSP
-  reading alone. The second ask leaves them untouched.
-- **More flag variants in the same probe:** no source gives a reason for any other one.
-- **Report the blocker with no code:** leaves the one cheap question open, and any answer needs a build on the
-  phone anyway.
-- **A new helper command or settings line that shows the group:** not needed, `dumpsys display` already shows it.
+- **No code at all:** the brief's done-when asks for a regression test, and the rule "group 0 is never slept or
+  woken" has none today.
+- **Reword the error to name the group:** not needed; the app matches the text (`Background.java:538`) and the
+  wording is right.
+
+### If a later change makes a display more than once, or acts on the group (not built here)
+
+Conditions from round 1, so they are not lost:
+- A group number alone never switches on sleep or wake. Independent power needs its own observation first.
+- Each attempt frees its own reader and display on a throw or a null before the next one; nothing goes into
+  `screens` until the display to keep is known (F4).
+- A `false` from `Display.getDisplayInfo` counts as "group unknown", which counts as shared (F5).
+- A helper version bump makes Buddy replace the running helper by itself after the update (see Risks); a diagnostic
+  must leave grants, settings and running chats alone (F2).
 
 ## Steps
 
-1. **Pure decisions and their tests (no behaviour change).** `Shell.java`, new
-   `app/src/test/java/app/buddy/assistant/ShellPowerTest.java`.
-   - `static int displayFlags(int sdk, boolean deviceGroup)`: the flag expression from :552-560, bit 15 only when
-     `deviceGroup`. `open()` calls it with `Build.VERSION.SDK_INT, true`.
-   - `powerGroup()` (:95-105) returns `-1` instead of `0` when the group can't be read. `Screen.ownPower` becomes
-     `int group`.
-   - `static boolean mayPower(boolean sharedPower, int group)` = `!sharedPower && group > 0`, used at the two
-     guards (:424 `sleepIfAllRest`, :502 `wake`) in place of `sharedPower || !s.ownPower`. Same truth table as
-     today; in `wake()` it stays after the `on(s.id)` early return.
-   - `static boolean askAgain(int sdk, int group, boolean deviceGroup, boolean asked)` =
-     `sdk >= 34 && group == 0 && deviceGroup && !asked` (not called yet).
+1. **The guard as a pure decision (no behaviour change).** `app/src/main/java/app/buddy/assistant/Shell.java`:
+   - `Screen.ownPower` (:79) becomes `int group` (0: the phone's own group, also when it can't be read); :564
+     stores `powerGroup(...)` as it is. `powerGroup()` is not changed.
+   - `static boolean mayPower(boolean sharedPower, int group)` = `!sharedPower && group != 0`, used at the two
+     guards (:424 `sleepIfAllRest`, :502 `wake`) in place of `sharedPower || !s.ownPower`. In `wake()` it stays
+     after the `on(s.id)` early return.
    - `ASLEEP` (:90) becomes package-private; its text is not changed.
-2. **Make and let go of a display in one place each (no behaviour change).** `Shell.java`: pull the body of
-   `open()` from `new Screen()` to the group read (:532-564) into `make(chat, w, h, dpi, flags)`, and the body of
-   `close()` after the map removal (:589-600) into `discard(Screen)`. `hideKeyboard` and `screens.put` stay in
-   `open()`, for the display that is kept.
-3. **The second ask.** `Shell.java`:
-   - Two helper-wide fields: `deviceGroup` (starts true) and `asked` (starts false).
-   - In `open()`, inside the existing `synchronized (screens)`: `s = make(..., displayFlags(sdk, deviceGroup))`.
-     If `askAgain(sdk, s.group, deviceGroup, asked)`: set `asked`; `discard(s)`; make again with
-     `displayFlags(sdk, false)` inside a try. Its group `> 0`: keep it and set `deviceGroup = false`. Otherwise
-     discard it (if it was made) and `s = make(..., displayFlags(sdk, true))`; an error from that last make goes
-     to the caller as an `open` error does today.
-   - Rules for the Coder: every attempt gets a fresh `ImageReader` and the one before is discarded first (never
-     two displays for one chat, never a reused surface); no power-service call in this block; nothing goes into
-     `screens` until the display to keep is known.
-   - One stderr line when it ran, in the style of :102, with numbers only:
-     `BUDDY_SHELL power group: 0 with the device-group flag, <n> without`.
-   - `VERSION = 15` (:60) with the usual note, so Buddy starts this helper in place of the running one
-     (`Background.java:655,664`).
-   - Update the comments that describe the flags (:550-558) and `Screen.group`.
-4. **Feature folder.** Planner's decisions are in `decisions.md`; the Coder appends any of its own. `docs/GUIDE.md`
-   is not changed: what it says about shared-power phones (GUIDE.md:203) stays true until a device shows otherwise.
+   - `VERSION` (:60) stays 14. The flags (:552-560), `open()`, `close()`, `sleep()` and the `sharedPower` latch are
+     not edited.
+2. **The test.** New `app/src/test/java/app/buddy/assistant/ShellPowerTest.java` (below).
+3. **Feature folder.** Planner's decisions are in `decisions.md`; the Coder appends any of its own. verify.md states
+   the blocker in one line and lists the device checks as pending. `docs/GUIDE.md` is not changed: what it says about
+   shared-power phones (GUIDE.md:203) stays true.
 
 Not touched: `Background.java`, `KeepAwake.java`, `Prefs.java`, `WakeActivity`, strings, the manifest, `build.yml`,
-`BuildInfo.java` (the release bump is the orchestrator's).
+`BuildInfo.java`.
 
 ## Test plan
 
 | Done-when | Proof |
 |---|---|
-| Cause, native options, feasibility, with sources; group and power separately | research.md, and Design above (points 1-4) |
-| Repro / regression test | `ShellPowerTest` (below). The repro is the S21 FE's state as inputs: group 0 → never woken or slept → the shared-power error text |
-| Smallest change, fails safely on unsupported phones | Diff is `Shell.java` + `ShellPowerTest.java` + the feature folder. `askAgain` and `mayPower` tests; code review walks the "still 0" and "second make throws" branches to a display made with today's flags |
-| Security and isolation kept | `displayFlags(36, true)` is pinned to today's value; the only other value differs in bit 15 alone. No change to the token, the socket, `component()`/`pkg()` checks or `show` |
-| Shared-power fallback kept, no physical sleep/wake side effects | `mayPower` tests (group 0, unreadable, latched → false). The second ask has no power call (code review). The `sharedPower` latch and its two after-the-fact checks (:435-446, :503-512) are not edited |
-| Concurrent chats, cleanup | Code review: the second ask runs under the `screens` lock before the display is stored; `deviceGroup` is helper-wide so later displays match; every display not kept goes through `discard`; `close`, `releaseIdle`, `quit`, `sleepIfAllRest` unchanged in behaviour |
-| Locked-screen safety | No keyguard, unlock or wake code is added; the flags that isolate the hidden screen are pinned by the test. Device check 4 below |
+| Cause, native options, feasibility, with sources; group and power separately | research.md, and Design above (points 1-4, Outcome) |
+| Repro / regression test | `ShellPowerTest`. The repro is the S21 FE's state as inputs: group 0 → never woken or slept → the shared-power error text. It pins the rule; it can't reproduce the phone |
+| Smallest change, fails safely on unsupported phones | Diff is `Shell.java` (the guard lines only) + `ShellPowerTest.java` + the feature folder. The safe failure is today's, unchanged |
+| Security and isolation kept | The flags, the token, the socket, `component()`/`pkg()` checks and `show` are not in the diff (code review) |
+| Shared-power fallback kept, no physical sleep/wake side effects | `mayPower` test (group 0 and latched → false). No power call is added, the latch and its two after-the-fact checks (:435-446, :503-512) are not edited (code review) |
+| Concurrent chats, cleanup | `open`, `close`, `releaseIdle`, `quit`, `rest` are not in the diff; `sleepIfAllRest` changes only in how its first line is written (code review) |
+| Locked-screen safety | No keyguard, unlock or wake code is added; `VERSION` unchanged, so no helper hand-over, grant or setting write follows the update |
 | Tests and Android CI | `./gradlew --no-daemon testGithubDebugUnitTest` on a build host. This phone has no Android SDK, so the proof is CI: the `apk` job (`build.yml:70`; before a PR, `gh workflow run build.yml -R nlachica/buddy-android --ref feat/058-screen-off-background`). Every check green, the reproducibility step included; verify.md quotes the run |
-| Works with the screen off and locked | Device checks, pending (below). `VERDICT: PARTIAL` until observed |
+| Works with the screen off and locked | Not achieved: blocker. verify.md says so; device checks below are pending, `VERDICT: PARTIAL` |
 
 `ShellPowerTest` (plain JUnit, static calls only; unit tests run with `isReturnDefaultValues`):
-- `flagsAreTodaysOnes`: `displayFlags(36, true) == 0x1FD4B`, `(34, true) == 0x1FD4B`, `(33, true) == 0x3D4B`,
-  `(32, true) == 0x14B`.
-- `secondAskDiffersInTheDeviceGroupBitOnly`: `displayFlags(36, false) == 0x17D4B`; `(33, false) == (33, true)`.
-- `groupZeroIsNeverSleptOrWoken` (the S21 FE case): `mayPower(false, 0)` false; `mayPower(false, -1)` false;
-  `mayPower(true, 3)` false; `mayPower(false, 3)` true.
-- `asksAgainOnlyOnceAndOnlyForGroupZero`: `askAgain(36, 0, true, false)` true; false for `(33, 0, true, false)`,
-  `(36, 2, true, false)` (a phone that works is left alone), `(36, -1, true, false)` (unreadable),
-  `(36, 0, false, false)`, `(36, 0, true, true)`.
+- `groupZeroIsNeverSleptOrWoken` (the S21 FE case; an unreadable group is 0 too): `mayPower(false, 0)` false.
+- `aPhoneThatSharedPowerOnceIsNeverSleptOrWokenAgain`: `mayPower(true, 3)` false; `mayPower(true, 0)` false.
+- `aGroupOfItsOwnIsSleptAndWokenAsBefore`: `mayPower(false, 3)` true.
 - `theAppStillRecognisesTheError`: `Shell.ASLEEP.contains("sleeps and wakes")` (what `Background.java:538` matches).
 
-**Device checks (after Nicholas authorizes a release and installs it; not a gate for the unattended run).** All
-read-only; command output stays on the phone and only the facts below go into verify.md. Keep-awake and "Wake the
-phone for this task" stay off throughout.
+### Device checks (pending for verify.md; not a gate for the unattended run)
 
-0. The new helper runs: Settings → Background mode shows it running, not an older helper (it restarts only when
-   Wireless debugging is available).
-1. Screen on, unlocked: a background chat opens any app. In `dumpsys display`, the `buddy-<chat>` entry only:
-   group id, and whether the own-group flag is on the device. In the helper log, only the one
-   `BUDDY_SHELL power group:` line.
-   - Group 0 and the line says `0 ... 0 without`: the blocker is confirmed for this phone. Stop here; checks 2-4
-     don't apply; check 5 still does.
-   - Group other than 0: go on.
-2. Schedule a background task a few minutes ahead (open MemoMind on the hidden screen and read it). Lock the phone
-   with the power button and leave it face up, untouched, screen off for at least a minute before the start.
-3. During the task: Nicholas watches that the screen never lights. Read-only, if he allows it during the run:
-   `dumpsys power` shows the default group asleep and Buddy's group awake; `dumpsys display` shows display 0 OFF.
-4. After the task: the chat shows the app opened and the screen was read (or the shared-power error, which is the
-   safe failure). On picking the phone up it shows the lock screen and asks for the usual unlock.
-5. Screen-on regression (whatever check 1 said): a background chat still works with the screen on; when its run
-   ends the phone's screen stays on; the power button turns the screen off and it stays off.
-6. Only if 2-4 passed: two background chats, one finished and one working, with the screen off: the working one
-   keeps going.
+Only with Nicholas's authorization, by him or a session he authorizes; no stage agent runs them. This change alters
+nothing the helper does, so they need no new release: they confirm the blocker and the safe failure on the Buddy
+that is installed, and they are the acceptance checks for any later fix.
+
+Rules:
+- **Test app:** the phone's Clock app (nothing private on it). Not MemoMind.
+- Keep-awake and "Wake the phone for this task" stay off. No setting is changed, nothing is granted, the helper is
+  not restarted.
+- **A sample** is three read-only reads, taken from a session other than the chat under test (for example adb from
+  the computer), without touching the phone:
+  1. the phone's screen: `dumpsys power` (the default group's wakefulness) and `dumpsys display` (display 0's state);
+  2. the lock: `dumpsys trust` (device locked for the user) and `dumpsys window` (keyguard showing);
+  3. the hidden screen: in `dumpsys display`, the `buddy-<chat>` entry only: its group id and its state.
+  Field names differ between builds and were not checked from here: the observer notes which field gave each fact.
+  Output stays on the phone; verify.md gets only time, on/off, locked yes/no, group number, state.
+- **Task progress** is separate evidence: the chat's own step results with their times (opened, read, or the
+  shared-power error).
+- A sample that wasn't taken is "unverified". Nothing is inferred from the samples around it; a lock screen on
+  pickup says nothing about the minutes before.
+- **Stop** at the first sample or glance that shows the phone's screen on, or the phone not locked, while nobody
+  touched it: end the task, record it, run nothing further.
+
+Runs:
+1. **Baseline, screen on and unlocked:** a background chat opens Clock; one sample. Expected here: group 0.
+2. **A scheduled start while locked:** schedule "open Clock on the hidden screen and read it" at least 3 minutes
+   ahead. Lock with the power button; phone face up, untouched. Samples: before (a minute or more after locking,
+   before the start), during (at least one between the start and the chat's last step; every 30 s if it runs
+   longer), after (after the last step, before anyone touches the phone). Then Nicholas picks it up: it asks for the
+   usual unlock.
+3. **An ordinary chat that goes on across locking:** screen on and unlocked, a background chat gets a task of
+   several steps on Clock (open, read, wait, switch tab, read, and so on). One sample before. Lock with the power
+   button while it works. Samples during (after locking, while the chat still takes steps) and after.
+
+Expected today: in runs 2 and 3 the first step with the screen off answers the shared-power error, the hidden
+screen's group is 0 and its state follows the phone's, and every sample shows the phone dark and locked. That
+confirms the blocker and the safe failure by observation. For a later fix the same runs apply, expecting the task
+to finish, the hidden screen in a group other than 0 and on, and the phone dark and locked in every sample.
 
 ## Risks
 
-- **The second ask may change nothing.** Nothing found says Samsung treats the flag pair differently; it is the one
-  untested variable, not a known cause. Then the result is the blocker, confirmed on the device.
-- **A group other than 0 that still shares power.** On a build that departs from AOSP, the reported group could be
-  wrong. The existing after-the-fact check then acts as it does on any phone: the phone's screen may light once
-  and is put back to sleep at once (or go dark once and is relit), and the helper never sleeps or wakes a display
-  again for that run (:435-446, :503-512). That one blip is existing behaviour and the only way such phones are
-  detected (upstream #40); checks 3 and 5 look for it. It can repeat once per helper start.
-- **Own group but apps still don't run while locked,** for reasons outside the group (maker's app freezing, the
-  keyguard on this build ignoring "always unlocked"). Unknown until observed. The failure is a step error or an
-  empty read; nothing reaches the physical screen.
-- **`bg_shared_power` stays set** on this phone once it was recorded (`Prefs.java:89-95`). It only changes a help
-  text and what keep-awake does when its switch is on, which Nicholas keeps off. Clearing it is worth doing only
-  after a device shows its own group; not in this change.
-- **The helper must be restarted** for any of this to take effect (version 15, needs Wireless debugging): check 0.
-- **Extra display churn:** at most two extra make/discard pairs, once per helper run, each with its own reader.
+- **The goal is not met on this phone.** Background app work still needs the phone's screen on. That is the result
+  to report, not a defect of this change.
+- **The diagnosis rests on one `dumpsys` reading (the brief) and on reading AOSP.** Why this phone answers group 0
+  despite the flag is not known. Run 1 repeats the reading.
+- **The guard is rewritten.** A wrong truth table would be a safety regression (a power call on a group-0 display is
+  a power call on the phone's screen). The test pins all four cases; the diff is two guard lines.
+- **A helper version bump is not harmless** (why there is none): about 5 s after the updated Buddy starts,
+  `BuddyService.java:159` → `Background.afterUpdate` → `handOver` (`Background.java:936-947`) has the old helper
+  run `pm grant ... WRITE_SECURE_SETTINGS`, ends it (every chat's hidden screen goes with it), starts the new one
+  and calls `stay`, which writes `adb_enabled=1` (`Shell.java:352-356`). No Wi-Fi or Wireless debugging is needed
+  for that. Any later change that needs a bump has to say so to Nicholas first.
+- **After an update the old helper keeps running its old code** until it is next started. Both behave the same.
 
 ## Open questions
 
-None that block the plan. Why this phone assigns group 0 despite the flag can't be answered by reading AOSP; device
-check 1 is what narrows it.
+None that block the plan.
 
 ## Questions for Nicholas
 
-1. **This change is a probe that may not fix it: ship it, or stop at the blocker?**
-   - **Ship the probe (recommended).** It is small, changes nothing where it doesn't help, and is the only way to
-     learn more without touching device settings. It costs you one update and the screen-off check above.
-   - **Stop now.** Report "not possible on this phone without lighting the screen" from the reading alone, no code.
-   - **Allow a device-state route later.** If the probe says group 0, the remaining candidate is registering a
-     companion "virtual device" for the shell user. That is a device-state change you ruled out in the brief; it
-     would be its own feature with its own approval and is not planned here.
+1. **There is no safe fix for this phone on today's evidence. What next?**
+   - **Close this feature at the blocker (recommended).** Buddy stays as it is: with the screen off, a background
+     step fails with the clear error and nothing touches your screen or lock. This change only adds the test that
+     keeps it that way. It is the one outcome the evidence supports.
+   - **Also allow a one-off experiment, outside Buddy.** A throwaway program run once as the shell user makes one
+     hidden display without the device-group flag, prints its group number and exits. No release, no helper restart,
+     no setting, no grant, no sleep or wake call. It is a live action on the phone, so only with your OK, as its own
+     small task (whether it can be built on the phone is unchecked). AOSP says the answer will be 0 again; if it
+     isn't, that is a lead, not yet a fix: independent power would still have to be shown before Buddy relies on it.
+   - **Allow a device-state route later.** The remaining candidate is registering a companion "virtual device" for
+     the shell user. That is a device-state change you ruled out in the brief; it would be its own feature with its
+     own approval and is not planned here.

@@ -8,3 +8,40 @@ F3 [major] The physical checks cannot establish continuous lock safety for both 
 F4 [major] A failed display creation loses its reader - plan.md:105-118 extracts Shell.java:532-564 into make and discards only a returned Screen. If createVirtualDisplay throws or returns null after the reader and listener are allocated (:535-549,561-562), the caller has no reference to clean up. The retry then allocates another reader. Failure after creation can also leave a display outside the map used by close and releaseIdle. -> If retaining retries, make each construction attempt release its partially acquired resources in a failure path before retrying or propagating. Check thrown and null creation, successful fallback and final failure for cleanup and map contents. The predicate tests at plan.md:144-153 cannot detect this leak.
 F5 [minor] An invalid display can supply a stale group - Shell.java:99-100 ignores the return value of [Android 16 Display.getDisplayInfo](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/core/java/android/view/Display.java#787), which copies cached information even when it returns false. If a display disappears during creation, the plan can cache a flag choice from a discarded display for the rest of the helper run (plan.md:97-103,112-114). -> If revising group detection, treat a false return as unknown and test that it cannot select a variant or authorize power calls.
 VERDICT: REVISE
+
+### Planner response (round 1)
+Checked each finding against the code at `ca48580c`; all five hold. The plan is now the blocker path: no second ask,
+no change in what the helper does, no helper version bump. What is left is a regression test for the safe failure
+and the device checks.
+
+F1: accepted - the second ask is removed, with everything that hung on it (`displayFlags`, `askAgain`, the
+`deviceGroup`/`asked` fields, `make`/`discard`, the log line, the `-1` group). The plan had no evidence that leaving
+bit 15 out helps, and a group number alone would have switched on sleep and wake calls on a phone already known to
+differ from AOSP, where `Shell.java:435-446,503-512` only notice after the phone's screen has changed. Today this
+phone gets no power call at all (group 0); the plan keeps it so and reports the blocker (plan.md Design, "Outcome").
+An experiment is no longer part of this feature: it is option 2 in "Questions for Nicholas", diagnostic only, with
+the rule that a group number alone never switches on sleep or wake.
+
+F2: accepted - no version bump: nothing in the helper's protocol or behaviour changes, so `VERSION` stays 14 and the
+running helper is left alone (no hand-over, no `pm grant`, no `stay`, no chat loses its hidden screen). The wrong
+lifecycle claim ("restarts only when Wireless debugging is available") and device check 0 are gone. plan.md Risks
+now says what a bump does (`BuddyService.java:159` → `Background.afterUpdate` → `handOver`, `Background.java:936-947`:
+grants WRITE_SECURE_SETTINGS, ends the old helper and its displays, then `stay` sets `adb_enabled=1`,
+`Shell.java:352-356`), as a condition on any later change that needs one.
+
+F3: accepted - the device checks are rewritten (plan.md "Device checks"): the Clock app in place of MemoMind; each
+sample reads the phone's screen state, the secure lock and the hidden screen's group and state, taken before, during
+and after, from a session other than the chat under test; task progress is recorded separately from the chat's own
+step results; two runs (a scheduled start while already locked, an ordinary chat that goes on across locking); a
+missing sample stays "unverified"; any sign of the phone's screen lighting or the lock opening stops the checks.
+The once-per-helper probe that an unlocked first run could use up no longer exists.
+
+F4: accepted - no retry is kept, so `open()` and `close()` are not restructured and no new failure path exists.
+Recorded in plan.md ("If a later change makes a display more than once") as a requirement on any later experiment:
+each attempt frees its own reader and display on a throw or a null before the next, and nothing is stored in
+`screens` until the display to keep is known.
+
+F5: accepted - group detection is not revised and nothing is cached from a group read any more, so a stale group
+can't pick a variant. Recorded next to F4's rule: a `false` from `getDisplayInfo` counts as unknown (shared) in any
+later change that acts on the group. `powerGroup()` itself is not touched here: its result only ever leads to the
+existing guards, as today.
