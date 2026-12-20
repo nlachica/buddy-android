@@ -450,7 +450,7 @@
     <string name="control_text">Não toque na tela até terminar, ou toque em Parar para assumir o controle.</string>
     <!-- Notification button, verb: stops the agent and gives the phone back to the user. -->
     <string name="control_stop">Parar</string>
-    <string name="work_title">O Buddy está trabalhando em segundo plano</string>
+    <string name="work_title">Trabalhando em segundo plano</string>
     <string name="pause_call_ended_title">Chamada encerrada · O Buddy está pausado</string>
     <string name="pause_call_ended_text">Toque para retomar a tarefa</string>
 

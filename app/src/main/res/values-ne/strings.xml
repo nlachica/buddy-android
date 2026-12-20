@@ -284,7 +284,7 @@
     <string name="control_title">Buddy ले तपाईंको फोन चलाउँदैछ</string>
     <string name="control_text">काम नसकिएसम्म स्क्रिन नछुनुहोस्, वा आफैं चलाउन रोक्नुहोस् ट्याप गर्नुहोस्।</string>
     <string name="control_stop">रोक्नुहोस्</string>
-    <string name="work_title">Buddy ब्याकग्राउन्डमा काम गर्दैछ</string>
+    <string name="work_title">ब्याकग्राउन्डमा काम हुँदैछ</string>
     <string name="pause_call_ended_title">कल सकियो · Buddy रोकिएको छ</string>
     <string name="pause_call_ended_text">काम जारी राख्न ट्याप गर्नुहोस्</string>
 

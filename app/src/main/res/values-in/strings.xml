@@ -447,7 +447,7 @@
     <string name="control_text">Jangan sentuh layar sampai selesai, atau ketuk Hentikan untuk mengambil alih.</string>
     <!-- Notification button, verb: stops the agent and gives the phone back to the user. -->
     <string name="control_stop">Hentikan</string>
-    <string name="work_title">Buddy sedang bekerja di latar belakang</string>
+    <string name="work_title">Sedang bekerja di latar belakang</string>
     <string name="pause_call_ended_title">Panggilan berakhir · Buddy dijeda</string>
     <string name="pause_call_ended_text">Ketuk untuk melanjutkan tugas</string>
 

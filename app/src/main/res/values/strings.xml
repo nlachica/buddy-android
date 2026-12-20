@@ -490,7 +490,7 @@
     <string name="control_text">Don\'t touch the screen until it\'s done, or tap Stop to take over.</string>
     <!-- Notification button, verb: stops the agent and gives the phone back to the user. -->
     <string name="control_stop">Stop</string>
-    <string name="work_title">Buddy is working in the background</string>
+    <string name="work_title">Working in the background</string>
     <string name="pause_call_ended_title">Call ended · Buddy is paused</string>
     <string name="pause_call_ended_text">Tap to resume the task</string>
 

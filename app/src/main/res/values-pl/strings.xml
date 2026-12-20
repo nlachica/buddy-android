@@ -340,7 +340,7 @@
     <string name="control_title">Buddy używa twojego telefonu</string>
     <string name="control_text">Nie dotykaj ekranu, dopóki nie skończy, albo kliknij Zatrzymaj, by przejąć kontrolę.</string>
     <string name="control_stop">Zatrzymaj</string>
-    <string name="work_title">Buddy pracuje w tle</string>
+    <string name="work_title">Pracuje w tle</string>
     <string name="pause_call_ended_title">Połączenie zakończone · Buddy wstrzymany</string>
     <string name="pause_call_ended_text">Dotknij, by wznowić zadanie</string>
 

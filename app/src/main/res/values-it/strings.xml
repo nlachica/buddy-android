@@ -451,7 +451,7 @@
     <string name="control_text">Non toccare lo schermo finché non ha finito, oppure tocca Interrompi per riprendere il controllo.</string>
     <!-- Notification button, verb: stops the agent and gives the phone back to the user. -->
     <string name="control_stop">Interrompi</string>
-    <string name="work_title">Buddy sta lavorando in background</string>
+    <string name="work_title">Attività in background</string>
     <string name="pause_call_ended_title">Chiamata terminata · Buddy è in pausa</string>
     <string name="pause_call_ended_text">Tocca per riprendere l’attività</string>
 

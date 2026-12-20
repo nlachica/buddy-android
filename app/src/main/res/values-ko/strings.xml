@@ -324,7 +324,7 @@
     <string name="control_title">Buddy가 휴대전화를 사용 중</string>
     <string name="control_text">끝날 때까지 화면을 만지지 마세요. 직접 조작하려면 ‘중지’를 탭하세요.</string>
     <string name="control_stop">중지</string>
-    <string name="work_title">Buddy가 백그라운드에서 작업 중이에요</string>
+    <string name="work_title">백그라운드에서 작업 중이에요</string>
     <string name="pause_call_ended_title">통화 종료 · Buddy 일시중지됨</string>
     <string name="pause_call_ended_text">탭하여 작업 재개</string>
 

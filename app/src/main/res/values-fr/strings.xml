@@ -451,7 +451,7 @@
     <string name="control_text">Ne touchez pas l\'écran avant la fin, ou appuyez sur Arrêter pour reprendre la main.</string>
     <!-- Notification button, verb: stops the agent and gives the phone back to the user. -->
     <string name="control_stop">Arrêter</string>
-    <string name="work_title">Buddy travaille en arrière-plan</string>
+    <string name="work_title">Travail en arrière-plan</string>
     <string name="pause_call_ended_title">Appel terminé · Buddy est en pause</string>
     <string name="pause_call_ended_text">Appuyez pour reprendre la tâche</string>
 

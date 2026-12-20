@@ -332,7 +332,7 @@
     <string name="control_title">Buddy telefonunuzu kullanıyor</string>
     <string name="control_text">İşlem bitene kadar ekrana dokunmayın ya da kontrolü almak için Durdur düğmesine dokunun.</string>
     <string name="control_stop">Durdur</string>
-    <string name="work_title">Buddy arka planda çalışıyor</string>
+    <string name="work_title">Arka planda çalışıyor</string>
     <string name="pause_call_ended_title">Arama bitti · Buddy duraklatıldı</string>
     <string name="pause_call_ended_text">Göreve devam etmek için dokunun</string>
 
