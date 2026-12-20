@@ -1,0 +1,201 @@
+package app.buddy.assistant;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+
+import org.junit.Test;
+
+/** 059: the working members of a Bypass chat's team skip Buddy's cards as the leader does, and no more. */
+public class TeamBypassTest {
+    private final Sessions.Session lead = new Sessions.Session("lead", "claude");
+    private final Sessions.Session member = new Sessions.Session("member", "claude");
+    private final Team team = new Team();
+
+    public TeamBypassTest() {
+        lead.approvals = "bypass";
+        member.parent = "lead";
+        member.member = team.add("Builder", "claude", "", "").id;
+        member.works = true;
+        lead.team = team;
+    }
+
+    private String mode(boolean ruleRun) {
+        return Bypass.memberApprovals(member, lead, ruleRun);
+    }
+
+    private String mode() {
+        return mode(false);
+    }
+
+    @Test
+    public void aWorkingMemberOfABypassChatSkipsAsTheLeader() throws Exception {
+        assertEquals("bypass", mode());
+        assertTrue(Bypass.skips(true, mode(), false));
+        assertEquals("output", Tools.computerRun("git status", bypass -> {
+            if (Bypass.skips(bypass, mode(), false)) return BuddyService.BYPASSED;
+            throw new AssertionError("a card");
+        }, () -> "output"));
+    }
+
+    @Test
+    public void whatBypassKeepsKeepsItsCardForAMember() throws Exception {
+        for (String command : new String[]{"cat ~/.ssh/id_ed25519", "gh auth token", "cat .env", "echo payment"}) {
+            int[] cards = new int[1];
+            Tools.computerRun(command, bypass -> {
+                if (Bypass.skips(bypass, mode(), false)) return BuddyService.BYPASSED;
+                cards[0]++;
+                return "DENIED: no";
+            }, () -> "output");
+            assertEquals(command, 1, cards[0]);
+        }
+        // a button the user set to always ask: its site doesn't opt in
+        assertFalse(Bypass.skips(false, mode(), false));
+    }
+
+    @Test
+    public void aChangeOfTheModeOrTheTeamAppliesToTheNextCard() {
+        String[][] modes = {{"bypass", "bypass"}, {"", ""}, {"routine", ""}, {"strict", "strict"}, {"bypass", "bypass"}};
+        for (String[] m : modes) {
+            lead.approvals = m[0];
+            assertEquals(m[0], m[1], mode());
+        }
+        Team without = new Team();
+        Team look = team.copy();
+        look.workspace = Team.LOOK;
+        for (Team t : new Team[]{without, null, look}) {
+            lead.team = t;
+            assertEquals("", mode()); // (works is still true: it goes stale until the member is next told)
+            lead.team = team;
+            assertEquals("bypass", mode());
+        }
+    }
+
+    @Test
+    public void everyoneElseKeepsTheCard() {
+        assertEquals("", mode(true)); // a notification rule's run in the lead's chat
+        assertEquals("", Bypass.memberApprovals(member, null, false)); // the parent is gone
+        member.works = false;
+        assertEquals("", mode());
+        lead.approvals = "strict";
+        assertEquals("", mode());
+        lead.approvals = "bypass";
+        member.works = true;
+
+        lead.approvals = "";
+        member.approvals = "bypass"; // a member's own mode is never read
+        assertEquals("", mode());
+        lead.approvals = "bypass";
+
+        String id = member.member;
+        member.member = ""; // an old sub-agent
+        assertEquals("", mode());
+        member.member = "m9"; // not in the team
+        assertEquals("", mode());
+        member.member = id;
+
+        lead.parent = "other"; // nothing is inherited twice over
+        assertEquals("", mode());
+    }
+
+    /** A member gets no tool, access or permission it didn't have. */
+    @Test
+    public void theRefusedToolsStayRefused() throws Exception {
+        for (String name : new String[]{"buddy_settings", "update_buddy", "install_apk", "wait_for_install", "team",
+                "team_change", "team_start", "schedule_message", "add_notification_rule", "cancel_scheduled", "take_photo",
+                "share", "notify", "point_out", "reply_notification"}) {
+            assertTrue(name, Tools.helperRefused(name, true));
+        }
+        for (String name : new String[]{"run_on_computer", "phone_shell"}) {
+            assertTrue(name, Tools.helperRefused(name, false)); // nor does a look-only member run a command
+        }
+        String call = body("Tools", "private JSONObject call0(");
+        call = call.substring(0, call.indexOf("if (\"team\".equals(name))"));
+        int works = call.indexOf("if (Helpers.works("), looks = call.indexOf("} else if (Helpers.is(");
+        assertTrue(call, works > 0 && looks > works);
+        String working = call.substring(works, looks), looking = call.substring(looks);
+        assertTrue(working, working.contains("helperRefused(name, true)) return"));
+        assertTrue(working, working.contains("if (\"ask\".equals(name)) return"));
+        assertTrue(looking, looking.contains("helperRefused(name, false)) return"));
+        assertTrue(looking, looking.contains("if (\"confirm\".equals(name)) return text(\"DENIED: \""));
+    }
+
+    // -------------------------------------------------- the wiring at the real sites, read from the source
+
+    @Test
+    public void theRuleIsWhatTheCardsGoBy() throws Exception {
+        has(body("ChatHub", "String approvalsFor(String chat) {"),
+                "return Bypass.memberApprovals(s, byId(s.parent), Triggers.ruleRun(s.parent));");
+        inOrder(body("BuddyService", "String askConfirm(final String summary, boolean canAuto, boolean bypass)"),
+                "Helpers.lookOnly(this, chat)",
+                "Bypass.skips(bypass, ChatHub.get(this).approvalsFor(chat), Triggers.ruleRun(chat))",
+                "noteBypassed(chat, summary);", "return BYPASSED;", "card(");
+        has(body("Bypass", "static boolean on(android.content.Context c, String chat) {"), "approvalsFor(chat)");
+    }
+
+    @Test
+    public void theUsersAlwaysAskListReachesTheCardsOptIn() throws Exception {
+        inOrder(body("Tools", "private String guard(AccessibilityNodeInfo element"), "boolean money = Bypass.tapMoney(",
+                "|| userAsks", "return guardAction(what, card, draft == null ? null : draft.toString(), send, byRule, other, money);");
+        has(body("Tools", "private String guardAction("), "ask(summary, send, what, !money && !Bypass.secretOrMoney(summary))");
+        has(body("Tools", "private String ask(String summary"), "svc.askConfirm(summary, canAuto, bypass)");
+        has(body("BrowserTools", "private String click(String key, int ref)"), "boolean money = userAsks ||");
+        has(body("BrowserTools", "private String approve("), "!money && !Bypass.secretOrMoney(summary)");
+    }
+
+    @Test
+    public void aSkippedConfirmApprovesNothingLater() throws Exception {
+        String s = source("java/app/buddy/assistant/Tools.java");
+        has(s, "if (answer.startsWith(\"APPROVED\") && !BuddyService.BYPASSED.equals(answer)) Guard.approved(");
+    }
+
+    @Test
+    public void theKeptSitesStillDontOptIn() throws Exception {
+        has(body("PhoneTools", "private String clipboardRead()"), "svc.askConfirm(svc.getString(R.string.tools_card_clipboard), false);");
+        has(body("Tools", "private String openUrlChecked(String url)"),
+                "svc.askConfirm(svc.getString(R.string.tools_card_open_url, url), false);");
+        has(body("Team", "static String change(final BuddyService svc"),
+                "android.text.TextUtils.join(\"\\n\", card), false);");
+        has(body("Tools", "private String askOwn("), "WebDevices.askOnPhone(svc, card, false)");
+        has(body("Tools", "private String ask(String summary"), "money ? WebDevices.askOnPhone(svc, summary, canAuto)");
+        has(body("Tools", "private String phoneShell("), "!own && !remote && !Bypass.secretOrMoney(cmd)");
+    }
+
+    @Test
+    public void locationIsSharedOnlyAfterTheCardAndAndroidsPermission() throws Exception {
+        inOrder(body("PhoneTools", "private String location()"),
+                "svc.askConfirm(svc.getString(R.string.tools_card_location), false, true)",
+                "if (!answer.startsWith(\"APPROVED\")) return", "checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)",
+                "checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION)", "PhoneToolActivity.LOCATION_PERMISSION",
+                "getSystemService(Context.LOCATION_SERVICE)");
+    }
+
+    private static String source(String path) throws Exception {
+        return new String(Files.readAllBytes(new File("src/main/" + path).toPath()), StandardCharsets.UTF_8);
+    }
+
+    /** From a method's signature to its closing brace. */
+    private static String body(String file, String signature) throws Exception {
+        String s = source("java/app/buddy/assistant/" + file + ".java");
+        int from = s.indexOf(signature);
+        assertTrue(signature, from >= 0);
+        return s.substring(from, s.indexOf("\n    }\n", from));
+    }
+
+    private static void has(String text, String part) {
+        assertTrue(part + " in: " + text, text.contains(part));
+    }
+
+    private static void inOrder(String text, String... parts) {
+        int at = 0;
+        for (String part : parts) {
+            at = text.indexOf(part, at);
+            assertTrue(part + " in: " + text, at >= 0);
+            at += part.length();
+        }
+    }
+}
