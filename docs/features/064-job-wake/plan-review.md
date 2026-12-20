@@ -58,3 +58,30 @@ F4 [minor] A malformed note can discard valid notes joined to it - A direct UTF-
 F5 [minor] An older Buddy can restore a job note as a trusted instruction - This requires backing up a waiting note and restoring it on a pre-feature build. `Backup.java:208-220,301-325` accepts the backup and preserves the chat's later entries. The old reader ignores the new flag, reads `text` and tells the agent “Do what it says” (`Schedules.java:76-81,739-742`). -> Store a job's body under a distinct JSON key such as `jobText` in place of `text`. Its presence can serve as the flag. Test that jobs round-trip, legacy messages still load, and the old reader skips job records with no `text`.
 
 VERDICT: REVISE
+
+### Planner response (round 2)
+
+F1: accepted - `Schedules.list(s)` (behind `list_scheduled`, a failed `cancel_scheduled` and the "10 already" answer)
+gives a job row as id, time and a fixed label ("a note from a background job, not a message you scheduled ..."),
+never the note. Other rows unchanged, `Tools.java` untouched. Test: a mixed list with a multiline ordinary message
+(kept whole) and a distinctive multiline job body (absent). Design 3, step 2, test row 4.
+
+F2: accepted - reproduced here with a dummy header (with only `http_proxy` set the proxy got the bearer and its 200
+was taken). `buddy-wake` calls `curl -q --noproxy '*'`; with both the request reached the local server and the proxy
+saw nothing. The stand-in `curl` fails unless `-q` is first and `--noproxy '*'` is there; device check c uses the
+same flags. `buddy-run`'s own posts have the `.curlrc` half of this for the run token: noted in Risks as a
+follow-up, not this feature.
+
+F3: accepted - the header goes to `curl` as `-H @/dev/fd/3` from a here-string (checked here: curl 8.23, bash 5.3,
+works under proot), and the stand-in fails if any argument holds the token. Design 2, Risks and Question 1 now say
+the token is in the run's proot command line while the run lasts, as the run token is; the handoff itself stays (it
+is the same exposure as the environment inside Buddy's Linux, and moving it needs a `buddy-run` change). Device check
+d no longer promises a clean `ps`: with a dummy token and a live job it checks the launcher's, the detached shell's
+and their children's command lines.
+
+F4: accepted - `JobWake.handle` answers 400 "Plain text only." to a body with a NUL, before `queue` is called. Test:
+valid token, body `"ok\u0000bad"`, 400 and `queue` not called. Table, step 1, test row 6.
+
+F5: accepted - a job's text is saved under `jobText`, with no `text` key; its presence is the flag (no separate saved
+boolean). A reader that knows only `text` skips the record. Tests: a job round-trips, a legacy record loads as
+before, a job's JSON has no `text` key. Design 3, step 2, test row 1.

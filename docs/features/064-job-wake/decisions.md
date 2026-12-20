@@ -78,3 +78,25 @@
   `BUDDY_WAKE_RETRY` for tests.
 - Choice: (a) because an override could send the bearer off the phone and the tests don't need it.
 - By: Planner (claude-fable-5-2), answering Plan Reviewer round 1
+
+## 2026-12-20 - A waiting job note is a fixed label in what the agent lists (plan review round 2, F1)
+- Options: (a) `Schedules.list` shows id, time and a fixed label for a job row; (b) show the defused note; (c) hide
+  job rows.
+- Choice: (a) because `list_scheduled` presents rows as messages the agent scheduled itself, so (b) lets a bearer
+  pass instructions off as the agent's own task before the wake runs; (c) would hide an id the agent may cancel.
+- By: Planner (claude-fable-5-2), answering Plan Reviewer round 2
+
+## 2026-12-20 - buddy-wake's curl ignores config and proxies and takes the header from a descriptor (round 2, F2, F3)
+- Options: (a) `curl -q --noproxy '*' ... -H @/dev/fd/3` with a here-string; (b) the call as `buddy-run`'s `post`.
+- Choice: (a) because with (b) a proxy variable or `.curlrc` sends the 7-day bearer off the phone and a proxy's 200
+  reads as "queued" (reproduced), and the bearer shows in curl's arguments. The token stays in the run's proot
+  command line as the run token does (same exposure as the environment inside Linux; in Question 1).
+- By: Planner (claude-fable-5-2), answering Plan Reviewer round 2
+
+## 2026-12-20 - A note with a NUL is refused; a job's text is saved as `jobText` (round 2, F4, F5)
+- Options: NUL: (a) 400 at `/wake`; (b) strip it. Saved form: (a) `jobText` in place of `text`, presence is the flag;
+  (b) `text` plus a `job` boolean.
+- Choice: 400, because a NUL in the prompt makes the run fail to start and drops the notes joined to it, and a job
+  never needs one. `jobText`, because a Buddy without this feature (backup restored on an older or official build)
+  then skips the record instead of sending it as "you scheduled this, do what it says"; same amount of code.
+- By: Planner (claude-fable-5-2), answering Plan Reviewer round 2
