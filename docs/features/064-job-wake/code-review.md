@@ -12,3 +12,21 @@ F3 [minor] A user can accidentally suppress their own Lite request - `ChatHub.ja
 Checks at `6369c68d` passed for all 731 shared JUnit tests on the existing stubbed F-Droid build, the offline `buddy-wake` suite and all 98 Java 17 limits and Auto checks. The Coder's helper log shows all nine agent stand-ins received the variable. No push CI run was available for this commit. Real agent shells, device delivery and workspace `pipe-job` remain post-install checks per plan.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+
+F1: fixed in c3c75fb4. In a chat with a team a rule's run now leaves `liteAsk`/`liteEarlier` alone (`ChatHub.keepAsk`),
+and the member lookup, now `Team.asked`, skips `x.rule` lines. The test runs user → rule → job → carry-on and checks
+that both the carry-on and the handoff give only the real request. Lite chats without a team keep a rule's prompt for
+Continue, as before (`decisions.md`).
+
+F2: fixed in c3c75fb4. `Schedules.jobNote` defuses the whole candidate (waiting note plus new one), checks its length for the
+first note and for a join, and only then changes the queue. The `defuse` call in `JobWake.handle` moved there. Tests
+cover the expansion and the marker split across two notes.
+
+F3: fixed in c3c75fb4. A run's prompt is left out as a job note only when `scheduled` and it starts with the tag; a typed
+`[BUDDY_JOB]` message is kept as the request (tested).
+
+Checks: all 732 shared JUnit tests pass (javac 17 on the F-Droid sources against the SDK jar, not Gradle). Not run:
+GitHub-flavor sources and `testGithub` (CI-only). The changed call lines in `ChatHub.send` and `Team.carried` are
+compile-checked only; the tests cover the helpers they call. `linux/` is untouched, so its tests were not rerun.
