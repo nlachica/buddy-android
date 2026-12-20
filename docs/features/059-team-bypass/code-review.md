@@ -48,3 +48,16 @@ opener keeps its mark and unrelated tabs get none. New test `aTabAMarkedTabOpens
 runs "Withdraw funds?" and "Share password?" on the child through `dialogAsks` with Bypass on and ended (it failed
 before the fix). Local Java 17 harness: full app compile and 710 tests pass with Android stand-ins (without
 OnnxWakeEngineTest and WakeIdleTest). Gradle and APK builds are CI-only.
+
+## Round 4 - Code Reviewer (gpt-6.3-astra)
+No open findings. Round 3 F1 is fixed in `5b129489`. I replayed target creation for two chats through
+`Browser.onMessage`. The member followed A to B, both tabs retained the skipped-card mark, and the other chat's
+tabs stayed unmarked. On B, “Withdraw funds?” and “Share password?” both required approval with Bypass on and
+after revocation. Closing B returned the member to A with only A marked.
+
+I checked the member eligibility rule, phone and Mac approval paths, tool restrictions, audit notes and guide.
+[CI for 277a8060](https://github.com/nlachica/buddy-android/actions/runs/50588004567) passed both jobs.
+All 710 tests in the local Java 17 harness passed with Android shims. It excludes OnnxWakeEngineTest and
+WakeIdleTest. Live browser, phone and Mac checks remain for verification.
+
+VERDICT: APPROVE
