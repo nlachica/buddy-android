@@ -19,3 +19,10 @@ denial stays pinned by the source check (`ok = answer.startsWith("APPROVED")`, t
 `pendingDialog` needs a live browser, so it isn't run in a unit test.
 F2: fixed in 5e61f577. The marks are `Browser.skippedTabs`, removed on `Target.targetDestroyed` (which covers
 `browser_tabs` close too) and cleared on reset; a missing tab is ignored. New test `aClosedTabTakesItsMarkWithIt`.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+F1 [major] A second confirmation can authorize a withdrawal without a card - `BrowserTools.java:574-582,529-532,508-509,129` clears the tab's mark even when Bypass skipped the dialog's own card. On a neutral site after a skipped Send, “Send this request?” gets a Bypassed answer. If the page then asks “Withdraw funds?” in the same tab before the next browser call, that call sees no mark and answers OK. No mode change is needed. I ran the Java predicates. The first dialog qualifies for a skip. For the second, `WebDevices.money` is true but `dialogAsks(false, true, false, text)` is false. “Share password?” gives the same result. -> Treat a dialog whose own answer is `BuddyService.BYPASSED` as a new skipped action on that tab. Keep the mark across automatic OKs in that sequence until a real decision or a new non-skipped action. Add a two-dialog test with Bypass still on and after revocation, checking phone-only routing for withdrawals and Cancel on denial.
+
+Round 1's single-dialog cases and tab cleanup are fixed. I checked the member eligibility rule, phone and Mac routing, protected actions, audit notes and guide. [Build for f54e68d2](https://github.com/nlachica/buddy-android/actions/runs/50582973179) passed. All 708 tests in the local Java 17 harness passed with Android shims. The harness excludes OnnxWakeEngineTest and WakeIdleTest. I did not run live browser, phone or Mac checks.
+
+VERDICT: REVISE
