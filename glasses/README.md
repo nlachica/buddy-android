@@ -5,10 +5,36 @@ The plugin (`plugin/`) runs in the MemoMind app and talks to Buddy at `http://12
 
 ## Versions
 
-**Pages for long replies need plugin 0.1.1, so a re-import is required for them**: build, "Import" (below), then pair
-again. With 0.1.0 left on the glasses everything else works, and a long reply is cut at 280 characters as before. Why
-Buddy pages only for 0.1.1: 0.1.0 can send a click for a screen it has not drawn yet (after a reconnect, or a failed
-write), which Buddy would take for a talk click on a page.
+**Already using 0.1.1? No re-import is needed.** Buddy controls narration paging on the phone using the existing
+`pages=1` poll and the version the plugin returns after drawing. Check the installed version, turn on the Buddy switch
+and open this plugin. A clipped notification or Hi Memo’s OpenClaw preview is a separate display. Version 0.1.0
+keeps its 280-character preview and talk click. To upgrade it, build and import 0.1.1 with Desktop Studio, then pair
+again. Only approve matching codes. Pair again after Buddy restarts.
+
+## Reading pages
+
+Only replies heard live in the dedicated **Glasses** chat appear. Open that chat for plugin talk. Hi Memo can target
+the last chat instead, so use `buddy_settings glasses_chat glasses` for a consistent destination. Silent replies wait
+for clicks. When the status says **Buddy: click for next page**, one click advances and takes over from narration
+for this answer. A click on the last page starts talk. After an automatic last turn, allow 1.5 seconds from the first
+poll that confirms the draw.
+
+Automatic turns need queued phone text-to-speech with useful playback ranges. Hi Memo forces the queue on all builds
+that handle it. For plugin talk or enabled read-aloud on the GitHub release, select **Phone** as Voice output.
+Direct reads on builds without the watch link, cloud playback and watch playback stay manual. Use clicks if the
+engine gives no useful positions, speech skips text, drawing lags, or a card or interruption breaks the timing.
+
+Each appended answer has a fresh 60 seconds from reveal. A page turn refreshes that time and a waiting card pauses it.
+On reconnect the plugin may redraw its cache before polling. The phone rejects stale clicks and returns only the current,
+unexpired view. Re-pairing clears the old view.
+
+## Locked-phone checks
+
+With the plugin open and paired, lock the phone. Try numbered lines in **Glasses** via Hi Memo and plugin talk.
+Check the first and last lines, wide text, fit, visibility alongside notifications and timing over several pages.
+Use a Hi Memo reply longer than 4,000 characters to cross a speech chunk. Try silent typed text, a mid-read click,
+stopping speech, a card, wake and reconnect, and expiry. Compare what you hear and see with the `BuddyGlasses`
+reading summary (engine, range presence and outcome). A successful poll cannot confirm physical fit or timing.
 
 ## Build (on the phone, in Buddy's Linux)
 

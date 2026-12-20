@@ -48,7 +48,7 @@ final class ReadQueue {
         void chatgpt(String text, Stream s, Runnable failed);
 
         /** The phone's voice: into the stream, or (null) out loud on the phone. done: spoken, or failed. */
-        void tts(String text, Stream orNull, Runnable done);
+        void tts(String text, Stream orNull, Runnable done, Glasses.Reading reading, int base);
 
         /** Stop whatever is producing audio for this stream (null: the phone's own utterance). */
         void stopProducers(Stream orNull);
@@ -71,9 +71,13 @@ final class ReadQueue {
     private static final class Item {
         final String text;
         final boolean chatgpt, own, quiet;
+        Glasses.Reading reading;
+        final int base;
 
         /** chatgpt: its audio goes to a watch too. own: the picked voice plays on the phone by itself (see Out.here). */
-        Item(String text, boolean chatgpt, boolean own, boolean quiet) {
+        Item(String text, boolean chatgpt, boolean own, boolean quiet, Glasses.Reading reading, int base) {
+            this.reading = reading;
+            this.base = base;
             this.text = text;
             this.chatgpt = chatgpt;
             this.own = own;
@@ -106,6 +110,7 @@ final class ReadQueue {
         @Override
         public void played() {
             if (!live()) return;
+            abandon(r, "watch");
             noticeDue = true;
             end(r);
         }
@@ -124,6 +129,7 @@ final class ReadQueue {
         @Override
         public void broken() {
             if (!live()) return;
+            abandon(r, "broken");
             out.stopProducers(r.s);
             end(r);
         }
@@ -147,7 +153,11 @@ final class ReadQueue {
     }
 
     void speak(String text, boolean chatgpt, boolean own, boolean quiet) {
-        fifo.add(new Item(text, chatgpt, own, quiet));
+        speak(text, chatgpt, own, quiet, null, 0);
+    }
+
+    void speak(String text, boolean chatgpt, boolean own, boolean quiet, Glasses.Reading reading, int base) {
+        fifo.add(new Item(text, chatgpt, own, quiet, reading, base));
         pump();
     }
 
@@ -160,8 +170,18 @@ final class ReadQueue {
         Reading r = cur;
         cur = null;
         if (r == null) return;
+        abandon(r, "stopped");
+        r.item.reading = null;
         if (r.s != null) r.s.cancel();
         out.stopProducers(r.s);
+    }
+
+    /** An unheard part is a gap even if a later part plays on the phone. */
+    private void abandon(Reading r, String why) {
+        Glasses.Reading reading = r.item.reading;
+        if (reading == null) return;
+        if (reading.engine != null) reading.finish(why);
+        else reading.manual(why);
     }
 
     private void pump() {
@@ -169,6 +189,7 @@ final class ReadQueue {
         final Reading r = cur = new Reading(fifo.poll());
         out.after(READ_MAX_MS, () -> {
             if (cur != r) return;
+            abandon(r, "timeout");
             if (r.s != null) r.s.cancel();
             out.stopProducers(r.s);
             end(r);
@@ -198,6 +219,7 @@ final class ReadQueue {
 
     private void end(Reading r) {
         if (cur != r) return;
+        r.item.reading = null; // the watchdog still holds the item
         cur = null;
         pump();
     }
@@ -216,13 +238,14 @@ final class ReadQueue {
         } else {
             out.tts(r.item.text, s, () -> {
                 if (ev.live()) s.close();
-            });
+            }, null, 0);
         }
     }
 
     /** The phone's own path, no notice: ChatGPT's or ElevenLabs' voice is not waited for, the phone's voice is. */
     private void quiet(Reading r) {
         if (r.item.own) {
+            abandon(r, "cloud");
             out.here(r.item.text);
             end(r);
         } else {
@@ -242,10 +265,10 @@ final class ReadQueue {
         noticeDue = false;
         out.tts(out.notice(), null, () -> {
             if (cur == r) readHere(r);
-        });
+        }, null, 0);
     }
 
     private void readHere(Reading r) {
-        out.tts(r.item.text, null, () -> end(r));
+        out.tts(r.item.text, null, () -> end(r), r.item.reading, r.item.base);
     }
 }

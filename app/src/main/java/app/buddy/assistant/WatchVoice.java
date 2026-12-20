@@ -91,12 +91,23 @@ final class WatchVoice {
     }
 
     /** quiet: Watch isn't the user's pick, so it is Auto's step (016): no notice when the watch can't play it. */
-    static void speak(Context c, String clean, boolean quiet, boolean phoneVoice) {
+    static void speak(Context c, String clean, boolean quiet, boolean phoneVoice, Glasses.Reading reading) {
         if (queue == null) queue = new ReadQueue(new Phone(c.getApplicationContext()));
         boolean[] v = voices(phoneVoice, Voice.chatgptVoice(c), Voice.elevenVoice(c));
-        // the phone's engine refuses a longer request and the reading would end silently: read it in parts
-        if (phoneVoice) for (String part : chunks(clean, TextToSpeech.getMaxSpeechInputLength())) queue.speak(part, v[0], v[1], quiet);
-        else queue.speak(clean, v[0], v[1], quiet);
+        enqueue(queue, clean, quiet, v, phoneVoice ? TextToSpeech.getMaxSpeechInputLength() : 0, reading);
+    }
+
+    /** Only forced phone voice is chunked. Keep exact UTF-16 positions, including the trailing whitespace. */
+    static void enqueue(ReadQueue queue, String clean, boolean quiet, boolean[] v, int max, Glasses.Reading reading) {
+        if (max == 0) {
+            queue.speak(clean, v[0], v[1], quiet, reading, 0);
+            return;
+        }
+        int base = 0;
+        for (String part : chunks(clean, max)) {
+            queue.speak(part, v[0], v[1], quiet, reading, base);
+            base += part.length();
+        }
     }
 
     /** A queue item's {chatgpt, own} (see ReadQueue): neither for a phone-voice reading, else the picked voice's. */
@@ -160,9 +171,9 @@ final class WatchVoice {
         }
 
         @Override
-        public void tts(String text, ReadQueue.Stream s, Runnable done) {
+        public void tts(String text, ReadQueue.Stream s, Runnable done, Glasses.Reading reading, int base) {
             if (s == null) SpeechPause.begin(app);
-            Voice.routed(app, text, s, done);
+            Voice.routed(app, text, s, done, reading, base);
         }
 
         @Override

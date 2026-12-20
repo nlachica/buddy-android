@@ -766,7 +766,7 @@ final class GlassesLink {
                 // 050: in the phone's own voice, which starts at once; a cloud voice waits for a round trip
                 if (msg.kind == Bubble.Kind.BUDDY) {
                     Log.i("BuddyGlasses", "speak");
-                    Voice.speak(app, words, true);
+                    Voice.speak(app, words, true, Glasses.tag(app, ses, msg));
                 }
                 answered = said = true;
             }
