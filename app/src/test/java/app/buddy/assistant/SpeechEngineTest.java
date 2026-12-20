@@ -105,6 +105,7 @@ public class SpeechEngineTest {
             assertEquals(0, Glasses.shown.page);
             assertEquals("dropped".equals(failure) ? 0 : 1, done[0]);
             assertEquals("[reading engine=unknown ranges=true outcome=" + failure + "]", log.toString());
+            assertEquals("page", d.click(d.drawn()));
         }
     }
 
@@ -139,6 +140,7 @@ public class SpeechEngineTest {
         Voice.end(id, null, Runnable::run);
         assertEquals("[reading engine=engine ranges=false outcome=no ranges]", log.toString());
         assertEquals(0, Glasses.shown.page);
+        assertEquals("page", d.click(d.drawn()));
     }
 
     @Test

@@ -395,8 +395,13 @@ test('a reply that reads like a page is not drawn like one, and a next-page line
 test('narration redraws without clicks and echoes the final version only after a successful draw', async () => {
   const h = await live();
   await h.answer(page1());
-  await h.answer(nexts.middle);
-  assert.deepEqual(h.drawn.at(-1), ['Buddy: click for next page', '2/3 - click for more\ntwo']);
+  const rows = Array.from({ length: 7 }, (_, i) => {
+    const n = String(i + 8).padStart(2, '0');
+    return 'R' + n + 'W'.repeat(24) + 'E' + n;
+  });
+  const body = '2/3 - click for more\n' + rows.join('\n');
+  await h.answer(st('p2', 'reply', body));
+  assert.deepEqual(h.drawn.at(-1), ['Buddy: click for next page', body]);
   assert.equal(h.urls.at(-1), 'http://x/glasses/state?v=p2&pages=1');
   h.fails = 3;
   await h.answer(nexts.last);

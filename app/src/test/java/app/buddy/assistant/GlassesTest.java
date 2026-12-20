@@ -570,6 +570,85 @@ public class GlassesTest {
         assertEquals(Arrays.asList(lines(7), "8\n9\n10\n11\n12\n13\n14", "15\n16\n17\n18\n19\n20\n21"), Glasses.pages(THREE_PAGES));
     }
 
+    private static final String CHECKPOINT = "Checkpoint one. Your phone should now be locked. ";
+
+    @Test
+    public void checkpointProseKeepsEveryWordOnFewerPages() {
+        // fork.13 took six and ten pages respectively on these inputs.
+        checkProse(CHECKPOINT.repeat(12).trim(), 173, 168, 173, 70);
+        checkProse((CHECKPOINT + "Checkpoint two. Read this sentence to the end and then tap once. "
+                + "Checkpoint three. The next marker should appear exactly once. ").repeat(6).trim(),
+                191, 186, 189, 183, 196, 105);
+    }
+
+    private static void checkProse(String text, int... lengths) {
+        List<String> bodies = Glasses.pages(text);
+        assertEquals(lengths.length, bodies.size());
+        assertEquals(text, String.join(" ", bodies));
+        Glasses.Look l = reply(text, T);
+        for (int i = 0; i < lengths.length; i++) {
+            assertEquals(lengths[i], bodies.get(i).length());
+            l.page = i;
+            Glasses.View v = Glasses.view(l, true, T);
+            boolean more = i + 1 < lengths.length;
+            String hint = (i + 1) + "/" + lengths.length + (more ? " - click for more" : " - end");
+            assertEquals(hint + "\n" + bodies.get(i), v.text);
+            assertEquals(more, v.v.startsWith("p"));
+        }
+    }
+
+    @Test
+    public void oneMoreRowReservesTheCountOnEveryPage() {
+        String second = "8\n9\n10\n11\n12\n13\n14";
+        assertEquals(Arrays.asList(lines(7), "8\n9"), Glasses.pages(lines(9)));
+        assertEquals(Arrays.asList(lines(7), second), Glasses.pages(lines(14)));
+        assertEquals(Arrays.asList(lines(7), second, "15"), Glasses.pages(lines(15)));
+        assertEquals(Arrays.asList("one\ntwo\nthree\nfour\nfive\nsix"),
+                Glasses.pages("one\n\ntwo\n\nthree\n\nfour\n\nfive\n\nsix"));
+        assertEquals(Arrays.asList("Wait, what?\nYes!\n" + lines(5), "next paragraph.\nend"),
+                Glasses.pages(" Wait,  what?\r\n\r\nYes!\r\n" + lines(5) + "\n\nnext\tparagraph.\nend"));
+    }
+
+    @Test
+    public void exactColumnLimitsAndWideCharactersLeaveNoEmptyPage() {
+        for (int n : new int[]{150, 151, 239, 240}) {
+            String w = "W".repeat(n);
+            assertEquals(Arrays.asList(w), Glasses.pages(w));
+        }
+        assertEquals(Arrays.asList("W".repeat(210), "W".repeat(31)), Glasses.pages("W".repeat(241)));
+        assertEquals(Arrays.asList("A" + "W".repeat(209), "W".repeat(30) + "Z"),
+                Glasses.pages("A" + "W".repeat(239) + "Z"));
+        assertEquals(Arrays.asList("a".repeat(210), "a".repeat(210)), Glasses.pages("a".repeat(420)));
+        for (String c : new String[]{"界", "😀"}) {
+            for (int n : new int[]{76, 120}) assertEquals(Arrays.asList(c.repeat(n)), Glasses.pages(c.repeat(n)));
+            assertEquals(Arrays.asList(c.repeat(105), c.repeat(16)), Glasses.pages(c.repeat(121)));
+            String first = lines(6) + "\n" + "a".repeat(29);
+            String rest = c + "b".repeat(30);
+            assertEquals(Arrays.asList(first, rest), Glasses.pages(first + rest));
+        }
+    }
+
+    @Test
+    public void aFullBodyStillHasRoomForTheCountAsItGainsDigits() {
+        String body = "W".repeat(210);
+        for (int n : new int[]{9, 10, 99, 100}) {
+            Glasses.Look l = reply(body.repeat(n), T);
+            for (int i : new int[]{1, n - 1, n}) {
+                l.page = i - 1;
+                Glasses.View v = Glasses.view(l, true, T);
+                String hint = i + "/" + n + (i < n ? " - click for more" : " - end");
+                assertTrue(hint.length() <= 30);
+                assertEquals(hint + "\n" + body, v.text);
+                assertEquals(n, v.pages);
+                assertEquals(i < n, v.v.startsWith("p"));
+            }
+        }
+        String imitation = "1/2 - click for more\none";
+        Glasses.View single = Glasses.view(reply(imitation, T), true, T);
+        assertEquals(imitation, single.text);
+        assertFalse(single.v.startsWith("p"));
+    }
+
     @Test
     public void aBridgeTerminatorCannotHideTheRestOfThePage() {
         Glasses.Look l = reply(lines(8) + "\nA\0Z", T);
@@ -593,16 +672,17 @@ public class GlassesTest {
         String hundred = times("0123456789", 10), threeHundred = times("0123456789", 30);
         assertEquals(Arrays.asList(hundred), Glasses.pages(hundred));
         assertEquals(Arrays.asList(threeHundred.substring(0, 210), threeHundred.substring(210)), Glasses.pages(threeHundred));
-        String emoji = "a" + times("\uD83D\uDE00", 121);
-        List<String> p = Glasses.pages(emoji);
-        assertTrue(p.size() > 1);
-        StringBuilder joined = new StringBuilder();
-        for (String page : p) {
-            assertFalse(Character.isLowSurrogate(page.charAt(0)));
-            assertFalse(Character.isHighSurrogate(page.charAt(page.length() - 1)));
-            joined.append(page);
+        for (String token : new String[]{"a" + "😀".repeat(121), "https://example.org/" + "path/".repeat(100) + "?a=1&b=2",
+                "e\u0301".repeat(211), "👩‍💻".repeat(80)}) {
+            List<String> pages = Glasses.pages(token);
+            assertTrue(pages.size() > 1);
+            for (String page : pages) {
+                assertFalse(page.isEmpty());
+                assertFalse(Character.isLowSurrogate(page.charAt(0)));
+                assertFalse(Character.isHighSurrogate(page.charAt(page.length() - 1)));
+            }
+            assertEquals(token, String.join("", pages));
         }
-        assertEquals(emoji, joined.toString());
     }
 
     @Test
@@ -951,6 +1031,70 @@ public class GlassesTest {
     }
 
     @Test
+    public void aMissingDrawAtTheEndOfSpeechLeavesThePageForATap() throws Exception {
+        Display d = new Display();
+        Glasses.Reading r = d.add(TWO_PAGES, TWO_PAGES);
+        String first = d.poll("");
+        r.range(d.ph, ROW_8);
+        r.finished();
+        assertEquals("draw pending", r.reason);
+        assertEquals(first, d.poll(first));
+        assertEquals(0, Glasses.shown.page);
+        assertEquals("page", d.click(first));
+        assertEquals(0, d.ph.talk.started);
+    }
+
+    @Test
+    public void narrationFollowsEachEchoedPageOnceAtItsFirstSpokenOffset() throws Exception {
+        checkTurns(THREE_PAGES, 14, 33);
+        checkTurns(CHECKPOINT.repeat(12).trim(), 174, 343, 517);
+    }
+
+    private static void checkTurns(String text, int... starts) throws Exception {
+        Display d = new Display();
+        Glasses.Reading r = d.add(text, text);
+        d.drawn();
+        for (int i = 0; i < starts.length; i++) {
+            int at = starts[i];
+            r.range(d.ph, at - 1);
+            assertEquals(i, Glasses.shown.page);
+            r.range(d.ph, at);
+            assertEquals(i + 1, Glasses.shown.page);
+            d.drawn();
+            r.range(d.ph, at);
+            r.range(d.ph, at - 1);
+            r.range(d.ph, at + 1);
+            assertEquals(i + 1, Glasses.shown.page);
+        }
+        assertEquals(0, d.ph.talk.started);
+    }
+
+    @Test
+    public void eightRowsWaitForTheRunToEndAndAnAppendInvalidatesTheTalkClick() throws Exception {
+        Display d = new Display();
+        d.chat.running = true;
+        Glasses.Reading r = d.add(lines(8), lines(8));
+        r.range(d.ph, ROW_8);
+        assertEquals("thinking", draw(d.chat, T).state);
+        d.chat.running = false;
+        Glasses.settle(Glasses.shown, d.chat, false, T);
+        assertEquals(lines(8), draw(d.chat, T).text);
+        String single = d.drawn();
+        assertEquals("listening", d.click(single));
+
+        Display silent = new Display();
+        say(silent.chat, Bubble.Kind.BUDDY, lines(8), T);
+        String old = silent.drawn();
+        say(silent.chat, Bubble.Kind.BUDDY, "9", T);
+        assertEquals("ignored", silent.click(old));
+        assertEquals("1/2 - click for more\n" + lines(7), draw(silent.chat, T).text);
+        assertEquals("page", silent.click(silent.drawn()));
+        assertEquals("2/2 - end\n8\n9", draw(silent.chat, T).text);
+        assertEquals(-1, Glasses.shown.speaking);
+        assertEquals(0, silent.ph.talk.started);
+    }
+
+    @Test
     public void slowFinalDrawGuardsOnlyUntil1500AfterItsFirstEcho() throws Exception {
         Display d = new Display();
         Glasses.Reading r = d.add(TWO_PAGES, TWO_PAGES);
@@ -1021,7 +1165,7 @@ public class GlassesTest {
             d.ph.look = new Glasses.Look();
             d.ph.on = true;
             d.chat.incognito = false;
-            r.range(d.ph, ROW_8 + 2);
+            r.range(d.ph, why.equals("gap") ? ROW_15 + 1 : ROW_8 + 2);
             assertTrue(why, Glasses.shown == null || Glasses.shown.page == 0);
             if (why.equals("expired")) {
                 assertEquals("ignored", d.click(first));
@@ -1291,18 +1435,33 @@ public class GlassesTest {
     }
 
     @Test
-    public void aCardOverALiveReplyStopsItsClock() {
-        Sessions.Session s = chat("g");
-        say(s, Bubble.Kind.BUDDY, THREE_PAGES, T);
-        Glasses.shown.page = 1;
-        Glasses.shown.turnedAt = T + 10_000;
-        Glasses.settle(Glasses.shown, s, true, T + 20_000);
-        Glasses.settle(Glasses.shown, s, true, T + 60_000);
-        Glasses.settle(Glasses.shown, s, false, T + 110_000);
-        Glasses.settle(Glasses.shown, s, false, T + 110_000);
-        Glasses.View v = draw(s, T + 110_000);
-        assertTrue(v.text.startsWith("2/3 - click for more\n"));
-        assertEquals(50_000, v.expiresIn);
+    public void aCardOverALiveReplyStopsItsClock() throws Exception {
+        Display d = new Display();
+        Glasses.Reading r = d.add(THREE_PAGES, THREE_PAGES);
+        d.drawn();
+        d.ph.time += 10_000;
+        r.range(d.ph, ROW_8);
+        String second = d.drawn();
+        d.ph.time += 10_000;
+        d.ph.look.card = "private approval";
+        d.ph.look.cardHidden = true;
+        Glasses.settle(Glasses.shown, d.chat, true, d.ph.time);
+        JSONObject card = state(d.ph, d.token, "pages=1&v=" + second);
+        assertEquals("waiting", card.getString("state"));
+        assertEquals("Waiting on the phone", card.getString("text"));
+        assertEquals("ignored", d.click(second));
+        d.ph.time += 90_000;
+        Glasses.settle(Glasses.shown, d.chat, true, d.ph.time);
+        d.ph.look.card = null;
+        Glasses.settle(Glasses.shown, d.chat, false, d.ph.time);
+        Glasses.settle(Glasses.shown, d.chat, false, d.ph.time);
+        assertEquals(second, d.drawn());
+        assertEquals(50_000, draw(d.chat, d.ph.time).expiresIn);
+        r.range(d.ph, ROW_15);
+        assertEquals("covered", r.reason);
+        assertEquals(1, Glasses.shown.page);
+        assertEquals("page", d.click(second));
+        assertEquals(0, d.ph.talk.started);
     }
 
     @Test
