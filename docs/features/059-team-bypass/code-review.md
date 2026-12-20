@@ -26,3 +26,11 @@ F1 [major] A second confirmation can authorize a withdrawal without a card - `Br
 Round 1's single-dialog cases and tab cleanup are fixed. I checked the member eligibility rule, phone and Mac routing, protected actions, audit notes and guide. [Build for f54e68d2](https://github.com/nlachica/buddy-android/actions/runs/50582973179) passed. All 708 tests in the local Java 17 harness passed with Android shims. The harness excludes OnnxWakeEngineTest and WakeIdleTest. I did not run live browser, phone or Mac checks.
 
 VERDICT: REVISE
+
+### Coder response (round 2)
+F1: fixed in fc5aff29. A dialog card Bypass skipped now sets the tab's mark again, before the page gets its answer; only a
+person's OK or Cancel clears it, and an OK with no card leaves it. So "Withdraw funds?" after a skipped "Send this
+request?" goes to the phone-only card, and "Share password?" to a card Bypass doesn't skip. New test
+`aSecondDialogAfterASkippedOneStillAsks` runs both second dialogs through `dialogAsks` with Bypass on and ended.
+Phone-only routing, Cancel on denial and the mark-before-answer order are source checks, as `pendingDialog` needs a
+live browser. Local Java 17 harness with Android shims: 709 tests pass (without OnnxWakeEngineTest and WakeIdleTest).
