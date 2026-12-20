@@ -1,5 +1,6 @@
 package app.buddy.assistant;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
@@ -50,6 +51,13 @@ public class JobWakeTest {
         for (String mode : new String[]{"rule", "rulefiles", "0"}) assertFalse(JobWake.wanted("ask", "c", "claude", mode));
         assertFalse(JobWake.wanted("play", "c", "claude", "1"));
         assertFalse(JobWake.wanted("stop", "c"));
+    }
+
+    @Test public void theRunGetsItInItsEnvironment() {
+        assertArrayEquals(new String[]{"BUDDY_WAKE=wake-x", "/bin/bash", "/root/bin/buddy-run", "run-t", "ask", "c"},
+                Helper.command("wake-x", "run-t", "ask", "c"));
+        assertArrayEquals(new String[]{"/bin/bash", "/root/bin/buddy-run", "run-t", "ask", "c"},
+                Helper.command(null, "run-t", "ask", "c"));
     }
 
     @Test public void theRouteQueuesIntoTheTokensChatOnly() {
