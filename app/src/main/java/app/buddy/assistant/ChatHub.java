@@ -582,6 +582,7 @@ final class ChatHub {
                 Sessions.Msg um = ses.messages.get(ses.messages.size() - 1);
                 um.to = sendingTo;
                 um.toLeader = false;
+                um.isolated = ses.isolated;
                 if (hasLinux) um.linux.addAll(linux);
                 sessions.save(ses);
                 for (Listener l : new ArrayList<>(listeners)) l.onMessage(ses, um);
@@ -2429,7 +2430,7 @@ final class ChatHub {
                 for (int i = ses.messages.size() - 1; i >= 0 && !shown; i--) {
                     Sessions.Msg m = ses.messages.get(i);
                     if (m.kind == Bubble.Kind.USER || m.turn) break;
-                    if (m.kind != Bubble.Kind.BUDDY) continue;
+                    if (m.kind != Bubble.Kind.BUDDY || !m.from.isEmpty()) continue;
                     for (String f : m.files) if (Attachments.isImage(f)) shown = true; // (a saved PDF's chip isn't one)
                 }
                 if (shown) break;
@@ -3074,20 +3075,21 @@ final class ChatHub {
         // the agent a chat was switched to has answered: the conversation is its own from here on
         if (kind == Bubble.Kind.BUDDY && ses.handover != null) ses.handover = null;
         if (kind == Bubble.Kind.BUDDY) ses.reseed = false; // (a fork's agent has the conversation now too)
-        sessions.add(ses, kind, text, files);
+        Sessions.Msg m = new Sessions.Msg(kind, text, files);
+        m.isolated = ses.isolated;
+        sessions.add(ses, m);
         if (ses.team != null && ses.parent.isEmpty() && (kind == Bubble.Kind.USER || kind == Bubble.Kind.BUDDY)) {
-            Sessions.Msg made = ses.messages.get(ses.messages.size() - 1);
             if (kind == Bubble.Kind.USER) { // (a message added while the chat works: who it went to)
-                made.to = sendingTo != null ? sendingTo : app.getString(R.string.team_leader);
-                made.toLeader = sendingTo == null || sendingToLeader;
+                m.to = sendingTo != null ? sendingTo : app.getString(R.string.team_leader);
+                m.toLeader = sendingTo == null || sendingToLeader;
             } else { // the leader's words; the first after a message of the user's come with that message, as a member's do
-                made.fromName = app.getString(R.string.team_leader);
-                made.fromOn = Account.nameOf(ses.backend) + (ses.model == null || ses.model.isEmpty() ? "" : " · " + Models.label(ses.backend, ses.model));
+                m.fromName = app.getString(R.string.team_leader);
+                m.fromOn = Account.nameOf(ses.backend) + (ses.model == null || ses.model.isEmpty() ? "" : " · " + Models.label(ses.backend, ses.model));
                 for (int i = ses.messages.size() - 2; i >= 0; i--) {
                     Sessions.Msg x = ses.messages.get(i);
                     if ((x.kind == Bubble.Kind.BUDDY && x.from.isEmpty()) || x.turn) break; // (a turn it began itself answers no message)
-                    if (x.kind == Bubble.Kind.USER && x.toLeader) {
-                        made.quote = clip(x.label(), 300);
+                    if (x.kind == Bubble.Kind.USER && x.toLeader && (!ses.isolated || x.scheduled)) {
+                        m.quote = clip(x.label(), 300);
                         break;
                     }
                 }
@@ -3095,7 +3097,6 @@ final class ChatHub {
             sessions.save(ses);
         }
         if (kind == Bubble.Kind.BUDDY && !viewing.contains(ses) && ses.parent.isEmpty()) ses.unread = true;
-        Sessions.Msg m = ses.messages.get(ses.messages.size() - 1);
         // not during a live voice call: the voice tells the user itself (nor a helper's report, which is for its parent,
         // nor a run from the watch, which speaks on the watch)
         if (kind == Bubble.Kind.BUDDY && !text.isEmpty() && (Prefs.speakReplies(app) || ses.spokenRun) && !CodexLive.on() && ses.parent.isEmpty()

@@ -260,13 +260,17 @@ public class WatchLink extends WearableListenerService {
         if (tracked.isEmpty()) releaseWake();
     }
 
+    static boolean relayAnswer(Sessions.Session ses, Sessions.Msg msg) {
+        return !ses.isolated && !msg.isolated && !ses.followUpPosted;
+    }
+
     /** Sends a run's messages on to the watch it was asked from (main thread, like ChatHub). */
     private static final ChatHub.Listener relay = new ChatHub.Listener() {
         @Override
         public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
             if (msg.kind == Bubble.Kind.USER || msg.kind == Bubble.Kind.BUDDY || msg.kind == Bubble.Kind.ERROR) pushViewers(ses.id);
             String node = tracked.get(ses.id);
-            if (node == null) return;
+            if (node == null || !relayAnswer(ses, msg)) return;
             if (msg.kind == Bubble.Kind.STEP) {
                 tell(node, "/buddy/step", json("chat", ses.id, "text", msg.text));
             } else if (msg.kind == Bubble.Kind.BUDDY || msg.kind == Bubble.Kind.ERROR) {
@@ -355,7 +359,7 @@ public class WatchLink extends WearableListenerService {
     private static void endCheck() {
         for (Map.Entry<String, String> t : new ArrayList<>(tracked.entrySet())) {
             Sessions.Session ses = ChatHub.get(app).sessions.find(t.getKey());
-            if (ses != null && ses.running) continue; // a second run took over: it is still the watch's
+            if (ses != null && (ses.running || ses.followUpPosted)) continue; // a second run took over: it is still the watch's
             tell(t.getValue(), "/buddy/done", json("chat", t.getKey(), "outcome", ses == null || ses.outcome == null ? "" : ses.outcome));
             tracked.remove(t.getKey());
             if (ses != null && !WatchCall.in(t.getKey())) ses.watch = false;
