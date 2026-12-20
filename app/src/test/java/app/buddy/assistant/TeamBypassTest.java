@@ -174,6 +174,51 @@ public class TeamBypassTest {
                 "getSystemService(Context.LOCATION_SERVICE)");
     }
 
+    // -------------------------------------------------- the page's dialog after a skipped card
+
+    private static final String PAD = new String(new char[150]).replace("\0", "a ") + "a";
+
+    @Test
+    public void aDialogAfterASkippedCardIsJudgedOnItsWholeText() {
+        String a = PAD + " Pay $20?", b = "Send " + a, c = "Send " + PAD + " Withdraw funds?";
+        assertEquals(301, PAD.length());
+        assertTrue(BrowserTools.dialogAsks(false, false, a));
+        assertFalse(BrowserTools.dialogAsks(false, false, ChatHub.clip(a, 300)));
+        for (String s : new String[]{b, c}) { // the phone-only routing reads the whole text too
+            assertTrue(s, WebDevices.money(s));
+            assertFalse(s, WebDevices.money(ChatHub.clip(s, 300)));
+        }
+        assertTrue(BrowserTools.dialogAsks(false, false, "Pay $20?"));
+        assertTrue(BrowserTools.dialogAsks(false, true, "Pay $20?"));
+        assertFalse(BrowserTools.dialogAsks(true, false, "Pay $20?")); // a person's approval still covers it
+    }
+
+    @Test
+    public void aSkippedCardApprovesNothingForTheDialog() throws Exception {
+        has(body("BrowserTools", "private String approve("), "skipped[0] = BuddyService.BYPASSED.equals(answer);");
+        String click = body("BrowserTools", "private String click(String key, int ref)");
+        inOrder(click, "money, skipped);", "markSkipped(key, skipped[0]);", "Browser.click(",
+                "pendingDialog(key, approved, money, skipped[0])", "pendingDialog(key, approved, money, skipped[0])");
+        inOrder(body("BrowserTools", "private String type("), "money, skipped);", "markSkipped(key, skipped[0]);",
+                "Browser.key(key, \"Enter\")", "pendingDialog(key, risky, money, skipped[0])");
+        inOrder(body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money, boolean skipped)"),
+                "String judged = skipped || bypass ? full : msg;", "dialogAsks(approved && !skipped, bypass, judged)",
+                "WebDevices.money(judged) ? WebDevices.askOnPhone(svc, ask)", "ok = answer.startsWith(\"APPROVED\");",
+                "Browser.answerDialog(key, ok);"); // a denial sends Cancel
+    }
+
+    /** The skip outlives the check 500 ms after the tap, for that tab only. */
+    @Test
+    public void theSkipStaysWithItsTabUntilItsDialogIsAnswered() throws Exception {
+        inOrder(body("BrowserTools", "private void markSkipped("), "Browser.tab(key, false)",
+                "if (skipped) skippedTabs.add(tab);", "else skippedTabs.remove(tab);");
+        has(body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money) throws"),
+                "pendingDialog(key, approved, money, skippedTabs.contains(Browser.tab(key, false)))");
+        inOrder(body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money, boolean skipped)"),
+                "if (skipped) skippedTabs.add(tab);", "Browser.answerDialog(key, ok);", "skippedTabs.remove(tab);");
+        has(body("BrowserTools", "private String tabs("), "skippedTabs.remove(id);");
+    }
+
     private static String source(String path) throws Exception {
         return new String(Files.readAllBytes(new File("src/main/" + path).toPath()), StandardCharsets.UTF_8);
     }

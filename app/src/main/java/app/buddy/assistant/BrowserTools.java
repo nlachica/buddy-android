@@ -6,9 +6,12 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -31,6 +34,8 @@ final class BrowserTools {
     private final BuddyService svc;
     /** When the agent was told a page warns that leaving loses what's typed, by chat: going again within 5 min leaves. */
     private final Map<String, Long> leaveWarned = new ConcurrentHashMap<>();
+    /** 059: tabs (target ids) whose last tap or Enter went ahead on a card Bypass skipped, until their dialog is answered. */
+    private final Set<String> skippedTabs = Collections.synchronizedSet(new HashSet<>());
 
     BrowserTools(BuddyService svc) {
         this.svc = svc;
@@ -247,6 +252,7 @@ final class BrowserTools {
         String[] before = Browser.page(key);
         String host = host(key);
         boolean approved = false;
+        boolean[] skipped = {false};
         String risky = riskyTap(t, before == null ? "" : before[0]);
         boolean allow = Guard.listed(svc, "allow", label, null); // the user said: never ask for this one
         boolean userAsks = Guard.listed(svc, "ask", label, null);
@@ -255,16 +261,17 @@ final class BrowserTools {
         if (!allow && (userAsks || (Prefs.guardBuiltin(svc) && risky != null))) {
             String name = label.isEmpty() ? risky : label;
             String blocked = approve("Tap “" + name + "”", svc.getString(R.string.browser_card_tap, name, host),
-                    t.optString("draft", ""), Guard.sendsText(name), money);
+                    t.optString("draft", ""), Guard.sendsText(name), money, skipped);
             if (blocked != null) return blocked;
             approved = true;
         }
         step(key, label.isEmpty() ? svc.getString(R.string.activity_tapping_plain)
                 : svc.getString(R.string.activity_tapping, label));
         Browser.eval(key, "__buddy.armClick(" + ref + ")");
+        markSkipped(key, skipped[0]);
         Browser.click(key, t.getDouble("x"), t.getDouble("y"));
         Thread.sleep(500);
-        String dialog = pendingDialog(key, approved, money), again = "";
+        String dialog = pendingDialog(key, approved, money, skipped[0]), again = "";
         if (dialog == null && lostClick(key, before)) {
             // the page re-drew under the pointer (a text box losing its focus re-renders the form), so the item never
             // got the click: once more where it is now (drawn again as a new element, it's the one with the same role
@@ -277,7 +284,7 @@ final class BrowserTools {
                 Browser.eval(key, "__buddy.armClick(" + ref + ")");
                 Browser.click(key, t2.getDouble("x"), t2.getDouble("y"));
                 Thread.sleep(500);
-                dialog = pendingDialog(key, approved, money);
+                dialog = pendingDialog(key, approved, money, skipped[0]);
                 again = dialog == null && lostClick(key, before)
                         ? " The tap didn't reach it, twice (the page moved under it); take a browser_screenshot to see why."
                         : " (The first tap didn't reach it, as the page moved under it, so Buddy tapped once more.)";
@@ -346,14 +353,17 @@ final class BrowserTools {
         boolean risky = !f.optBoolean("search") && (f.optBoolean("multiline") || Guard.riskyText(sendLabel) != null);
         // 020: Bypass keeps the card for a payment form or money in the form, the page or the field's whole text
         boolean money = money(f) || moneySite(key) || Bypass.secretOrMoney(String.valueOf(Browser.eval(key, "__buddy.draft()")));
+        boolean[] skipped = {false};
         if (risky && Prefs.guardBuiltin(svc)) {
-            String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), text, true, money);
+            String blocked = approve("Press Enter to send", svc.getString(R.string.browser_card_enter, host(key)), text, true,
+                    money, skipped);
             if (blocked != null) return result + " Not sent: " + blocked;
         }
         String[] before = Browser.page(key);
+        markSkipped(key, skipped[0]);
         Browser.key(key, "Enter");
         Thread.sleep(500);
-        String dialog = pendingDialog(key, risky, money);
+        String dialog = pendingDialog(key, risky, money, skipped[0]);
         if (dialog == null) Browser.settle(key, 10_000);
         return after(key, result + " Pressed Enter.", before) + (dialog == null ? "" : "\n" + dialog);
     }
@@ -393,6 +403,7 @@ final class BrowserTools {
                 return after(key, "Switched to tab " + n + ".", null);
             }
             Browser.call("Target.closeTarget", new JSONObject().put("targetId", id), null, 5000);
+            skippedTabs.remove(id);
             return "Closed tab " + n + ".";
         }
         if (mine.isEmpty()) return "No tabs open. Use browser_open.";
@@ -465,18 +476,29 @@ final class BrowserTools {
     /**
      * A risky action needs the user's OK: the agent's confirm just before, or a card now. Null when it may go ahead,
      * otherwise the tool's answer. what: the action in English, for the agent; card: the card's line; draft: text it
-     * would send, shown on the card (may be empty).
+     * would send, shown on the card (may be empty). skipped[0] (059): set when Bypass skipped the card.
      */
-    private String approve(String what, String card, String draft, boolean send, boolean money) throws InterruptedException {
+    private String approve(String what, String card, String draft, boolean send, boolean money, boolean[] skipped)
+            throws InterruptedException {
         if (Guard.takeApproval(send)) return null;
         String summary = draft == null || draft.trim().isEmpty() ? card
                 : svc.getString(R.string.tools_card_detail, card, svc.getString(R.string.tools_card_quote, ChatHub.clip(draft.trim(), 300)));
         // (paying, buying, ordering: answered on the phone only, never from a paired browser)
         String answer = WebDevices.money(what) || WebDevices.money(summary) ? WebDevices.askOnPhone(svc, summary)
                 : svc.askConfirm(summary, false, !money && !Bypass.secretOrMoney(summary));
-        if (answer.startsWith("APPROVED")) return null;
+        if (answer.startsWith("APPROVED")) {
+            skipped[0] = BuddyService.BYPASSED.equals(answer);
+            return null;
+        }
         if (answer.startsWith("CHANGES")) return "Not done: the user wants changes first. " + answer;
         return "BLOCKED by Buddy's safety rule: the user did not approve “" + what + "”. Don't retry it; ask the user what they want.";
+    }
+
+    /** 059: a tap or Enter about to go ahead: does its tab's dialog still count as after a skipped card? */
+    private void markSkipped(String key, boolean skipped) throws Exception {
+        String tab = Browser.tab(key, false);
+        if (skipped) skippedTabs.add(tab);
+        else skippedTabs.remove(tab);
     }
 
     /** Does a page's "Are you sure?" dialog go to the user: it is a risky one, and no tap approved it (or this is a Bypass chat). */
@@ -501,12 +523,20 @@ final class BrowserTools {
         return CHECKOUT.matcher(url).find() || Bypass.secretOrMoney(url);
     }
 
+    /** For a call with no tap of its own: what the current tab's last tap left (059). */
+    private String pendingDialog(String key, boolean approved, boolean money) throws Exception {
+        return pendingDialog(key, approved, money, skippedTabs.contains(Browser.tab(key, false)));
+    }
+
     /**
      * A JavaScript dialog the page opened (alert, confirm, leave-page): an alert is just closed, a leave-page warning keeps
      * the page the first time, an "Are you sure?" about something risky goes to the user unless the tap that opened it was
-     * approved. What happened, or null for none.
+     * approved. What happened, or null for none. skipped (059): that tap's card was skipped by Bypass, so nobody
+     * approved it: the dialog is judged on its whole message, whatever the mode is by now.
      */
-    private String pendingDialog(String key, boolean approved, boolean money) throws Exception {
+    private String pendingDialog(String key, boolean approved, boolean money, boolean skipped) throws Exception {
+        String tab = Browser.tab(key, false);
+        if (skipped) skippedTabs.add(tab); // also a tab the tap itself opened
         JSONObject d = Browser.dialog(key);
         if (d == null) return null;
         String type = d.optString("type"), msg = ChatHub.clip(d.optString("message", ""), 300);
@@ -536,14 +566,16 @@ final class BrowserTools {
         // 020: in a Bypass chat an earlier approval doesn't cover the dialog: it is judged on its own whole text and site
         String full = d.optString("message", "");
         boolean bypass = Bypass.on(svc, McpServer.CALLER_CHAT.get());
-        boolean ok = !dialogAsks(approved, bypass, bypass ? full : msg);
+        String judged = skipped || bypass ? full : msg;
+        boolean ok = !dialogAsks(approved && !skipped, bypass, judged);
         if (!ok) {
             String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
-            String answer = WebDevices.money(msg) ? WebDevices.askOnPhone(svc, ask)
+            String answer = WebDevices.money(judged) ? WebDevices.askOnPhone(svc, ask)
                     : svc.askConfirm(ask, false, !money && !moneySite(key) && !Bypass.secretOrMoney(full));
             ok = answer.startsWith("APPROVED");
         }
         Browser.answerDialog(key, ok);
+        skippedTabs.remove(tab);
         return "The page asked “" + msg + "”: Buddy answered " + (ok ? "OK" : "Cancel (the user didn't approve)") + ".";
     }
 }

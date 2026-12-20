@@ -81,3 +81,16 @@
   F2: the skipped flag survives in a per-tab set until that tab's dialog is answered, so a dialog that turns up during
   settle and is handled on a later call (`browser_read` etc.) is still judged as after a skipped opener.
 - By: orchestrator (Team approvals, claude-opus-5-5)
+
+## 2026-12-19 - "Per tab" is the tab's target id, and only an answered "Are you sure?" clears it
+- Options: key the skipped set by `Browser.key(chat)` (one per chat) or by the tab's target id; clear it on any
+  answered dialog (alerts and prompts too) or only on the risky-dialog path.
+- Choice: the target id, as the amendment says "per tab"; `pendingDialog` also adds the current tab after a skipped
+  opener, which covers a tab the tap itself opened. An alert or a prompt Buddy closes leaves the mark, so a "Pay?"
+  that follows it is still judged on its whole text. A mark left behind only makes a later dialog stricter.
+- By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - Tests run on the phone with Java 17 and the stub android.jar
+- Options: CI only; the local recipe earlier features used (`javac` + JUnit under `/usr/lib/jvm/java-17-openjdk`).
+- Choice: run locally too; no Android SDK, so Gradle and the APK builds stay CI-only.
+- By: Coder (claude-sonnet-5-5)
