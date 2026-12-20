@@ -714,6 +714,8 @@ final class ChatHub {
             sendingOwn = false;
         }
         if (err != null) {
+            // Keep the unread answers for the next user turn, without rearming a failed carry on each poll.
+            ses.carriedOn = Team.MAX_CARRY_ON;
             note(ses, Bubble.Kind.ERROR, err);
             if (scheduled && !ses.carryQuietSaid)
                 KeepAwake.notifyEnded(app, ses, Team.carryOutcome(ses), Team.carryReply(ses));
@@ -924,7 +926,7 @@ final class ChatHub {
                     lite ? "lite" : "", ses.folder, sendingGlasses ? "quick" : "", Bypass.agentArg(ses, sessions));
         } catch (Exception e) {
             autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
-            return e.getMessage();
+            return e.getMessage() == null ? app.getString(R.string.hub_something_wrong) : e.getMessage();
         }
         if (!ses.isolated && !lite) {
             ses.liteAsk = "";
@@ -1029,7 +1031,16 @@ final class ChatHub {
         if (!ses.running || ses.runId != runId) return;
         // the chat's earlier run is still going (this helper only said so): that run's own end ends the chat's work,
         // and until then Stop must still reach it
-        if (code == Helper.BUSY) return;
+        if (code == Helper.BUSY) {
+            if (ses.isolated) {
+                Schedules.finished(app, ses);
+                Team.releaseApps(ses.id);
+                isolate(ses, false);
+                ses.scheduledRun = ses.quietRun = ses.quietSaid = false;
+                changed();
+            }
+            return;
+        }
         // with how it ended, for a report: 137 is a kill from outside (Android ending an app's child processes)
         // 137: killed from outside, which on a phone is Android ending an app's child processes when there are too
         // many (confirmed on a Pixel 10 Pro with sub-agents, issue #50): say what lets them run
@@ -2204,14 +2215,14 @@ final class ChatHub {
             // (and its leader doesn't carry on by itself, also when it wasn't working: until the user writes again)
             if (ses.team != null) ses.carriedOn = Team.MAX_CARRY_ON;
         }
+        BuddyService svc = BuddyService.get();
+        if (ses.running && svc != null) svc.stopPaused();
         stopLeader(ses);
     }
 
-    /** An isolated schedule's unlock timeout ends that attempt alone. */
+    /** An isolated schedule's unlock timeout ends that attempt alone, leaving a user pause in place. */
     void stopLeader(Sessions.Session ses) {
         if (!ses.running) return;
-        BuddyService svc = BuddyService.get();
-        if (svc != null) svc.stopPaused();
         try {
             Helper.run(app, "stop", ses.id);
             // set now: the run's own buddy_done can arrive before buddy_stopped, and must not send the notes

@@ -29,7 +29,7 @@ public class TeamScheduleTest {
     }
 
     private Team.Carry state() {
-        return Team.carryState(all, leader, leader.outcome, false, null);
+        return Team.carryState(all, leader, leader.outcome, false, null, h -> false);
     }
 
     @Test public void isolatedTurnsLeaveEveryPendingMessageForTheLeader() {
@@ -85,11 +85,11 @@ public class TeamScheduleTest {
         assertEquals(Team.Carry.WAITING, state());
         worker.running = false;
         List<String> who = new ArrayList<>();
-        assertEquals(Team.Carry.READY, Team.carryState(all, leader, null, false, who));
+        assertEquals(Team.Carry.READY, Team.carryState(all, leader, null, false, who, h -> false));
         assertEquals(Arrays.asList("Worker"), who);
         for (String outcome : new String[]{"failed", "stopped"})
-            assertEquals(Team.Carry.NONE, Team.carryState(all, leader, outcome, false, null));
-        assertEquals(Team.Carry.NONE, Team.carryState(all, leader, null, true, null));
+            assertEquals(Team.Carry.NONE, Team.carryState(all, leader, outcome, false, null, h -> false));
+        assertEquals(Team.Carry.NONE, Team.carryState(all, leader, null, true, null, h -> false));
         leader.carriedOn = Team.MAX_CARRY_ON;
         assertEquals(Team.Carry.NONE, state());
         leader.carriedOn = 0;
@@ -175,19 +175,21 @@ public class TeamScheduleTest {
         assertTrue(Tools.phoneCall("routine", new org.json.JSONObject().put("action", "run")));
         assertFalse(Tools.phoneCall("routine", new org.json.JSONObject().put("action", "list")));
         assertFalse(Tools.phoneCall("browser_read", null));
-        Team t = leader.team;
+        Sessions.Session other = new Sessions.Session("other", "claude");
         for (boolean leaderFirst : new boolean[]{false, true}) {
-            assertTrue(t.tryPhone(leaderFirst));
-            assertTrue(t.tryPhone(leaderFirst));
-            assertTrue(t.phoneBusy());
-            assertFalse(t.tryPhone(!leaderFirst));
-            assertTrue(new Team().tryPhone(!leaderFirst));
-            t.releasePhone(leaderFirst);
-            assertFalse(t.tryPhone(!leaderFirst));
-            t.releasePhone(leaderFirst);
-            assertFalse(t.phoneBusy());
-            assertTrue(t.tryPhone(!leaderFirst));
-            t.releasePhone(!leaderFirst);
+            assertTrue(Team.tryPhone(leader, leaderFirst));
+            assertTrue(Team.tryPhone(leader, leaderFirst));
+            assertTrue(Team.phoneBusy(leader));
+            leader.team = new Team(); // team_change replaces it while the member still has the phone
+            assertFalse(Team.tryPhone(leader, !leaderFirst));
+            assertTrue(Team.tryPhone(other, !leaderFirst));
+            Team.releasePhone(other, !leaderFirst);
+            Team.releasePhone(leader, leaderFirst);
+            assertFalse(Team.tryPhone(leader, !leaderFirst));
+            Team.releasePhone(leader, leaderFirst);
+            assertFalse(Team.phoneBusy(leader));
+            assertTrue(Team.tryPhone(leader, !leaderFirst));
+            Team.releasePhone(leader, !leaderFirst);
         }
         try {
             TakeOver.BUSY.add(worker.id);

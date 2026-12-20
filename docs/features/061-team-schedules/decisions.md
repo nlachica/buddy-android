@@ -85,3 +85,12 @@
 - Evidence: the synthetic caller-key test used an unused approval after Tools.runStarted on the same leader.
 - Choice: call Guard.forget for that leader on entry and exit, including deletion and launch failure. Member approvals keep their caller keys.
 - By: Coder (gpt-6.3-astra)
+
+## 2026-12-19 - Keep phone counts on the parent session
+- Evidence: Team.change copies the team and ChatHub.setTeam replaces it, including when a remaining member still has a call in progress.
+- Choice: synchronize the short count checks on the parent session. A team edit cannot discard the active call or prevent its release.
+- By: Coder (gpt-6.3-astra)
+
+## 2026-12-19 - A refused continuation leaves its digest unread
+- Choice: on synchronous launch failure, use the existing carry cap until the user writes again. This prevents the pump from repeatedly reserving the leader for the same failed continuation. A live PID found before launch still waits without using a turn.
+- By: Coder (gpt-6.3-astra)

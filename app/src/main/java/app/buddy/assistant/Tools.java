@@ -523,16 +523,15 @@ final class Tools {
         if (blocksTeamTool(caller, name)) return text("BUSY: The team is working on an earlier task. "
                 + "Do this scheduled task yourself or tell the user what needs the team.");
         Sessions.Session parent = phoneCall(name, a) ? Team.phoneParent(ChatHub.get(svc), caller) : null;
-        Team team = parent == null ? null : parent.team;
-        if (team == null) return dispatch(name, a);
+        if (parent == null) return dispatch(name, a);
         boolean leader = caller == parent;
-        if (!team.tryPhone(leader)) return text(Team.BUSY);
+        if (!Team.tryPhone(parent, leader)) return text(Team.BUSY);
         try {
             if (parent.isolated && Team.manual(ChatHub.get(svc).sessions.all, parent)) return text(Team.BUSY);
             return dispatch(name, a);
         } finally {
-            team.releasePhone(leader);
-            if (!leader) Schedules.phoneReleased();
+            Team.releasePhone(parent, leader);
+            Schedules.recheck();
         }
     }
 

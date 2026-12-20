@@ -36,9 +36,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * At its time the task starts, also with the phone locked: the background browser and Linux tools work without the
  * screen, and a partial wake lock lets the run finish with the screen off. Only when the agent needs the screen while
  * the phone is locked does the run wait (see awaitUnlock): a notification asks the user to unlock (with "Wake the
- * phone for this task" the screen comes on too, see WakeActivity), and after an hour without that the run stops. A chat that's still working, an agent that isn't signed in, or Buddy's service being
- * off skips the task, with a notification; another chat at work, a pause or no internet make it wait, for an hour at
- * most. Main thread, except awaitUnlock (a phone tool's thread).
+ * phone for this task" the screen comes on too, see WakeActivity), and after an hour without that the run stops.
+ * The task waits for its leader and conflicting phone use. Independent workers can keep going (see admit). A pause,
+ * Stop or no internet holds it for up to an hour once free. Missing service or sign-in skips it with a notification.
+ * Main thread except for phone tool calls.
  *
  * A schedule can also start on events instead of, or as well as, times (see Events): the charger, Wi-Fi, a Bluetooth
  * device, the first unlock of the day. Those runs take the same way, within a daily cap and 10 minutes apart.
@@ -435,7 +436,7 @@ public final class Schedules extends BroadcastReceiver {
     /** A chat's time came: its next alarm is set at once, then the task starts, or waits until Buddy is free. */
     private static void fire(Context c, String id, long at) {
         Sessions.Session s = ChatHub.get(c).sessions.find(id);
-        if (s == null || s.schedule == null) { // deleted meanwhile
+        if (s == null || s.schedule == null || s.schedule.paused) { // stale alarm
             c.getSystemService(AlarmManager.class).cancel(alarm(c, String.valueOf(id), 0));
             return;
         }
@@ -506,7 +507,8 @@ public final class Schedules extends BroadcastReceiver {
         return null;
     }
 
-    static void phoneReleased() {
+    /** A phone operation or the short carry reservation ended. Let posted follow-ups go first. */
+    static void recheck() {
         main.post(() -> {
             if (!waiting.isEmpty()) main.post(lookLater);
         });
@@ -537,8 +539,15 @@ public final class Schedules extends BroadcastReceiver {
                 String skip = svc == null ? app.getString(R.string.rules_log_no_service) // its server is how the agent works
                         : !SetupState.signedIn(app, s.backend) ? app.getString(R.string.rules_log_not_signed_in, s.brainName())
                         : null;
-                if (skip == null) { // fork 027: see due()
-                    Due d = due(waiting, key, atWork(hub.sessions.all, s, now) || Helper.live(app, s.id), svc.paused(), svc.controlRevoked() != null, online(), now);
+                Admission admission = Admission.WAIT;
+                if (skip == null) {
+                    boolean revoked = svc.controlRevoked() != null;
+                    java.util.function.Predicate<Sessions.Session> live = h -> Helper.live(app, h.id);
+                    Team.Carry carry = Team.carryState(hub.sessions.all, s, Team.carryOutcome(s), revoked, null, live);
+                    admission = admit(hub.sessions.all, s, now, live, carry,
+                            Team.phoneBusy(s) || Team.manual(hub.sessions.all, s));
+                    if (admission == Admission.CARRY_FIRST) Team.carryOnSoon(hub, s);
+                    Due d = due(waiting, key, admission.waits(), svc.paused(), revoked, online(), now);
                     if (d == Due.WAIT) continue;
                     if (d == Due.GIVE_UP) skip = app.getString(R.string.schedule_skip_busy);
                 }
@@ -554,7 +563,7 @@ public final class Schedules extends BroadcastReceiver {
                     hub.sessions.save(s);
                 }
                 if (skip != null) notice(app, s, app.getString(R.string.schedule_skipped_title, s.label()), skip);
-                else start(s, claim, event);
+                else start(s, claim, event, admission == Admission.ISOLATED);
                 // after start has claimed the chat: a listener may start a run of its own at once (a bound rule's)
                 if (l != null) hub.changed();
             }
@@ -565,19 +574,35 @@ public final class Schedules extends BroadcastReceiver {
         }
     }
 
-    /** fork 027: is this chat at work: it runs, a member of its team does, or its leader is about to carry on? */
-    static boolean atWork(List<Sessions.Session> chats, Sessions.Session s, long now) {
-        return Team.working(chats, s) || s.carrySoonUntil > now;
+    enum Admission {
+        WAIT, CARRY_FIRST, ISOLATED, NORMAL;
+
+        boolean waits() {
+            return this == WAIT || this == CARRY_FIRST;
+        }
+    }
+
+    /** Only a free leader can start. An unrelated schedule must leave unfinished team work alone. */
+    static Admission admit(List<Sessions.Session> chats, Sessions.Session s, long now,
+                           java.util.function.Predicate<Sessions.Session> live, Team.Carry carry, boolean phoneBusy) {
+        if (s.running || s.followUpPosted || s.carrySoonUntil > now || phoneBusy || live.test(s)) return Admission.WAIT;
+        if (carry == Team.Carry.READY) return Admission.CARRY_FIRST;
+        if (s.carryScheduled || carry == Team.Carry.WAITING) return Admission.ISOLATED;
+        if (s.team != null) {
+            for (Sessions.Session h : chats) {
+                if (s.id.equals(h.parent) && !h.member.isEmpty() && (h.running || h.interrupted && live.test(h)))
+                    return Admission.ISOLATED;
+            }
+        }
+        return Admission.NORMAL;
     }
 
     /** fork 027: what one look at a due task does (see due). */
     enum Due { START, WAIT, GIVE_UP }
 
     /**
-     * fork 027: one look at a due task (key in waiting). own: its own chat is at work: the chat runs, a member of its
-     * team works or its leader is about to carry on. Then the task waits for it, however long, and its hour starts
-     * again, so it is never dropped for that, and no due message starts in the 1.5 s before the leader's next turn and
-     * takes the members' answers into it. A pause, Stop's minute or no internet make it wait, an hour at most, and then
+     * fork 027: while this leader, its continuation or conflicting phone use holds a due task, it waits however
+     * long and its hour starts again. A pause, Stop's minute or no internet make it wait an hour at most, then
      * it is given up. Other chats at work (and cards waiting for the user) don't hold it up: they did, and on pipeline
      * days the morning's tasks were dropped. START and GIVE_UP take the key out of waiting.
      */
@@ -707,7 +732,7 @@ public final class Schedules extends BroadcastReceiver {
     }
 
     /** event: what started it, when an event did (for the agent: "the charger is connected"), else null. */
-    private static void start(Sessions.Session s, Claim claim, String event) {
+    private static void start(Sessions.Session s, Claim claim, String event, boolean isolated) {
         Later l = claim == null ? null : claim.later;
         String text = l != null ? l.text : s.schedule.text;
         boolean locked = Triggers.locked(app);
@@ -740,7 +765,7 @@ public final class Schedules extends BroadcastReceiver {
         }
         prompt.append('\n').append(text);
         Plan sent = l == null ? s.schedule.copy() : null;
-        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString(), false, code -> {
+        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString(), isolated, code -> {
             boolean retry = code == Helper.BUSY;
             if (claim != null && !finishClaim(s, claim, retry && ChatHub.get(app).sessions.find(s.id) == s)) return;
             if (retry) busy(s, l, sent, event);

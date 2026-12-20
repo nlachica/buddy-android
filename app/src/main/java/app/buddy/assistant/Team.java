@@ -712,7 +712,9 @@ final class Team {
         long until = SystemClock.elapsedRealtime() + 4000;
         parent.carrySoonUntil = until;
         new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-            if (parent.carrySoonUntil == until) carryOn(hub, parent);
+            if (parent.carrySoonUntil != until) return;
+            carryOn(hub, parent);
+            Schedules.recheck();
         }, 1500);
     }
 
@@ -742,11 +744,11 @@ final class Team {
     enum Carry { NONE, WAITING, READY }
 
     static Carry carryState(List<Sessions.Session> chats, Sessions.Session parent, String outcome,
-                            boolean revoked, List<String> who) {
+                            boolean revoked, List<String> who, java.util.function.Predicate<Sessions.Session> live) {
         if (parent.team == null || revoked || "stopped".equals(outcome) || "failed".equals(outcome)
                 || parent.carriedOn >= MAX_CARRY_ON) return Carry.NONE;
         for (Sessions.Session h : members(chats, parent.id)) {
-            if (h.running && !h.toldBy.isEmpty()) return Carry.WAITING;
+            if (!h.toldBy.isEmpty() && (h.running || h.interrupted && live.test(h))) return Carry.WAITING;
         }
         synchronized (parent.messages) {
             for (int i = Math.max(0, parent.teamAt); i < parent.messages.size(); i++) {
@@ -761,7 +763,8 @@ final class Team {
 
     static Carry carryState(ChatHub hub, Sessions.Session parent, List<String> who) {
         BuddyService svc = BuddyService.get();
-        return carryState(hub.sessions.all, parent, carryOutcome(parent), svc != null && svc.controlRevoked() != null, who);
+        return carryState(hub.sessions.all, parent, carryOutcome(parent), svc != null && svc.controlRevoked() != null,
+                who, h -> Helper.live(hub.app, h.id));
     }
 
     static void carryOn(ChatHub hub, Sessions.Session parent) {
@@ -777,7 +780,7 @@ final class Team {
             }
             // A failed earlier turn must still suppress answers arriving after a successful check-in.
             if (parent.team == null || (!working(hub, parent)
-                    && carryState(hub.sessions.all, parent, null, false, null) == Carry.NONE))
+                    && carryState(hub.sessions.all, parent, null, false, null, h -> Helper.live(hub.app, h.id)) == Carry.NONE))
                 parent.previousOutcome = parent.previousReply = null;
             return;
         }
@@ -1243,22 +1246,26 @@ final class Team {
 
     // ------------------------------------------------------------------ one app at a time
 
-    private int memberCalls, leaderCalls;
-
-    synchronized boolean phoneBusy() {
-        return memberCalls > 0 || leaderCalls > 0;
+    static boolean phoneBusy(Sessions.Session parent) {
+        synchronized (parent) {
+            return parent.memberCalls > 0 || parent.leaderCalls > 0;
+        }
     }
 
-    synchronized boolean tryPhone(boolean leader) {
-        if (leader ? memberCalls > 0 : leaderCalls > 0) return false;
-        if (leader) leaderCalls++;
-        else memberCalls++;
-        return true;
+    static boolean tryPhone(Sessions.Session parent, boolean leader) {
+        synchronized (parent) {
+            if (leader ? parent.memberCalls > 0 : parent.leaderCalls > 0) return false;
+            if (leader) parent.leaderCalls++;
+            else parent.memberCalls++;
+            return true;
+        }
     }
 
-    synchronized void releasePhone(boolean leader) {
-        if (leader) leaderCalls--;
-        else memberCalls--;
+    static void releasePhone(Sessions.Session parent, boolean leader) {
+        synchronized (parent) {
+            if (leader) parent.leaderCalls--;
+            else parent.memberCalls--;
+        }
     }
 
     static Sessions.Session phoneParent(ChatHub hub, Sessions.Session caller) {
