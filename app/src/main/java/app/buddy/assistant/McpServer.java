@@ -26,6 +26,7 @@ import java.util.concurrent.Executors;
  * Minimal MCP server (Streamable HTTP, JSON responses only) bound to 127.0.0.1.
  * Also accepts POST /event from the helper in Buddy's Linux to stream Claude Code output to the bubble.
  * MCP requests carry "Authorization: Bearer <token>". Hi Memo checks its own key in GlassesLink.
+ * fork 064: POST /wake takes a background job's note, with the chat's wake credential and nothing else (see JobWake).
  */
 final class McpServer {
     static final int PORT = 8765;
@@ -427,16 +428,17 @@ final class McpServer {
             }
             // without a token only the SSH key's one-time code is heard out, and that is short
             boolean sshKey = "/ssh-key".equals(path) && "POST".equals(method);
-            if (!known && !sshKey) {
+            boolean wake = "/wake".equals(path) && "POST".equals(method); // fork 064: checks its own credential
+            if (!known && !sshKey && !wake) {
                 send(out, 401, "application/json", "{\"error\":\"unauthorized\"}");
                 return;
             }
             byte[] body;
             try {
-                body = readBody(in, headers, !known ? STRANGER_BODY : relay ? RELAY_BODY : BODY);
+                body = readBody(in, headers, !known || wake ? STRANGER_BODY : relay ? RELAY_BODY : BODY);
             } catch (TooLarge e) { // read to its end, so the caller gets the answer instead of a dropped connection
                 if (relay && known) Relay.tooLarge(out, e.size, RELAY_BODY);
-                else send(out, 413, null, null);
+                else send(out, 413, wake ? "text/plain" : null, wake ? JobWake.tooLong() + "\n" : null);
                 return;
             }
             CALLER_GONE.set(() -> gone(s, in));
@@ -448,6 +450,13 @@ final class McpServer {
                         ? SshServer.addKey(auth.substring(7), new String(body, StandardCharsets.UTF_8)) : null;
                 send(out, done != null ? 200 : 403, "text/plain",
                         (done != null ? done : BuddyApp.str(R.string.ssh_code_expired)) + "\n");
+                return;
+            }
+
+            if (wake) {
+                JobWake.Reply r = JobWake.handle(JobWake.key(BuddyApp.context()), headers.get("authorization"), body,
+                        System.currentTimeMillis(), (c, note) -> Schedules.jobWake(BuddyApp.context(), c, note));
+                send(out, r.code, "text/plain", r.text + "\n");
                 return;
             }
 

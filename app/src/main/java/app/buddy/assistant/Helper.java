@@ -23,6 +23,7 @@ final class Helper {
             {"linux/buddy-browser", "/root/bin/buddy-browser", "700"}, // the background browser (Browser)
             {"linux/buddy-copilot", "/root/bin/buddy-copilot", "755"}, // runs Copilot on Node (linked by Account.install)
             {"linux/buddy-vibe", "/root/bin/buddy-vibe", "755"}, // installs and runs Mistral Vibe (linked by Account.install)
+            {"linux/buddy-wake", "/root/bin/buddy-wake", "755"}, // fork 064: a background job wakes its chat (JobWake)
             {"linux/profile.sh", "/etc/profile.d/buddy.sh", "644"},
             {"linux/arecord", "/usr/local/bin/arecord", "755"},
             {"linux/asound-cards", "/etc/buddy/asound-cards", "644"},
@@ -75,6 +76,20 @@ final class Helper {
     }
 
     /**
+     * The buddy-run call. wake (fork 064, see JobWake) goes in as an environment assignment: Linux.command starts it
+     * with "env -i NAME=VALUE...", which takes this one too, and everything the run starts inherits it.
+     */
+    static String[] command(String wake, String token, String... args) {
+        java.util.List<String> cmd = new java.util.ArrayList<>();
+        if (wake != null) cmd.add("BUDDY_WAKE=" + wake);
+        cmd.add("/bin/bash");
+        cmd.add("/root/bin/buddy-run");
+        cmd.add(token);
+        java.util.Collections.addAll(cmd, args);
+        return cmd.toArray(new String[0]);
+    }
+
+    /**
      * As run, for a chat's own run: the helper (and through it the agent) gets a token of its own that stands for
      * that chat and ends with the helper, not Buddy's token (see McpServer.grant).
      */
@@ -84,14 +99,12 @@ final class Helper {
         if (!Linux.installed(app)) {
             throw new IllegalStateException(app.getString(R.string.helper_linux_missing)); // shown to the user
         }
-        final String[] cmd = new String[args.length + 3];
-        cmd[0] = "/bin/bash";
-        cmd[1] = "/root/bin/buddy-run";
         // (args[3] is an ask's mode: "rule" or "rulefiles" for what other people wrote, see ChatHub.ruleMode)
         final String runToken = chat == null ? null : McpServer.grant(chat, args.length > 3 && args[3].startsWith("rule"));
         Untrusted.arm(app, chat); // (the code of the chat's "the user added this" mark: see Untrusted)
-        cmd[2] = runToken != null ? runToken : Prefs.token(app);
-        System.arraycopy(args, 0, cmd, 3, args.length);
+        final String wake = chat != null && JobWake.wanted(args)
+                ? JobWake.mint(JobWake.key(app), chat, System.currentTimeMillis()) : null;
+        final String[] cmd = command(wake, runToken != null ? runToken : Prefs.token(app), args);
         pool.execute(() -> {
             Process p = null;
             try {

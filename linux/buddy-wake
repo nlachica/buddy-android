@@ -1,0 +1,20 @@
+#!/bin/bash
+# buddy-wake "<message>" (fork 064): from a background job, queue a note into the chat that started it. Buddy sends it
+# there once the chat is free, marked as automated, and its agent carries on. $BUDDY_WAKE is that chat's credential
+# (7 days, handed to the chat's runs); it opens nothing else.
+# Exit: 0 queued, 1 refused (why on stderr), 2 no message or no BUDDY_WAKE, 3 Buddy not reachable.
+[ -n "${1:-}" ] || { echo 'usage: buddy-wake "<message>"' >&2; exit 2; }
+[ -n "${BUDDY_WAKE:-}" ] || { echo 'buddy-wake: no BUDDY_WAKE in this shell: use schedule_message instead' >&2; exit 2; }
+for try in 1 2 3 4 5 6; do
+  [ "$try" = 1 ] || sleep 10
+  # -q and --noproxy: no ~/.curlrc or proxy variable may send the credential off the phone. Its header comes from
+  # descriptor 3, so it shows in no command line.
+  answer=$(printf '%s' "$*" | curl -q --noproxy '*' -s -m 10 -w '\n%{http_code}' -H @/dev/fd/3 --data-binary @- \
+    http://127.0.0.1:8765/wake 3<<<"Authorization: Bearer $BUDDY_WAKE") || continue
+  text=${answer%$'\n'*}
+  [ "${answer##*$'\n'}" = 200 ] && { echo "${text%$'\n'}"; exit 0; }
+  echo "buddy-wake: ${text%$'\n'}" >&2
+  exit 1
+done
+echo 'buddy-wake: Buddy is not reachable' >&2
+exit 3
