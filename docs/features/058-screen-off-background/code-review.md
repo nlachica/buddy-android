@@ -10,3 +10,14 @@ F2 [minor] The stop rule conflicts with the expected samples - plan.md:169-175,1
 Reviewed `main...0c201ffb`. Both power guards retain their truth table and ordering. Helper version 14, display flags, shared-power detection, chat isolation and cleanup are unchanged. All four ShellPowerTest cases passed locally on Java 17. [CI run 50575041931](https://github.com/nlachica/buddy-android/actions/runs/50575041931) passed for that commit, including Android tests, APK builds and F-Droid reproducibility. No device actions were run. The S21 FE screen-off blocker remains documented.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+
+F1: fixed. Run 1's prompt is now "call `open_app <app>` once, then stop" with no other tool and no screen read
+before or after; if the chat can't be held to that, the run stays pending (plan.md, Runs).
+
+F2: fixed. Dark and locked is required only from the intentional lock until pickup; the expected shared-power
+refusal ends just that run, with prerequisites checked again before the next; unexpected screen, lock or helper
+changes still stop everything (plan.md, Device checks).
+
+Both are edits to the device-check text only, so no tests were rerun. verify.md needs no change: all runs stay pending.

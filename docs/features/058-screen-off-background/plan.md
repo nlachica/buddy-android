@@ -166,13 +166,20 @@ verify.md gets only time, on/off, locked yes/no, group number or absent, state.
 - **Task progress** is separate evidence: the chat's own step results with their times.
 - A sample that wasn't taken is "unverified". Nothing is inferred from the samples around it; a lock screen on
   pickup says nothing about the minutes before.
-- **Stop** (end the task, record it, run nothing further, retry nothing) at the first of: a sample or a glance that
-  shows the phone's screen on, or the phone not locked, while nobody touched it; a step that answers that the
-  hidden screen can't be used or the helper isn't running; the Background mode screen no longer saying "Ready".
+- **Dark and locked is required only from the intentional lock (runs 2 and 3) until pickup.** Run 1 and run 3's
+  sample before locking are meant to show the phone on and unlocked.
+- **The shared-power refusal ends only the current run** (expected in runs 2 and 3): record it, don't retry, still
+  take the run's remaining samples, and check every prerequisite again before a separate run.
+- **Stop everything** (end the task, record it, run nothing further, retry nothing) at the first of: a sample or a
+  glance between the lock and pickup that shows the phone's screen on or the phone not locked while nobody touched
+  it; any other unexpected change of the phone's screen or lock; a step that answers that the helper isn't running,
+  or that the hidden screen can't be used for any other reason; the Background mode screen no longer saying "Ready".
 
 Runs (`<app>` is the test app; the step that counts is always `open_app`, see below):
-1. **Baseline, screen on and unlocked:** a background chat calls `open_app <app>`; one sample. Expected here:
-   group 0.
+1. **Baseline, screen on and unlocked:** a background chat gets: "call `open_app <app>` once, then stop, whether it
+   succeeds or fails. Call no other tool: no screen read before or after." One sample. Expected here: group 0. If
+   the chat can't be held to that, the run stays pending (by default a chat reads the screen around its actions, and
+   on an empty hidden screen that read can be of the real one).
 2. **A scheduled start while locked:** schedule "call `open_app <app>`. If it fails, stop. Call no other tool" at
    least 3 minutes ahead. Lock with the power button; phone face up, untouched. Samples: before (a minute or more after
    locking, before the start; it must show dark and locked), during (at least one between the start and the chat's
@@ -196,9 +203,11 @@ refusal into "Gesture was cancelled" (`Background.java:415-424`, `Tools.java:267
 guard held.
 
 Expected today: in runs 2 and 3 the `open_app` with the screen off answers the shared-power error, the hidden
-screen's group is 0 and its state follows the phone's, and every sample shows the phone dark and locked. That
+screen's group is 0 and its state follows the phone's, and every sample from locking to pickup shows the phone dark
+and locked. That
 confirms the blocker and the safe failure by observation. For a later fix the same runs apply, expecting the task
-to finish, the hidden screen in a group other than 0 and on, and the phone dark and locked in every sample.
+to finish, the hidden screen in a group other than 0 and on, and the phone dark and locked in every sample from
+locking to pickup.
 
 ## Risks
 
