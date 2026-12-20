@@ -723,6 +723,22 @@ final class Team {
         return false;
     }
 
+    static void beginTurn(Sessions.Session parent) {
+        if (!parent.isolated) parent.previousOutcome = parent.previousReply = null;
+        else if (parent.previousReply == null) {
+            parent.previousOutcome = parent.outcome;
+            parent.previousReply = parent.lastReply;
+        }
+    }
+
+    static String carryOutcome(Sessions.Session parent) {
+        return parent.previousReply == null ? parent.outcome : parent.previousOutcome;
+    }
+
+    static String carryReply(Sessions.Session parent) {
+        return parent.previousReply == null ? parent.lastReply : parent.previousReply;
+    }
+
     enum Carry { NONE, WAITING, READY }
 
     static Carry carryState(List<Sessions.Session> chats, Sessions.Session parent, String outcome,
@@ -745,17 +761,24 @@ final class Team {
 
     static Carry carryState(ChatHub hub, Sessions.Session parent, List<String> who) {
         BuddyService svc = BuddyService.get();
-        return carryState(hub.sessions.all, parent, parent.outcome, svc != null && svc.controlRevoked() != null, who);
+        return carryState(hub.sessions.all, parent, carryOutcome(parent), svc != null && svc.controlRevoked() != null, who);
     }
 
     static void carryOn(ChatHub hub, Sessions.Session parent) {
         parent.carrySoonUntil = 0;
-        if (parent.running || !hub.sessions.all.contains(parent)) return;
+        if (parent.running || parent.followUpPosted || !hub.sessions.all.contains(parent)) return;
         List<String> who = new ArrayList<>();
         Carry state = carryState(hub, parent, who);
         if (state == Carry.WAITING) return;
         if (state == Carry.NONE) {
-            endScheduled(hub, parent);
+            if (parent.carryScheduled) {
+                endScheduled(hub, parent);
+                hub.changed(); // Schedules can release the wake lock
+            }
+            // A failed earlier turn must still suppress answers arriving after a successful check-in.
+            if (parent.team == null || (!working(hub, parent)
+                    && carryState(hub.sessions.all, parent, null, false, null) == Carry.NONE))
+                parent.previousOutcome = parent.previousReply = null;
             return;
         }
         if (Helper.live(hub.app, parent.id)) {
@@ -771,11 +794,11 @@ final class Team {
     }
 
     /** A scheduled run whose end waited for the team (ChatHub.runEnded) is over: told now, unless it was quiet and said so. */
-    private static void endScheduled(ChatHub hub, Sessions.Session parent) {
+    static void endScheduled(ChatHub hub, Sessions.Session parent) {
         if (!parent.carryScheduled) return;
         parent.carryScheduled = false;
-        if (!parent.carryQuietSaid) KeepAwake.notifyEnded(hub.app, parent);
-        hub.changed(); // (Schedules lets the wake lock go)
+        if (!parent.carryQuietSaid) KeepAwake.notifyEnded(hub.app, parent, carryOutcome(parent), carryReply(parent));
+        parent.carryQuiet = parent.carryQuietSaid = false;
     }
 
     /**

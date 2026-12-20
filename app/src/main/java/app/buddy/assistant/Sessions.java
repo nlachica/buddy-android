@@ -236,6 +236,9 @@ final class Sessions {
         int carriedOn;
         /** Latched before dispatch through run end, also read by phone tools. */
         volatile boolean isolated;
+        /** Earlier team turn, retained across isolated schedules. Null reply means no retained turn. */
+        String previousOutcome, previousReply;
+        boolean followUpPosted;
         /**
          * A team's chat, not saved: its leader's scheduled turn ended while its team wasn't done, so that run's end
          * wasn't told yet; the turn it carries on with is that scheduled run still (quiet: as it was), see Team.carryOn.

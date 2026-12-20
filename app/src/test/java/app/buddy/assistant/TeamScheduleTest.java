@@ -107,4 +107,33 @@ public class TeamScheduleTest {
             assertFalse(Tools.blocksTeamTool(leader, name));
         }
     }
+
+    @Test public void checkInsCannotReplaceTheEarlierResultOrItsQuietFlags() {
+        for (String previous : new String[]{null, "failed"}) {
+            leader.outcome = previous;
+            leader.lastReply = "earlier";
+            leader.carryScheduled = leader.carryQuiet = leader.carryQuietSaid = true;
+            leader.isolated = leader.scheduledRun = true;
+            for (String outcome : new String[]{"failed", null}) {
+                Team.beginTurn(leader);
+                leader.lastReply = "check";
+                leader.outcome = outcome;
+                assertFalse(ChatHub.finishSchedule(leader, false, true));
+                assertTrue(leader.carryScheduled && leader.carryQuiet && leader.carryQuietSaid);
+                assertEquals(previous, Team.carryOutcome(leader));
+                assertEquals("earlier", Team.carryReply(leader));
+                assertEquals("check", leader.lastReply);
+                assertEquals(outcome, leader.outcome);
+            }
+            leader.isolated = false;
+            Team.beginTurn(leader);
+            assertEquals("check", Team.carryReply(leader));
+            assertNull(Team.carryOutcome(leader));
+            leader.quietRun = true;
+            assertTrue(ChatHub.finishSchedule(leader, true, true));
+            assertTrue(leader.carryQuietSaid);
+            assertFalse(ChatHub.finishSchedule(leader, false, false));
+            assertFalse(leader.carryScheduled || leader.carryQuiet || leader.carryQuietSaid);
+        }
+    }
 }

@@ -291,8 +291,18 @@ public final class Schedules extends BroadcastReceiver {
 
     /** Chats in a scheduled task's run (the phone tools look them up from their own threads). */
     private static final Set<String> running = ConcurrentHashMap.newKeySet();
-    /** Runs waiting for the user to unlock, by chat id: until when (elapsedRealtime). */
-    private static final Map<String, Long> needScreen = new ConcurrentHashMap<>();
+    /** Unlike wake ownership, an unlock request never spans leader turns. */
+    private static final class Screen {
+        final int run;
+        volatile long until;
+        boolean timedOut;
+
+        Screen(Sessions.Session s) {
+            run = s.runId;
+        }
+    }
+
+    private static final Map<String, Screen> screens = new ConcurrentHashMap<>();
     private static PowerManager.WakeLock wake;
     private static Context app;
     private static boolean pumping;
@@ -737,8 +747,7 @@ public final class Schedules extends BroadcastReceiver {
         s.quietRun = quiet;
         if (event != null) Events.ran(app, s.id); // counts toward the chat's cap for today
         clearNotice(app, s.id);
-        running.add(s.id);
-        holdWake();
+        carriedOn(app, s);
     }
 
     /** Is there a network to reach the agent's model? */
@@ -763,7 +772,8 @@ public final class Schedules extends BroadcastReceiver {
                     // (or its leader's turn is over and its team isn't done: the run goes on, see Team.carryOn)
                     if (s != null && ((s.running && s.scheduledRun) || s.carryScheduled)) continue;
                     running.remove(id);
-                    if (needScreen.remove(id) != null) clearNotice(app, id);
+                    Screen screen = screens.remove(id);
+                    if (screen != null && screen.until != 0 && !screen.timedOut) clearNotice(app, id);
                 }
                 if (running.isEmpty()) {
                     releaseWake();
@@ -807,15 +817,20 @@ public final class Schedules extends BroadcastReceiver {
      * the phone is locked as before.
      */
     static String awaitUnlock(Context c, String chat, String tool) throws InterruptedException {
-        if (chat == null || !running.contains(chat) || !Triggers.locked(c)) return null;
-        long now = SystemClock.elapsedRealtime();
-        Long until = needScreen.get(chat);
-        if (until == null) {
-            needScreen.put(chat, until = now + WAIT_MS);
+        Screen screen = chat == null ? null : screens.get(chat);
+        if (screen == null || !Triggers.locked(c)) return null;
+        long now = SystemClock.elapsedRealtime(), until;
+        boolean first;
+        synchronized (screen) {
+            first = screen.until == 0;
+            if (first) screen.until = now + WAIT_MS;
+            until = screen.until;
+        }
+        if (first) {
             final long end = System.currentTimeMillis() + WAIT_MS;
             main.post(() -> {
                 Sessions.Session s = ChatHub.get(c).sessions.find(chat);
-                if (s != null && needScreen.containsKey(chat)) {
+                if (s != null && s.runId == screen.run && screens.get(chat) == screen && screen.until == until) {
                     if (s.schedule != null && s.schedule.wake) wakeScreen(c);
                     notice(c, s, c.getString(R.string.schedule_screen_title),
                             c.getString(R.string.schedule_screen_text, s.label(), android.text.format.DateFormat.getTimeFormat(c)
@@ -825,12 +840,17 @@ public final class Schedules extends BroadcastReceiver {
         }
         long stop = Math.min(until, now + UNLOCK_WAIT_MS);
         while (Triggers.locked(c) && SystemClock.elapsedRealtime() < stop) {
+            if (screens.get(chat) != screen) return "STOPPED: this scheduled turn ended.";
             Thread.sleep(1000);
-            main.post(() -> ChatHub.get(c).onToolActivity()); // waiting for the user isn't the agent hanging
-        }
-        if (!Triggers.locked(c)) {
-            needScreen.remove(chat);
             main.post(() -> {
+                if (screens.get(chat) == screen) ChatHub.get(c).onToolActivity();
+            }); // waiting for the user isn't the agent hanging
+        }
+        if (screens.get(chat) != screen) return "STOPPED: this scheduled turn ended.";
+        if (!Triggers.locked(c)) {
+            main.post(() -> {
+                if (screens.get(chat) != screen || screen.until != until) return;
+                screen.until = 0;
                 clearNotice(c, chat);
                 WakeActivity.close(); // still over the screen the agent is about to use
             });
@@ -843,10 +863,11 @@ public final class Schedules extends BroadcastReceiver {
         }
         main.post(() -> { // an hour without the user: the run stops, and says so once
             Sessions.Session s = ChatHub.get(c).sessions.find(chat);
-            if (s == null || !needScreen.containsKey(chat)) return;
-            needScreen.remove(chat);
-            s.scheduledRun = false; // this notification instead of the usual one at the end
-            ChatHub.get(c).stop(s);
+            if (s == null || !s.running || s.runId != screen.run || screens.get(chat) != screen
+                    || screen.until != until || screen.timedOut) return;
+            screen.timedOut = true;
+            if (s.isolated) ChatHub.get(c).stopLeader(s);
+            else ChatHub.get(c).stop(s);
             notice(c, s, c.getString(R.string.schedule_stopped_title, s.label()), c.getString(R.string.schedule_skip_screen));
         });
         return "STOPPED: the phone stayed locked for an hour, so this scheduled task is stopped. Don't call any more tools.";
@@ -993,8 +1014,20 @@ public final class Schedules extends BroadcastReceiver {
      * the task was sent, so it waits for an unlock where it needs the screen and holds the phone awake.
      */
     static void carriedOn(Context c, Sessions.Session s) {
+        screens.put(s.id, new Screen(s));
         running.add(s.id);
         holdWake();
+    }
+
+    /** End the unlock request even when earlier work still owns the wake lock. */
+    static boolean finished(Context c, Sessions.Session s) {
+        Screen screen = screens.get(s.id);
+        if (screen == null || screen.run != s.runId || !screens.remove(s.id, screen)) return false;
+        if (screen.until != 0 && !screen.timedOut) {
+            clearNotice(c, s.id);
+            WakeActivity.close();
+        }
+        return screen.timedOut;
     }
 
     /** The run keeps working with the screen off; an hour's wait for the user fits in, with time to finish. */
