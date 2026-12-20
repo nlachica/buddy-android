@@ -448,6 +448,8 @@ final class Browser {
                 boolean isNew = !pages.containsKey(t.getString("targetId"));
                 pages.put(t.getString("targetId"), t);
                 String opener = t.optString("openerId", "");
+                // 059: the chat goes on in that tab, still after the card Bypass skipped; marked before it moves there
+                if (isNew && skippedTabs.contains(opener)) skippedTabs.add(t.getString("targetId"));
                 if (isNew && !opener.isEmpty()) { // a link that opens a new tab: its chat goes on there
                     for (Map.Entry<String, String> e : tabs.entrySet()) {
                         if (opener.equals(e.getValue())) {

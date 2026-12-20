@@ -265,6 +265,27 @@ public class TeamBypassTest {
         assertTrue(Browser.skippedTabs.isEmpty());
     }
 
+    /** A tab a marked tab opens carries the mark: the chat goes on there. The opener keeps it, others get none. */
+    @Test
+    public void aTabAMarkedTabOpensCarriesTheMark() throws Exception {
+        java.lang.reflect.Method message = Browser.class.getDeclaredMethod("onMessage", org.json.JSONObject.class);
+        message.setAccessible(true);
+        Browser.skippedTabs.add("a");
+        for (String[] tab : new String[][]{{"child", "a"}, {"other", "z"}, {"alone", ""}}) {
+            message.invoke(null, new org.json.JSONObject("{\"method\":\"Target.targetCreated\",\"params\":{\"targetInfo\":"
+                    + "{\"type\":\"page\",\"targetId\":\"" + tab[0] + "\",\"openerId\":\"" + tab[1] + "\"}}}"));
+        }
+        assertEquals(new java.util.HashSet<>(java.util.Arrays.asList("a", "child")), Browser.skippedTabs);
+        for (String dialog : new String[]{"Withdraw funds?", "Share password?"}) {
+            for (boolean bypass : new boolean[]{true, false}) {
+                assertTrue(dialog, BrowserTools.dialogAsks(false, bypass, Browser.skippedTabs.contains("child"), dialog));
+            }
+        }
+        java.lang.reflect.Method reset = Browser.class.getDeclaredMethod("reset");
+        reset.setAccessible(true);
+        reset.invoke(null);
+    }
+
     // -------------------------------------------------- what the user reads where the mode is chosen
 
     @Test
