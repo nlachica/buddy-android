@@ -53,3 +53,8 @@ or opens access. Follow-ups, not blockers:
 
 VERDICT: PARTIAL - all automated checks pass (CI green, phone CLI/helper tests green apart from an environment-only
 JVM failure); device checks a-e pending until the fork is released and installed.
+
+## Device result (2026-12-20, fork.16)
+
+- a. PASS: Orchestrator chat (Claude Code), job started with `bin/pipe-job` (PIPE_JOB_WAKE=1), 20 s job, exit 0; `buddy-wake` queued, `[BUDDY_JOB]` run started after the turn with the job id, log and exit code.
+- b-e still pending (Codex Glasses chat next time it runs a job).
