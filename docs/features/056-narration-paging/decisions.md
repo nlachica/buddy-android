@@ -65,3 +65,13 @@
 - Options were inferring support from the selected package or recording whether the actual reading received ranges.
 - Choice is one content-free summary per tagged phone reading with the bound package and range presence. Callbacks are optional and a pinned engine can differ from the system default. Manual paging remains available while device verification is pending.
 - By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Track only queued phone TTS (round 2, F1)
+- Options were tracking both Android speech paths or reusing the routed `read-` registrations alone.
+- Choice supersedes the direct tracking decision. The GitHub release includes the watch link and queues ordinary readings. Hi Memo forces the queue on every build (`app/build.gradle.kts` lines 55–58, `Voice.java` lines 732–736). Tracking only audible `readHere` requests covers both without a second map or watchdog. Direct reads on builds without the link and cloud fallbacks stay manual.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Time the final-page guard from the first poll echo (round 2, F2)
+- Options were starting the countdown at the phone’s automatic turn or at the plugin’s first matching paged poll.
+- Choice is to block talk from the automatic turn through the first 1,500 ms after that echo. Plugin 0.1.1 waits for drawing and retries before polling again (`glasses/plugin/buddy.js` lines 35–47, 74–88). A slow write can consume the whole window on the phone. Reuse the poll echo and record it once so later polls cannot postpone intentional talk.
+- By Planner (GPT-6.3 Astra)

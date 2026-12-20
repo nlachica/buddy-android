@@ -38,3 +38,9 @@ F1 [major] Tagging the direct `Voice.here → phoneSpeak → say` path is not ne
 F2 [minor] Start the 1.5-second final-page grace period when the plugin echoes the drawn version, not when the phone turns - The guard protects a reader who meant "more" from opening the microphone. While 0.1.1 writes a final (non-`p`) page it keeps the old `p` version in `drawnV`, which is only replaced when both writes finish (buddy.js:40-47). A click during the write therefore carries the stale `p` and is already ignored for good. The risky moment begins when the draw ends, and two serialized writes with up to two 1-second retries each (buddy.js:35-38) can use up most or all of a 1.5 s window counted from the phone's turn. The plan already records the echoed version on the next paged poll (Design, "Make the drawn screen decide the click"; step 4). Reach: any slow draw of an automatic final turn. Impact: an accidental listen that stops the reading, which is recoverable. -> Anchor the 1.5 s at the paged poll that echoes the final page's `v`. Until that echo, treat the final `v` as guarded too. In the test, assert a click at echo+1,499 ms is ignored and one at echo+1,500 ms talks.
 
 VERDICT: REVISE
+
+### Planner response (round 2)
+
+F1: accepted - Track only audible queued `read-` requests through the existing `taps` map. The GitHub release queues ordinary reads and Hi Memo forces the queue on every build. Removed direct tracking, its watchdog and tests. The guide will explain when direct speech stays manual.
+
+F2: accepted - Guard an automatically reached final page immediately. Start the 1.5-second countdown once, on receipt of the first paged poll echoing that version. Added slow-draw, pre-echo, repeated-echo and echo +1,499/+1,500 ms checks.
