@@ -529,6 +529,22 @@ final class Team {
     }
 
     /**
+     * The user's latest words to the leader, or "": not Buddy's own lines from starting the team ("The team is on: go
+     * ahead."), nor (fork 064) a background job's line or a notification rule's (someone else's message).
+     */
+    static String asked(List<Sessions.Msg> messages, String started, String setup, String jobLine) {
+        for (int i = messages.size() - 1; i >= 0; i--) {
+            Sessions.Msg x = messages.get(i);
+            if (x.kind == Bubble.Kind.USER && !(x.isolated && x.scheduled) && !x.rule && x.toLeader && !x.text.trim().isEmpty()
+                    && !x.text.trim().equals(started) && !x.text.trim().equals(setup)
+                    && !(x.scheduled && x.text.equals(jobLine))) {
+                return x.text.trim();
+            }
+        }
+        return "";
+    }
+
+    /**
      * What a member is told by an on-phone leader: its message, then the user's own words and, for a checker, the doer's
      * latest answer, as Buddy has them. Small models (Gemma 4 E2B, measured) passed on their own answer instead of the
      * task, or the task without its rules; carried by Buddy, the member always has the real thing. Others: as said.
@@ -536,20 +552,10 @@ final class Team {
     static String carried(ChatHub hub, Sessions.Session parent, Team t, Member m, String message) {
         if (!Lite.on(parent)) return message;
         StringBuilder b = new StringBuilder(message);
-        String asked = "";
+        String asked;
         synchronized (parent.messages) {
-            for (int i = parent.messages.size() - 1; i >= 0; i--) {
-                Sessions.Msg x = parent.messages.get(i);
-                // (not Buddy's own line from starting the team: "The team is on: go ahead.")
-                if (x.kind == Bubble.Kind.USER && !(x.isolated && x.scheduled) && x.toLeader && !x.text.trim().isEmpty()
-                        && !x.text.trim().equals(BuddyApp.str(R.string.team_started_go))
-                        && !x.text.trim().equals(BuddyApp.str(R.string.team_setup_sent))
-                        // fork 064: nor the line of a background job's note
-                        && !(x.scheduled && x.text.equals(BuddyApp.str(R.string.job_wake_shown)))) {
-                    asked = x.text.trim();
-                    break;
-                }
-            }
+            asked = asked(parent.messages, BuddyApp.str(R.string.team_started_go), BuddyApp.str(R.string.team_setup_sent),
+                    BuddyApp.str(R.string.job_wake_shown));
         }
         if (!asked.isEmpty() && !message.contains(asked)) b.append("\n\nThe user's own words, as they wrote them:\n").append(asked);
         if (CHECK.equals(t.structure) && !t.members.isEmpty() && t.members.get(0) != m) {

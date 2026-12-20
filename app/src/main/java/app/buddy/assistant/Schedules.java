@@ -961,13 +961,20 @@ public final class Schedules extends BroadcastReceiver {
      * ended during one turn make one run. Null: too much waits already.
      */
     static Later jobNote(Sessions.Session s, String text, long now) {
+        Later waits = null;
         for (Later l : s.later) {
             if (!l.job) continue;
-            if (l.text.length() + 1 + text.length() > MAX_JOB_NOTES) return null;
-            l.text += "\n" + text;
-            return l;
+            waits = l;
+            break;
         }
-        Later l = new Later(java.util.UUID.randomUUID().toString().substring(0, 6), now, text);
+        // (the whole note: two lines can join into a marker, and taking one apart makes the text longer)
+        String all = Untrusted.defuse(waits == null ? text : waits.text + "\n" + text);
+        if (all.length() > MAX_JOB_NOTES) return null;
+        if (waits != null) {
+            waits.text = all;
+            return waits;
+        }
+        Later l = new Later(java.util.UUID.randomUUID().toString().substring(0, 6), now, all);
         l.job = l.quiet = true;
         insertLater(s, l);
         return l;

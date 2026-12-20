@@ -98,7 +98,7 @@ final class JobWake {
         note = note.trim();
         if (note.isEmpty()) return refused(chat, 400, "Give the note to send.");
         if (note.length() > MAX_NOTE) return refused(chat, 413, tooLong());
-        String why = queue.apply(chat, Untrusted.defuse(note));
+        String why = queue.apply(chat, note); // (Schedules.jobNote defuses it)
         if (why != null) return refused(chat, 409, why);
         Log.i("BuddyWake", chat + ": queued");
         return new Reply(200, "Queued: Buddy sends it into the chat once the chat is free.");

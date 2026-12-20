@@ -113,3 +113,11 @@
   cut-off job run, and a lite leader carrying on after one, retell the user's request and not the note. This replaces
   the plan's "no `ChatHub` change" and its accepted "a member's handoff quotes that line as the latest message".
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-20 - A notification rule's run is not a team leader's kept request either (code review round 1, F1)
+- Options: (a) in a chat with a team, a rule run leaves `liteAsk`/`liteEarlier` alone, and the member lookup
+  (`Team.asked`) skips rule lines; (b) the same in every lite chat; (c) keep the request in a field of its own.
+- Choice: (a), because only a team replays the kept words as the user's. (b) would make Continue after a cut-off rule
+  run retell an older request the agent may already have done; (c) is a new saved field. Cost: in a lite team chat,
+  Continue after a cut-off rule run retells the user's request, not the rule's prompt.
+- By: Coder (claude-sonnet-5-5)

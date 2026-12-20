@@ -926,7 +926,7 @@ final class ChatHub {
             autoRestore(ses, before); // (refused: the chat stays on the agent it was on)
             return e.getMessage() == null ? app.getString(R.string.hub_something_wrong) : e.getMessage();
         }
-        keepAsk(ses, lite, resuming || sendingOwn, ask, earlier); // (Continue's own text says the task, from this)
+        keepAsk(ses, lite, resuming || sendingOwn, scheduled, rule, ask, earlier); // (Continue's own text says the task, from this)
         ses.interrupted = false;
         // the user writing in an archived chat brings it back (not a sub-agent's: its parent's chat lists it)
         if (!scheduled && !rule && !sendingOwn && ses.parent.isEmpty()) ses.archived = false;
@@ -978,14 +978,17 @@ final class ChatHub {
 
     /**
      * Lite: what the chat keeps as the user's request (liteAsk, liteEarlier), told again on Continue and when a team's
-     * leader carries on. toldAgain: this run is one of those two. fork 064: a background job's note is never it.
+     * leader carries on. toldAgain: this run is one of those two. fork 064: a background job's note is never it, nor,
+     * in a team's chat, a notification rule's prompt (someone else's message, which the leader would get as the user's).
      */
-    static void keepAsk(Sessions.Session ses, boolean lite, boolean toldAgain, String ask, String earlier) {
+    static void keepAsk(Sessions.Session ses, boolean lite, boolean toldAgain, boolean scheduled, boolean rule,
+                        String ask, String earlier) {
         if (ses.isolated) return;
         if (!lite) {
             ses.liteAsk = "";
             ses.liteEarlier = "";
-        } else if (!toldAgain && !ask.startsWith(JobWake.TAG)) {
+        } else if (!toldAgain && !(scheduled && ask.startsWith(JobWake.TAG)) // (typed by the user, the tag is just text)
+                && !(rule && ses.team != null)) {
             ses.liteAsk = ask;
             ses.liteEarlier = earlier;
         }
