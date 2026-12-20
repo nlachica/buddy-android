@@ -80,3 +80,7 @@
 - A new message can arrive in a turn that started before pairing. Keep only answer objects heard by this pairing and verify that they still end the live turn. This prevents an append from pulling older text onto a newly paired screen.
 - If the chat becomes incognito, keep the placeholder for that answer and its appends even if the switch changes back. The next user turn starts fresh. This keeps private text out of rendering and speech alignment.
 - By Coder (GPT-6.3 Astra)
+
+## Review round 1 disposition
+- F1 accepted as a known limitation. A follow-up within a running answer can briefly restore Thinking and require manual paging. Preserve per-message visibility checks to avoid revealing a newer message prematurely. Include this case in the device check.
+- F2 retained. The two source checks complement the behavior tests and may need updating when the callers change.
