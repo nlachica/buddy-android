@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -76,6 +77,8 @@ final class Browser {
     private static final Map<String, JSONObject> pages = new ConcurrentHashMap<>();
     /** A JavaScript dialog (alert, confirm, …) waiting on a tab, by session. */
     private static final Map<String, JSONObject> dialogs = new ConcurrentHashMap<>();
+    /** 059: tabs whose last tap, Enter or dialog went ahead on a card Bypass skipped. */
+    static final Set<String> skippedTabs = ConcurrentHashMap.newKeySet();
     /** Live views: chat key → its frame sinks, and the session its screencast runs in. */
     private static final Map<String, List<Frames>> viewers = new ConcurrentHashMap<>();
     private static final Map<String, String> casting = new ConcurrentHashMap<>();
@@ -301,6 +304,7 @@ final class Browser {
         sessions.clear();
         pages.clear();
         dialogs.clear();
+        skippedTabs.clear();
         casting.clear();
         worlds.clear();
         owners.clear();
@@ -444,6 +448,8 @@ final class Browser {
                 boolean isNew = !pages.containsKey(t.getString("targetId"));
                 pages.put(t.getString("targetId"), t);
                 String opener = t.optString("openerId", "");
+                // 059: the chat goes on in that tab, still after the card Bypass skipped; marked before it moves there
+                if (isNew && skippedTabs.contains(opener)) skippedTabs.add(t.getString("targetId"));
                 if (isNew && !opener.isEmpty()) { // a link that opens a new tab: its chat goes on there
                     for (Map.Entry<String, String> e : tabs.entrySet()) {
                         if (opener.equals(e.getValue())) {
@@ -459,6 +465,7 @@ final class Browser {
                 String id = p.optString("targetId");
                 JSONObject gone = pages.remove(id);
                 owners.remove(id);
+                skippedTabs.remove(id);
                 String sess = sessions.remove(id);
                 if (sess != null) {
                     dialogs.remove(sess);

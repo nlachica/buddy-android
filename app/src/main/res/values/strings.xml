@@ -580,7 +580,7 @@
         <item>App stores</item>
     </string-array>
     <!-- 020 (fork): Bypass on the approvals sheet, like the other modes' lines. English only, like the fork's other strings. -->
-    <string name="chat_approvals_bypass_sum">No approval cards: each step is noted in the chat. In a run that has a shell and files, Claude Code and Codex also start in bypass mode: this chat\'s and its team\'s runs with Linux tools on, and a notification rule\'s run with “Shell and files in a rule\'s run” on, whatever this chat\'s Linux tools say. From the chat\'s next run.</string>
+    <string name="chat_approvals_bypass_sum">No approval cards: each step is noted in the chat. This chat\'s working team members skip Buddy\'s cards the same way, each step noted in that member\'s chat; members that only look things up are still refused what sends or changes things. In a run that has a shell and files, Claude Code and Codex also start in bypass mode: this chat\'s and its team\'s runs with Linux tools on, and a notification rule\'s run with “Shell and files in a rule\'s run” on, whatever this chat\'s Linux tools say. From the chat\'s next run.</string>
     <string-array name="chat_approvals_bypass_goes">
         <item>Changing Buddy\'s settings</item>
         <item>Phone commands</item>

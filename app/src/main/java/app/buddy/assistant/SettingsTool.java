@@ -1352,7 +1352,9 @@ final class SettingsTool {
                 return "no approval cards: the agent's steps, Buddy settings, phone commands and installs go ahead and each is "
                         + "noted in the chat; paying, buying, money transfers, banking and payment apps, passwords, codes and "
                         + "keys, reading the clipboard and always-ask buttons still ask, and so do changes to approvals modes, "
-                        + "Safety settings and a chat's allowed apps. In a run that has a shell and files, Claude Code and Codex "
+                        + "Safety settings and a chat's allowed apps. This chat's working team members skip Buddy's cards the "
+                        + "same way, each step noted in that member's chat; members that only look things up are still refused "
+                        + "what sends or changes things. In a run that has a shell and files, Claude Code and Codex "
                         + "also start in bypass mode: this chat's and its team's runs with Linux tools on, and "
                         + "a notification rule's run with “Shell and files in a rule's run” on, whatever this chat's Linux tools "
                         + "say. From the chat's next run.";

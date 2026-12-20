@@ -28,7 +28,7 @@ final class Bypass {
     /**
      * 053: the last argument of the helper's `ask`: MODE when the run's chat is in Bypass (a team member's or
      * sub-agent's: the chat it works for), else "". The helper then starts Claude Code and Codex without their own checks.
-     * Not approvalsFor() or on(): those say whether Buddy skips a card, and leave out members and rule runs.
+     * Not approvalsFor() or on(): those say whether Buddy skips a card, and leave out look-only members and rule runs.
      */
     static String agentArg(Sessions.Session ses, Sessions all) {
         Sessions.Session lead = ses.parent.isEmpty() ? null : all.find(ses.parent);
@@ -37,6 +37,19 @@ final class Bypass {
 
     static String agentArg(String approvals, String parent, String parentApprovals) {
         return MODE.equals(parent.isEmpty() ? approvals : parentApprovals) ? MODE : "";
+    }
+
+    /**
+     * 059: what Buddy's cards go by for a chat under another (a team member's): the lead's "strict", or its Bypass when
+     * the member works, is still in the lead's team, that team isn't look-only and no notification rule's run is going
+     * in the lead's chat; else "" (a card). Read at each card, so a change applies to the next one.
+     */
+    static String memberApprovals(Sessions.Session s, Sessions.Session lead, boolean leadRuleRun) {
+        if (lead == null || !s.works) return ""; // missing parent; look-only member or old sub-agent
+        if ("strict".equals(lead.approvals)) return "strict";
+        Team t = lead.team; // volatile, replaced on the main thread: read once
+        return MODE.equals(lead.approvals) && !leadRuleRun && lead.parent.isEmpty() && !s.member.isEmpty()
+                && t != null && !Team.LOOK.equals(t.workspace) && t.byId(s.member) != null ? MODE : "";
     }
 
     // a word's start and end, as Guard.routineText reads words; digits count so "2fa" isn't found inside "a2fa"

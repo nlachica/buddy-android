@@ -2126,14 +2126,12 @@ final class ChatHub {
 
     /**
      * The calling chat's approvals choice (any thread, see Session.approvals): "", "routine", "strict" or "bypass". Always ""
-     * for a session outside Buddy's chats and for a sub-agent, which only looks things up.
+     * for a session outside Buddy's chats. A working member or sub-agent gets its chat's "strict"; only a working member
+     * of that chat's team gets its "bypass" (see Bypass.memberApprovals). A look-only one gets "".
      */
     String approvalsFor(String chat) {
         Sessions.Session s = byId(chat);
-        if (s != null && !s.parent.isEmpty()) { // a working member or sub-agent: its chat's "Always ask" holds for it too
-            Sessions.Session p = s.works ? byId(s.parent) : null;
-            return p != null && "strict".equals(p.approvals) ? "strict" : "";
-        }
+        if (s != null && !s.parent.isEmpty()) return Bypass.memberApprovals(s, byId(s.parent), Triggers.ruleRun(s.parent));
         return s != null ? s.approvals : "";
     }
 
