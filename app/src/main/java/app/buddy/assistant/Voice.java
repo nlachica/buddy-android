@@ -714,10 +714,14 @@ final class Voice {
 
     /** phoneVoice: read by the phone's engine whatever voice_output says (050: the glasses, to start at once). */
     static void speak(Context c, String text, boolean phoneVoice) {
+        speak(c, text, phoneVoice, null);
+    }
+
+    static void speak(Context c, String text, boolean phoneVoice, Sessions.Msg reply) {
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
             // (a reply on a chat's worker thread: whether Buddy listens is known on the main thread)
             final Context app = c.getApplicationContext();
-            ends.post(() -> speak(app, text, phoneVoice));
+            ends.post(() -> speak(app, text, phoneVoice, reply));
             return;
         }
         // never over the user's voice (issue #149): the microphone would hear it, and the user is talking. What comes
@@ -731,9 +735,10 @@ final class Voice {
         // 047: so does one that waits for the glasses to become the active headset, and any that follows it (order)
         boolean link = WatchVoice.link() != null;
         // 050: a phone-voice reading too: the queue reads it with the phone's engine and keeps it from talking over another
-        if (phoneVoice || AudioRoute.waiting(c) || link || WatchVoice.active())
-            WatchVoice.speak(c, clean, WatchVoice.quiet(link, Prefs.audioDevice(c)), phoneVoice);
-        else here(c, clean);
+        if (phoneVoice || AudioRoute.waiting(c) || link || WatchVoice.active()) {
+            Glasses.Reading reading = reply == null ? null : new Glasses.Reading(reply, clean);
+            WatchVoice.speak(c, clean, WatchVoice.quiet(link, Prefs.audioDevice(c)), phoneVoice, reading);
+        } else here(c, clean);
     }
 
     /** A reply as it is read aloud: code blocks and links become the (localized) words "code" and "link", markup goes. */
@@ -790,6 +795,11 @@ final class Voice {
         String wanted = wantedEngine(app);
         if (tts != null && engineStale(boundEngine, wanted)) {
             // the phone's default engine changed (Marmalade picked after Buddy started, say): follow it now
+            if (routedActive != null) {
+                Runnable done = routedActive.done;
+                dropRouted();
+                post(done);
+            }
             ttsGen++; // (its start callback, if still on its way, is about the engine we're dropping)
             try {
                 tts.shutdown();
@@ -870,7 +880,7 @@ final class Voice {
         if (pinned) return true;
         Req routed = routedPending;
         routedPending = null;
-        if (routed != null) main.execute(routed.done);
+        if (routed != null) routed.failed(main);
         return false;
     }
 
@@ -1026,30 +1036,49 @@ final class Voice {
         final String text;
         final CodexSpeech.Sink sink;
         final Runnable done;
-        final int gen;
+        final int gen = routedGen;
+        final Glasses.Reading reading;
+        final int base;
 
-        Req(String text, CodexSpeech.Sink sink, Runnable done, int gen) {
+        Req(String text, CodexSpeech.Sink sink, Runnable done, Glasses.Reading reading, int base) {
             this.text = text;
             this.sink = sink;
             this.done = done;
-            this.gen = gen;
+            this.reading = sink == null ? reading : null;
+            this.base = base;
+        }
+
+        void partEnded(String failure) {
+            if (reading == null) return;
+            if (failure != null) reading.manual(failure);
+            if (base + text.length() == reading.clean.length()) reading.finish(null);
+        }
+
+        void failed(java.util.concurrent.Executor main) {
+            partEnded("engine failed");
+            main.execute(() -> {
+                if (gen == routedGen) done.run();
+            });
         }
     }
 
-    /** An utterance of a routed request, by id: its sink (null: spoken on the phone), converter and done. */
+    /** A registered utterance. Only audible phone requests have a display to follow. */
     private static final class Tap {
-        final CodexSpeech.Sink sink;
-        final Runnable done;
+        final Req request;
+        final Glasses.Phone phone;
+        boolean usable;
+        volatile boolean arrived;
         volatile Pcm16k conv;
 
-        Tap(CodexSpeech.Sink sink, Runnable done) {
-            this.sink = sink;
-            this.done = done;
+        Tap(Req request, Glasses.Phone phone) {
+            this.request = request;
+            this.phone = phone;
         }
     }
 
     private static final java.util.Map<String, Tap> taps = new java.util.concurrent.ConcurrentHashMap<>(); // callbacks come on binder threads
     static Req routedPending;
+    private static Req routedActive; // includes language detection and completion posted to main
     private static int routedGen;
     private static boolean ttsFailed;
     private static long routedSeq;
@@ -1058,25 +1087,63 @@ final class Voice {
         return new File(appCtx.getCacheDir(), "read.wav");
     }
 
-    /** The utterance with this id is over (done, failed or stopped): its done runs once, on main. */
-    private static void end(String id) {
+    static String register(Req r, String engine, Glasses.Phone phone) {
+        if (r.gen != routedGen) return null;
+        routedActive = r;
+        if (r.reading != null && r.reading.engine == null) r.reading.engine = engine == null ? "unknown" : engine;
+        String id = "read-" + ++routedSeq;
+        taps.put(id, new Tap(r, phone));
+        return id;
+    }
+
+    static void range(String id, int start, int end, java.util.concurrent.Executor main) {
+        Tap t = taps.get(id);
+        if (t == null || t.request.reading == null) return;
+        Req r = t.request;
+        t.arrived = r.reading.ranges = true;
+        if (start < 0 || start >= end || end > r.text.length()) return;
+        main.execute(() -> {
+            if (r.gen != routedGen || taps.get(id) != t || r.reading.logged) return;
+            if (r.base + start <= r.reading.last) return;
+            t.usable = true;
+            try {
+                r.reading.range(t.phone, r.base + start);
+            } catch (RuntimeException ignored) {
+                r.reading.manual("display unavailable");
+            }
+        });
+    }
+
+    /** Unregister immediately, so even ranges in the main queue cannot overtake an interruption. */
+    static void end(String id, String failure, java.util.concurrent.Executor main) {
         Tap t = taps.remove(id);
         if (t == null) return;
-        if (t.sink != null) readFile().delete();
-        post(t.done);
+        Req r = t.request;
+        if (r.sink != null) readFile().delete();
+        main.execute(() -> {
+            if (r.gen != routedGen) return;
+            routedActive = null;
+            String why = failure;
+            if (why == null && !t.usable) why = t.arrived ? "unusable ranges" : "no ranges";
+            r.partEnded(why);
+            r.done.run();
+        });
     }
 
     private static final UtteranceProgressListener TAPS = new UtteranceProgressListener() {
         @Override public void onStart(String id) { android.util.Log.i("BuddyAudio", "voice start"); }
-        @Override public void onDone(String id) { end(id); }
-        @Override public void onError(String id) { end(id); }
-        @Override public void onError(String id, int code) { end(id); }
-        @Override public void onStop(String id, boolean interrupted) { end(id); }
+        @Override public void onDone(String id) { end(id, null, Voice::post); }
+        @Override public void onError(String id) { end(id, "error", Voice::post); }
+        @Override public void onError(String id, int code) { end(id, "error", Voice::post); }
+        @Override public void onStop(String id, boolean interrupted) { end(id, "stopped", Voice::post); }
+        @Override public void onRangeStart(String id, int start, int end, int frame) {
+            range(id, start, end, Voice::post);
+        }
 
         @Override
         public void onBeginSynthesis(String id, int rate, int format, int channels) {
             Tap t = taps.get(id);
-            if (t == null || t.sink == null) return;
+            if (t == null || t.request.sink == null) return;
             try {
                 t.conv = new Pcm16k(rate, format, channels);
             } catch (IllegalArgumentException e) {
@@ -1090,7 +1157,7 @@ final class Voice {
             Pcm16k conv = t == null ? null : t.conv;
             if (conv == null) return;
             byte[] out = conv.feed(audio, 0, audio.length);
-            if (out.length > 0) t.sink.pcm(out);
+            if (out.length > 0) t.request.sink.pcm(out);
         }
     };
 
@@ -1100,15 +1167,15 @@ final class Voice {
      * the phone. done runs exactly once, on main, when the text has been spoken or the attempt failed (unless
      * {@link #dropRouted} came first). The sink is not closed here.
      */
-    static void routed(Context c, String text, CodexSpeech.Sink sink, Runnable done) {
+    static void routed(Context c, String text, CodexSpeech.Sink sink, Runnable done, Glasses.Reading reading, int base) {
         appCtx = c.getApplicationContext();
-        Req r = new Req(text, sink, done, routedGen);
+        Req r = new Req(text, sink, done, reading, base);
         // (a warm engine is used only if it is still the picked one, the picker's own sample included)
         boolean warm = tts != null && !engineStale(boundEngine, wantedEngine(appCtx));
         if (warm && ttsReady) {
             submitRouted(r);
         } else if (warm && ttsFailed) {
-            post(done);
+            r.failed(Voice::post);
         } else {
             routedPending = r;
             phoneSpeak(c, null); // starts (or changes) the engine; initPhoneTts then submits it
@@ -1117,25 +1184,31 @@ final class Voice {
 
     private static void submitRouted(Req r) {
         if (r.gen != routedGen) return;
+        routedActive = r;
         withLanguage(r.text, false, () -> {
-            if (r.gen != routedGen) return; // dropped while the language was detected
-            String id = "read-" + ++routedSeq;
-            taps.put(id, new Tap(r.sink, r.done));
+            String id = register(r, boundEngine, r.reading == null ? null : new Glasses.Real(appCtx));
+            if (id == null) return; // dropped while the language was detected
             int status;
-            if (r.sink != null) {
-                status = tts.synthesizeToFile(r.text, new Bundle(), readFile(), id);
-            } else {
-                AudioRoute.use(appCtx);
-                status = tts.speak(r.text, TextToSpeech.QUEUE_ADD, new Bundle(), id);
+            try {
+                if (r.sink != null) {
+                    status = tts.synthesizeToFile(r.text, new Bundle(), readFile(), id);
+                } else {
+                    AudioRoute.use(appCtx);
+                    status = tts.speak(r.text, TextToSpeech.QUEUE_ADD, new Bundle(), id);
+                }
+            } catch (RuntimeException ignored) {
+                status = TextToSpeech.ERROR;
             }
-            if (status != TextToSpeech.SUCCESS) end(id);
+            if (status != TextToSpeech.SUCCESS) end(id, "rejected", Voice::post);
         });
     }
 
     /** Forget every routed request and stop what the engine is doing for them (main thread). Their done never runs. */
     static void dropRouted() {
         routedGen++;
-        routedPending = null;
+        Req r = routedActive != null ? routedActive : routedPending;
+        if (r != null && r.reading != null) r.reading.finish("dropped");
+        routedActive = routedPending = null;
         boolean tapped = !taps.isEmpty();
         taps.clear();
         if (appCtx != null) readFile().delete();

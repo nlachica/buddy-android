@@ -57,7 +57,7 @@ public class GlassesTest {
         }
     }
 
-    private static final class FakePhone implements Glasses.Phone {
+    static final class FakePhone implements Glasses.Phone {
         boolean on = true, approve = true, mainAnswers = true;
         Glasses.Look look = new Glasses.Look();
         final FakeTalk talk = new FakeTalk();
@@ -808,7 +808,7 @@ public class GlassesTest {
     }
 
     // 056: exercise the same live look, range handler and poll echo as the phone.
-    private static final class Display {
+    static final class Display {
         final FakePhone ph = new FakePhone();
         final Sessions.Session chat = chat("g");
         final String token;

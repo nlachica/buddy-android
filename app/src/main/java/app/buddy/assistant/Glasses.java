@@ -338,7 +338,9 @@ final class Glasses {
         private int[] starts;
         private int page, limit, lastPage;
         private boolean complete;
-        String reason;
+        String reason, engine;
+        volatile boolean ranges;
+        boolean logged;
 
         Reading(Sessions.Msg msg, String clean) {
             this.msg = msg;
@@ -438,12 +440,28 @@ final class Glasses {
             if (index(s) >= 0 && s.manual == null) s.manual = reason;
         }
 
+        void finish(String failure) {
+            if (logged) return;
+            logged = true;
+            if (failure != null) manual(failure);
+            else finished();
+            log("reading engine=" + (engine == null ? "unknown" : engine) + " ranges=" + ranges
+                    + " outcome=" + (reason == null ? "followed" : reason));
+        }
+
         void finished() {
             Shown s = shown;
             int i = index(s);
-            if (i < 0) return;
-            if (reason == null && complete && i == s.completed) s.completed++;
-            else manual("unmatched");
+            if (i < 0) {
+                if (reason == null) reason = "stale";
+                return;
+            }
+            if (s.manual != null) reason = s.manual;
+            if (reason != null || !complete) manual("unmatched");
+            else if (page < lastPage) manual("coarse ranges");
+            else if (s.page < lastPage) manual("draw pending");
+            else if (i == s.completed) s.completed++;
+            else manual("gap");
         }
     }
 

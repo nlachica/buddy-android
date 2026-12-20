@@ -31,6 +31,8 @@ public class ReadQueueTest {
     /** What the queue asked for, in order, as short strings; the test fires the callbacks. */
     private static final class Fake implements ReadQueue.Out {
         final List<String> log = new ArrayList<>();
+        final List<Glasses.Reading> tags = new ArrayList<>();
+        final List<Integer> bases = new ArrayList<>();
         final List<Consumer<String>> finds = new ArrayList<>();
         final List<FakeStream> streams = new ArrayList<>();
         final List<Runnable> chatgptFailed = new ArrayList<>(), ttsDone = new ArrayList<>(), timers = new ArrayList<>();
@@ -52,7 +54,9 @@ public class ReadQueueTest {
         }
 
         @Override
-        public void tts(String text, ReadQueue.Stream s, Runnable done) {
+        public void tts(String text, ReadQueue.Stream s, Runnable done, Glasses.Reading reading, int base) {
+            tags.add(reading);
+            bases.add(base);
             log.add((s == null ? "phone " : "tts ") + text);
             ttsDone.add(done);
         }
@@ -525,6 +529,61 @@ public class ReadQueueTest {
         for (String p : parts) {
             assertTrue(p.length() <= 4000);
             assertFalse(Character.isHighSurrogate(p.charAt(p.length() - 1)));
+        }
+    }
+
+    @Test
+    public void onlyTheAudibleRetryGetsTheTagAfterAWatchRefusal() {
+        Glasses.Reading tag = new Glasses.Reading(null, "reply");
+        q.speak("reply", false, false, false, tag, 0);
+        f.lastFind().accept("w");
+        f.lastStream().ev.refused();
+        f.lastDone().run();
+        assertEquals("[find, open w, tts reply, stopProducers, phone NOTICE, phone reply]", f.log.toString());
+        assertEquals(java.util.Arrays.asList(null, null, tag), f.tags);
+        f.lastDone().run();
+        f.watchWins = false;
+        q.speak("cloud", true, true, true, new Glasses.Reading(null, "cloud"), 0);
+        assertEquals("here cloud", f.log.get(f.log.size() - 1));
+        assertEquals(3, f.tags.size());
+    }
+
+    @Test
+    public void forcedChunksHaveExactUtf16BasesAndOrdinaryReadsAreUnsplit() {
+        String text = "a".repeat(3999) + "😀" + " foo ".repeat(1500);
+        Glasses.Reading tag = new Glasses.Reading(null, text);
+        f.watchWins = false;
+        WatchVoice.enqueue(q, text, true, WatchVoice.voices(true, true, true), 4000, tag);
+        int base = 0;
+        for (String part : WatchVoice.chunks(text, 4000)) {
+            int i = f.tags.size() - 1;
+            assertEquals(base, f.bases.get(i).intValue());
+            assertEquals(tag, f.tags.get(i));
+            assertEquals("phone " + part, f.log.get(i));
+            base += part.length();
+            f.lastDone().run();
+        }
+        assertEquals(text.length(), base);
+        assertFalse(q.active());
+        WatchVoice.enqueue(q, text, true, WatchVoice.voices(false, false, false), 0, tag);
+        assertEquals("phone " + text, f.log.get(f.log.size() - 1));
+        assertEquals(0, f.bases.get(f.bases.size() - 1).intValue());
+        f.lastDone().run();
+        assertFalse(q.active());
+    }
+
+    @Test
+    public void watchdogAndStopAbandonTheReadingEvenBetweenChunks() {
+        for (boolean stop : new boolean[]{false, true}) {
+            Glasses.Reading tag = new Glasses.Reading(null, "part two");
+            f.watchWins = false;
+            q.speak("part ", false, false, true, tag, 0);
+            Runnable late = f.lastDone();
+            if (stop) q.stop();
+            else f.runWait();
+            assertEquals(stop ? "stopped" : "timeout", tag.reason);
+            late.run();
+            assertFalse(q.active());
         }
     }
 }
