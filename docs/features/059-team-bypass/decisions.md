@@ -94,3 +94,9 @@
 - Options: CI only; the local recipe earlier features used (`javac` + JUnit under `/usr/lib/jvm/java-17-openjdk`).
 - Choice: run locally too; no Android SDK, so Gradle and the APK builds stay CI-only.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-19 - After a skipped opener, money or a secret asks without a risky word (code review round 1 F1)
+- Options: add words to `RISKY_DIALOG` ("authorize", "withdraw", "share"); ask when either protection matches.
+- Choice: ask when `WebDevices.money` or `Bypass.secretOrMoney` matches the whole message, only after a skipped opener,
+  because a word list would miss the next phrasing and other chats keep upstream's behaviour.
+- By: Coder (claude-sonnet-5-5), on Code Reviewer (gpt-6.3-astra) F1

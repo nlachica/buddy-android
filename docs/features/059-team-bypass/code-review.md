@@ -9,3 +9,13 @@ F2 [minor] Closed tabs leave stale entries in the skip set - `BrowserTools.java:
 I checked the member and leader approval paths, tool restrictions, audit notes and guide. All 706 tests in the local Java 17 harness passed with Android Log and Build shims. The two native-link failures without those shims also reproduced against main. The harness excludes OnnxWakeEngineTest and WakeIdleTest. PR CI and live phone and Mac checks remain pending.
 
 VERDICT: REVISE
+
+### Coder response (round 1)
+F1: fixed in f05ae85d. After a skipped opener the dialog now asks when `WebDevices.money` or `Bypass.secretOrMoney` matches
+its whole text, with or without a risky word (a four-argument `dialogAsks`). The card is then one Bypass can't skip:
+phone-only for money, else kept for the secret. Openers a person approved are judged as before. New test
+`afterASkippedCardMoneyOrASecretAsksWithNoRiskyWord` covers the standalone prompts with Bypass on and ended. Cancel on
+denial stays pinned by the source check (`ok = answer.startsWith("APPROVED")`, then `Browser.answerDialog(key, ok)`):
+`pendingDialog` needs a live browser, so it isn't run in a unit test.
+F2: fixed in 5e61f577. The marks are `Browser.skippedTabs`, removed on `Target.targetDestroyed` (which covers
+`browser_tabs` close too) and cleared on reset; a missing tab is ignored. New test `aClosedTabTakesItsMarkWithIt`.
