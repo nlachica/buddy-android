@@ -60,3 +60,18 @@
 - Options: leave intermediate commits failing, or capture the failure first and enable the permanent START assertion with the fix.
 - Choice: retain the red evidence in verify.md and keep intermediate checks green so unrelated regressions remain visible.
 - By: Planner (gpt-6.3-astra)
+
+## 2026-12-19 - Round 2, F1. Test the decisions the app runs
+- Options: simulate a hub and its callbacks, add an Android harness, or call the production decisions directly and review their wiring.
+- Choice: use the existing JVM suite for admission, claim, digest, tool, completion and output decisions. Check callback order and Android effects in source and review. Android posts and clocks return defaults in these tests, so a simulated sequence would only prove the simulation.
+- By: Planner (gpt-6.3-astra)
+
+## 2026-12-19 - Round 2, F2. Give queued user text the next turn
+- Options: hold text through a carry, or use the existing immediate leftover post and delayed carry check.
+- Choice: use the existing order. The user's follow-up takes the ordinary digest once. Carry skips a running leader and gets another check at turn end. Only the isolated turn needs to block note delivery.
+- By: Planner (gpt-6.3-astra)
+
+## 2026-12-19 - Round 2, F3. Keep existing listener ordering
+- Options: reserve every synchronous send and reorder Run now registration, or leave both paths alone.
+- Choice: leave both alone. The pump guards reentry, carry is posted and service startup already registers the listener. This feature adds no synchronous sender.
+- By: Planner (gpt-6.3-astra)

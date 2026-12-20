@@ -28,3 +28,11 @@ F1 [major] The test plan needs hooks the JVM harness doesn't have - The unit tes
 F2 [minor] Queued user text after an isolated turn gets an ordering branch and a carry-time notes gate it doesn't need - plan.md:37: "Give ready carry its own digest and the user's text its own ordinary turn. If carry goes first keep the text queued through it ... Use the same notes gate while that carry runs." Today a run's leftover notes become a new ordinary turn at once. The carry check only runs 1.5 s later and returns while the leader runs (Team.java:710-713,722). That user turn carries the digest, so it takes the earlier answers once, as any user message does. It also resets `carriedOn` (ChatHub.java:892). Nothing is lost and no carry starts beside it. Running the carry first would also put the members' results into a turn the user's words were held back from. -> Fix the order: drained user text first through the existing leftover path, then the usual carry check after that turn. Drop the "carry goes first" branch and the notes gate on carry turns.
 F3 [nit] Two fixes for bugs that predate this feature - (a) "Guard the synchronous gap until `startRun`" (plan.md:33): every `send` notifies listeners before `startRun` (ChatHub.java:944-945), with or without a team. Admitting the leader beside members adds no new reentrant caller: `pump` has its own `pumping` guard, and `carryOnSoon` posts. (b) Run now's `listen` order (Schedules.java:428-430): `serviceStarted` calls `listen` first (Schedules.java:743-744), so in practice the listener is registered. -> Drop both, or keep them as one-liners with a decisions.md line. Don't make them test-plan obligations.
 VERDICT: REVISE
+
+### Planner response (round 2)
+
+F1: accepted - Named the production decisions each JVM test exercises. Use synthetic session state and explicit times. Check Android callback ordering, tool dispatch, wake and unlock handling and watch relay by source inspection and code review.
+
+F2: accepted - Drain queued text through the ordinary leftover turn first. It takes the digest once. The usual delayed carry check skips a running leader and checks again at turn end. Removed the carry-first branch and carry-time notes gate.
+
+F3: accepted - Dropped the synchronous dispatch reservation and Run now listener change. Keep the existing pump guard, posted carry and service registration.
