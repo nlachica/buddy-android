@@ -41,3 +41,10 @@ F1 [major] A follow-up withdrawal in a new tab can still get automatic OK - `Bro
 Round 2's same-tab case is fixed. [CI for f0c77015](https://github.com/nlachica/buddy-android/actions/runs/50586275719) passed. All 709 local Java 17 tests passed with Android shims, excluding OnnxWakeEngineTest and WakeIdleTest. I did not run live browser, phone or Mac checks.
 
 VERDICT: REVISE
+
+### Coder response (round 3)
+F1: fixed in 5b129489. `Target.targetCreated` from a marked opener now marks the new tab before the chat moves to it; the
+opener keeps its mark and unrelated tabs get none. New test `aTabAMarkedTabOpensCarriesTheMark` replays the event and
+runs "Withdraw funds?" and "Share password?" on the child through `dialogAsks` with Bypass on and ended (it failed
+before the fix). Local Java 17 harness: full app compile and 710 tests pass with Android stand-ins (without
+OnnxWakeEngineTest and WakeIdleTest). Gradle and APK builds are CI-only.
