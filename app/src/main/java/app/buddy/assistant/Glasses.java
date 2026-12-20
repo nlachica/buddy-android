@@ -33,10 +33,10 @@ final class Glasses {
     static final String TALK_EVENT = "button", TALK_ACTION = "single";
     /** How long a reply stays on the glasses after its run ends, and a "didn't catch that". */
     static final long REPLY_MS = 60_000, NOTE_MS = 10_000;
-    /** The longest text sent to the glasses (shortcut: not measured on the glasses, see decisions.md; one constant to change). */
+    /** Preview limit in UTF-16 units for legacy replies, cards and notes. */
     static final int MAX_TEXT = 280;
-    /** One page of a long reply: display rows, and columns in a row (shortcut: not measured on the glasses either). */
-    static final int PAGE_LINES = 5, LINE_CHARS = 30;
+    /** Estimated rows and columns for the 580×260 body. Reserve four Studio line pitches for device wrapping. */
+    static final int PAGE_LINES = 8, LINE_CHARS = 30;
     /** A poll answers after this long at the latest; a test shortens it. */
     static long pollMs = 25_000;
     /** Looks at what is shown at most this often. */
@@ -561,6 +561,7 @@ final class Glasses {
      * one row shorter, which leaves a row for the count. A word is cut only where it crosses a page end.
      */
     static List<String> pages(String text) {
+        text = text.replace('\0', '\uFFFD'); // The glasses bridge ends its label at NUL.
         List<String> p = pages(text, PAGE_LINES);
         return p.size() == 1 ? p : pages(text, PAGE_LINES - 1);
     }
