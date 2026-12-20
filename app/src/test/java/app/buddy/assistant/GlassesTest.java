@@ -916,6 +916,21 @@ public class GlassesTest {
             return new Glasses.Reading(say(chat, Bubble.Kind.BUDDY, text, ph.time), clean);
         }
 
+        Glasses.Reading narrate(String text) {
+            Glasses.Reading r = add(text, text);
+            r.bind(ph.time);
+            return r;
+        }
+
+        Glasses.View view() {
+            return Glasses.view(ph.look(), true, ph.time);
+        }
+
+        void settle(boolean card) {
+            ph.look.card = card ? "approval" : null;
+            Glasses.settle(Glasses.shown, chat, card, ph.time);
+        }
+
         String poll(String v) throws Exception {
             return state(ph, token, "pages=1&v=" + v).getString("v");
         }
@@ -928,6 +943,170 @@ public class GlassesTest {
 
         String click(String v) throws Exception {
             return clickOn(ph, token, v);
+        }
+    }
+
+    @Test
+    public void onlyAcceptedPostSpeechTurnsRefreshThirtySeconds() throws Exception {
+        Display d = new Display();
+        Glasses.Reading r = d.narrate(THREE_PAGES);
+        String first = d.drawn();
+        d.ph.time += 75_000;
+        assertEquals("page", d.click(first));
+        d.ph.time += 65_000;
+        String second = d.drawn();
+        assertEquals(-1, d.view().expiresIn);
+        assertEquals("idle", Glasses.view(d.ph.look(), false, d.ph.time).state);
+        r.ended(d.ph.time);
+        d.ph.time += 20_000;
+        assertEquals(second, d.drawn());
+        assertEquals("ignored", d.click(first));
+        assertEquals(10_000, d.view().expiresIn);
+        assertEquals("page", d.click(second));
+        d.ph.time += 29_999;
+        assertEquals(1, d.view().expiresIn);
+        String last = d.drawn();
+        d.ph.time++;
+        assertEquals("ignored", d.click(last));
+        assertEquals(0, d.ph.talk.started);
+        assertEquals("idle", d.view().state);
+        assertEquals("", d.view().text);
+    }
+
+    @Test
+    public void timingAloneWakesTheUnchangedPollToObserveExpiry() throws Exception {
+        Display d = new Display();
+        Glasses.Reading r = d.narrate("answer");
+        String v = d.drawn();
+        Glasses.pollMs = 10_000;
+        d.ph.beforeMain = () -> {
+            r.ended(d.ph.time); // after the poll took its change counter, same text and version
+            d.ph.beforeMain = () -> d.ph.time += 30_000;
+        };
+        AtomicReference<Glasses.Reply> out = new AtomicReference<>();
+        Thread waiting = poll(d.ph, d.token, v + "&pages=1", out);
+        waiting.join(3000);
+        assertFalse(waiting.isAlive());
+        JSONObject idle = new JSONObject(out.get().body);
+        assertEquals("idle", idle.getString("state"));
+        assertEquals("", idle.getString("text"));
+    }
+
+    @Test
+    public void approvalPausesOnlyTheLivePartOfTheSpokenBudget() throws Exception {
+        for (int offset : new int[]{-10_000, 10_000, 30_000}) {
+            Display d = new Display();
+            Glasses.Reading r = d.narrate("answer");
+            d.ph.time += 80_000;
+            if (offset >= 0) r.ended(d.ph.time);
+            d.ph.time += offset;
+            d.ph.look.cardHidden = true;
+            d.settle(true);
+            assertEquals("Waiting on the phone", d.view().text);
+            if (offset < 0) {
+                d.ph.time -= offset;
+                r.ended(d.ph.time);
+            }
+            d.ph.time += 90_000;
+            d.settle(true);
+            d.settle(false);
+            d.settle(false);
+            if (offset == 30_000) {
+                assertEquals("idle", d.view().state);
+                continue;
+            }
+            long left = 30_000 - Math.max(0, offset);
+            assertEquals(left, d.view().expiresIn);
+            d.ph.time += 1000;
+            d.settle(true);
+            d.ph.time += 80_000;
+            d.settle(false);
+            assertEquals(left - 1000, d.view().expiresIn);
+        }
+    }
+
+    @Test
+    public void pendingCompletionWaitsForRevealOrALiveAppendButEarlyRevealNeverRestarts() throws Exception {
+        for (boolean append : new boolean[]{false, true}) {
+            Display d = new Display();
+            d.chat.running = true;
+            d.narrate("A").ended(d.ph.time);
+            d.ph.time += 45_000;
+            assertEquals("thinking", d.view().state);
+            if (append) d.add("B", "B");
+            assertEquals(0, Glasses.shown.earliest);
+            d.settle(append);
+            d.chat.running = false;
+            d.settle(append);
+            if (append) d.ph.time += 50_000;
+            d.settle(false);
+            assertEquals(append ? "A\nB" : "A", d.view().text);
+            assertEquals(append ? 60_000 : 30_000, d.view().expiresIn);
+            d.ph.time += 30_000;
+            if (!append) assertEquals("idle", d.view().state);
+        }
+        Display d = new Display();
+        d.chat.running = true;
+        Glasses.Reading r = d.narrate(TWO_PAGES);
+        r.range(d.ph, 0);
+        d.drawn();
+        r.range(d.ph, ROW_8);
+        r.ended(d.ph.time);
+        assertEquals(1, Glasses.shown.page);
+        d.ph.time += 30_000;
+        d.chat.running = false;
+        d.settle(false);
+        assertEquals("idle", d.view().state);
+        d.add("next", "next");
+        assertEquals(1, Glasses.shown.earliest);
+        assertEquals(0, Glasses.shown.page);
+        assertEquals(60_000, d.view().expiresIn);
+    }
+
+    @Test
+    public void silentSuffixGetsTheLaterDeadlineAndKeepsOrdinaryPageTurns() throws Exception {
+        for (long delay : new long[]{10_000, 90_000}) {
+            Display d = new Display();
+            Glasses.Reading a = d.narrate(THREE_PAGES);
+            assertEquals("page", d.click(d.drawn()));
+            d.ph.time += 80_000;
+            d.add("B", "B");
+            assertEquals(1, Glasses.shown.page);
+            assertEquals("tap", Glasses.shown.manual);
+            d.ph.time += delay;
+            assertEquals(-1, d.view().expiresIn);
+            a.ended(d.ph.time);
+            assertEquals(delay == 10_000 ? 50_000 : 30_000, d.view().expiresIn);
+            assertEquals("page", d.click(d.drawn()));
+            assertEquals(60_000, d.view().expiresIn);
+        }
+    }
+
+    @Test
+    public void oldPlaybackCannotClaimANewAnswerOrAPrivateOrRemovedOne() throws Exception {
+        for (String change : new String[]{"append", "replace", "private", "removed", "forget", "pair"}) {
+            Display d = new Display();
+            Glasses.Reading a = d.narrate("same");
+            d.ph.time += 10_000;
+            switch (change) {
+                case "append": d.narrate("same"); break;
+                case "replace": say(d.chat, Bubble.Kind.USER, "new", d.ph.time); d.add("same", "same"); break;
+                case "private": d.chat.incognito = true; d.view(); d.chat.incognito = false; break;
+                case "removed": d.chat.messages.clear(); d.view(); break;
+                case "forget": Glasses.forget(); break;
+                case "pair": pairUp(d.ph); break;
+            }
+            a.ended(d.ph.time);
+            a.bind(d.ph.time);
+            switch (change) {
+                case "append": assertEquals(-1, d.view().expiresIn); break;
+                case "replace": assertEquals(60_000, d.view().expiresIn); break;
+                case "private":
+                    assertEquals("The reply is on the phone", d.view().text);
+                    assertEquals(50_000, d.view().expiresIn);
+                    break;
+                default: assertEquals("idle", d.view().state);
+            }
         }
     }
 
