@@ -44,3 +44,17 @@ scheduled prompts keep their path: the only branch is `l.job`, and a `Later` sav
 
 F5: accepted - `BUDDY_WAKE_URL` and `BUDDY_WAKE_RETRY` are gone. The address is fixed in the script, the stand-in
 `curl` fails the test on any other URL, and a stand-in `sleep` on PATH makes the retry cases fast.
+
+## Round 2 - Plan Reviewer (gpt-6.3-astra)
+
+F1 [major] A waiting note reaches the agent without its job marker - Plan.md:53-55,76-85 fences the note only at dispatch. While the chat is busy, `list_scheduled` describes entries as messages the agent scheduled itself (`Tools.java:402`). `Schedules.java:955-960,982,996-1000` includes the full multiline body in that list and in error replies. Defusing Buddy markers still lets a bearer present instructions as a scheduled task before the wake runs. -> Show the id, time and a fixed automated job label for job rows in `list(s)`. Test a mixed list with a distinctive multiline body and verify ordinary messages remain intact.
+
+F2 [major] A fixed URL still lets curl send the bearer off the phone - Plan.md:94-98,155 tests the URL alone. I reproduced this with a dummy header and a local test proxy. With only `http_proxy` set, curl sent the header for a 127.0.0.1 URL to the proxy and accepted its 200. This can expose the seven-day credential and report a wake that Buddy never received. -> Use [curl's `-q` first and `--noproxy '*'`](https://curl.se/docs/manpage.html#--noproxy) to ignore default configuration and proxies. Assert both in the stub and use them in device check c too.
+
+F3 [minor] The argv check contradicts the proposed handoff - Plan.md:45-48,125-126,175 puts the assignment in proot's argument list (`Linux.java:166-169,179-184,192`). Copying `linux/buddy-run:40-42` also puts the bearer in curl's arguments, which Buddy can display for commands under an agent (`CommandSheet.java:416-419`). -> Keep the curl header off argv, for example with `-H @/dev/fd/3` and a Bash here-string on fd 3. Check the launcher, detached job and curl arguments while live using a dummy token. Explicitly account for proot's exposure in Question 1 instead of promising a clean system-wide `ps`.
+
+F4 [minor] A malformed note can discard valid notes joined to it - A direct UTF-8 POST can contain an interior NUL. Neither trimming nor `Untrusted.java:24-26,49-50` removes it. The combined prompt becomes a process argument (`ChatHub.java:923-925`, `Helper.java:94,103,120-125`). [Android ProcessBuilder](https://android.googlesource.com/platform/prebuilts/fullsdk/sources/android-29/%2B/refs/heads/androidx-webkit-release/java/lang/ProcessBuilder.java) rejects that argument and `Schedules.java:768-771` retries only BUSY. -> Reject NUL with 400 before calling the queue. Test that a waiting valid note remains unchanged.
+
+F5 [minor] An older Buddy can restore a job note as a trusted instruction - This requires backing up a waiting note and restoring it on a pre-feature build. `Backup.java:208-220,301-325` accepts the backup and preserves the chat's later entries. The old reader ignores the new flag, reads `text` and tells the agent “Do what it says” (`Schedules.java:76-81,739-742`). -> Store a job's body under a distinct JSON key such as `jobText` in place of `text`. Its presence can serve as the flag. Test that jobs round-trip, legacy messages still load, and the old reader skips job records with no `text`.
+
+VERDICT: REVISE
