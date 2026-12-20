@@ -196,6 +196,19 @@ public class TeamBypassTest {
     }
 
     @Test
+    public void afterASkippedCardMoneyOrASecretAsksWithNoRiskyWord() {
+        for (String s : new String[]{"Authorize payment of $20?", "Withdraw funds?", "Share password?", PAD + " Share password?"}) {
+            for (boolean bypass : new boolean[]{true, false}) { // still on, or ended since the tap
+                assertTrue(s, BrowserTools.dialogAsks(true, bypass, true, s));
+            }
+            assertFalse(s, BrowserTools.dialogAsks(true, false, false, s)); // an opener a person approved
+            // the card it gets is never one Bypass skips: the phone-only one for money, else the secret keeps it
+            assertTrue(s, WebDevices.money(s) || !Bypass.skips(!Bypass.secretOrMoney(s), "bypass", false));
+        }
+        assertFalse(BrowserTools.dialogAsks(true, true, true, "Are you still there?"));
+    }
+
+    @Test
     public void aSkippedCardApprovesNothingForTheDialog() throws Exception {
         has(body("BrowserTools", "private String approve("), "skipped[0] = BuddyService.BYPASSED.equals(answer);");
         String click = body("BrowserTools", "private String click(String key, int ref)");
@@ -204,7 +217,7 @@ public class TeamBypassTest {
         inOrder(body("BrowserTools", "private String type("), "money, skipped);", "markSkipped(key, skipped[0]);",
                 "Browser.key(key, \"Enter\")", "pendingDialog(key, risky, money, skipped[0])");
         inOrder(body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money, boolean skipped)"),
-                "String judged = skipped || bypass ? full : msg;", "dialogAsks(approved && !skipped, bypass, judged)",
+                "String judged = skipped || bypass ? full : msg;", "dialogAsks(approved, bypass, skipped, judged)",
                 "WebDevices.money(judged) ? WebDevices.askOnPhone(svc, ask)", "ok = answer.startsWith(\"APPROVED\");",
                 "Browser.answerDialog(key, ok);"); // a denial sends Cancel
     }

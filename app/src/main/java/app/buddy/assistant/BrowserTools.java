@@ -506,6 +506,11 @@ final class BrowserTools {
         return RISKY_DIALOG.matcher(msg).find() && (!approved || bypass);
     }
 
+    /** 059: after a skipped card nobody approved anything, so money or a secret asks too, with a risky word or without. */
+    static boolean dialogAsks(boolean approved, boolean bypass, boolean skipped, String msg) {
+        return skipped && (WebDevices.money(msg) || Bypass.secretOrMoney(msg)) || dialogAsks(approved && !skipped, bypass, msg);
+    }
+
     /** 020: does this item, or the field's form, point at money: a payment form, or money in its form, title, label, ids? */
     static boolean money(JSONObject o) {
         return o.optBoolean("payForm") || CHECKOUT.matcher(o.optString("form")).find() || Bypass.secretOrMoney(o.optString("form"),
@@ -567,7 +572,7 @@ final class BrowserTools {
         String full = d.optString("message", "");
         boolean bypass = Bypass.on(svc, McpServer.CALLER_CHAT.get());
         String judged = skipped || bypass ? full : msg;
-        boolean ok = !dialogAsks(approved && !skipped, bypass, judged);
+        boolean ok = !dialogAsks(approved, bypass, skipped, judged);
         if (!ok) {
             String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
             String answer = WebDevices.money(judged) ? WebDevices.askOnPhone(svc, ask)
