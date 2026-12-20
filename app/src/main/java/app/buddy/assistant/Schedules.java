@@ -724,7 +724,7 @@ public final class Schedules extends BroadcastReceiver {
         }
         prompt.append('\n').append(text);
         Plan sent = l == null ? s.schedule.copy() : null;
-        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString(), code -> {
+        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString(), false, code -> {
             boolean retry = code == Helper.BUSY;
             if (claim != null && !finishClaim(s, claim, retry && ChatHub.get(app).sessions.find(s.id) == s)) return;
             if (retry) busy(s, l, sent, event);

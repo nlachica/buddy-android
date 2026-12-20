@@ -541,7 +541,7 @@ final class Team {
             for (int i = parent.messages.size() - 1; i >= 0; i--) {
                 Sessions.Msg x = parent.messages.get(i);
                 // (not Buddy's own line from starting the team: "The team is on: go ahead.")
-                if (x.kind == Bubble.Kind.USER && x.toLeader && !x.text.trim().isEmpty()
+                if (x.kind == Bubble.Kind.USER && !x.isolated && x.toLeader && !x.text.trim().isEmpty()
                         && !x.text.trim().equals(BuddyApp.str(R.string.team_started_go))
                         && !x.text.trim().equals(BuddyApp.str(R.string.team_setup_sent))) {
                     asked = x.text.trim();
@@ -709,8 +709,11 @@ final class Team {
      */
     static void carryOnSoon(final ChatHub hub, final Sessions.Session parent) {
         if (parent.running || !parent.parent.isEmpty()) return;
-        parent.carrySoonUntil = SystemClock.elapsedRealtime() + 4000;
-        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> carryOn(hub, parent), 1500);
+        long until = SystemClock.elapsedRealtime() + 4000;
+        parent.carrySoonUntil = until;
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (parent.carrySoonUntil == until) carryOn(hub, parent);
+        }, 1500);
     }
 
     /** A team's leader is about to carry on by itself (see carryOnSoon). */
@@ -720,32 +723,43 @@ final class Team {
         return false;
     }
 
+    enum Carry { NONE, WAITING, READY }
+
+    static Carry carryState(List<Sessions.Session> chats, Sessions.Session parent, String outcome,
+                            boolean revoked, List<String> who) {
+        if (parent.team == null || revoked || "stopped".equals(outcome) || "failed".equals(outcome)
+                || parent.carriedOn >= MAX_CARRY_ON) return Carry.NONE;
+        for (Sessions.Session h : members(chats, parent.id)) {
+            if (h.running && !h.toldBy.isEmpty()) return Carry.WAITING;
+        }
+        synchronized (parent.messages) {
+            for (int i = Math.max(0, parent.teamAt); i < parent.messages.size(); i++) {
+                Sessions.Msg m = parent.messages.get(i);
+                if (m.kind != Bubble.Kind.BUDDY || m.from.isEmpty() || m.direct || m.heard) continue;
+                if (who == null) return Carry.READY;
+                if (!who.contains(m.fromName)) who.add(m.fromName);
+            }
+        }
+        return who == null || who.isEmpty() ? Carry.NONE : Carry.READY;
+    }
+
+    static Carry carryState(ChatHub hub, Sessions.Session parent, List<String> who) {
+        BuddyService svc = BuddyService.get();
+        return carryState(hub.sessions.all, parent, parent.outcome, svc != null && svc.controlRevoked() != null, who);
+    }
+
     static void carryOn(ChatHub hub, Sessions.Session parent) {
         parent.carrySoonUntil = 0;
         if (parent.running || !hub.sessions.all.contains(parent)) return;
-        if (parent.team == null) { // (turned off meanwhile: a scheduled run whose end waited for the team is over)
+        List<String> who = new ArrayList<>();
+        Carry state = carryState(hub, parent, who);
+        if (state == Carry.WAITING) return;
+        if (state == Carry.NONE) {
             endScheduled(hub, parent);
             return;
         }
-        BuddyService svc = BuddyService.get();
-        // not after a Stop (the chat's, or the bubble's on everything: phone control is taken back then), a failed
-        // turn, or too many turns of its own
-        boolean held = "stopped".equals(parent.outcome) || "failed".equals(parent.outcome) || parent.carriedOn >= MAX_CARRY_ON
-                || (svc != null && svc.controlRevoked() != null);
-        List<String> who = new ArrayList<>();
-        if (!held) {
-            for (Sessions.Session h : all(hub, parent.id)) if (h.running && !h.toldBy.isEmpty()) return; // (more to come)
-            synchronized (parent.messages) {
-                for (int i = Math.max(0, parent.teamAt); i < parent.messages.size(); i++) {
-                    Sessions.Msg m = parent.messages.get(i);
-                    // (answers: a member that only failed doesn't set the leader off by itself, turn after turn; its
-                    // error is in the chat for the user, and in the leader's next digest)
-                    if (m.kind == Bubble.Kind.BUDDY && !m.from.isEmpty() && !m.direct && !m.heard && !who.contains(m.fromName)) who.add(m.fromName);
-                }
-            }
-        }
-        if (who.isEmpty()) { // nothing to carry on with: a scheduled run whose end waited for the team is over now
-            endScheduled(hub, parent);
+        if (Helper.live(hub.app, parent.id)) {
+            carryOnSoon(hub, parent);
             return;
         }
         parent.carriedOn++;
@@ -769,16 +783,7 @@ final class Team {
      * scheduled run's end is told when the team is, see ChatHub.runEnded.) Not when it won't carry on anyway.
      */
     static boolean moreToCome(ChatHub hub, Sessions.Session parent) {
-        if (parent.team == null || "stopped".equals(parent.outcome) || "failed".equals(parent.outcome)
-                || parent.carriedOn >= MAX_CARRY_ON) return false;
-        for (Sessions.Session h : all(hub, parent.id)) if (h.running && !h.toldBy.isEmpty()) return true;
-        synchronized (parent.messages) {
-            for (int i = Math.max(0, parent.teamAt); i < parent.messages.size(); i++) {
-                Sessions.Msg m = parent.messages.get(i);
-                if (m.kind == Bubble.Kind.BUDDY && !m.from.isEmpty() && !m.direct && !m.heard) return true;
-            }
-        }
-        return false;
+        return carryState(hub, parent, null) != Carry.NONE;
     }
 
     /** Whether the chat's leader waits in a team call for one of its members now (its state: Waiting). */

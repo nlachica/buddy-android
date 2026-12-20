@@ -507,7 +507,15 @@ final class Tools {
     private static final java.util.Set<String> UNSEEN = new java.util.HashSet<>(java.util.Arrays.asList(
             "reply_notification", "schedule_message", "clipboard_write", "phone_shell", "add_notification_rule", "run_on_computer"));
 
+    static boolean blocksTeamTool(Sessions.Session caller, String name) {
+        return caller != null && caller.isolated
+                && ("team".equals(name) || "team_start".equals(name) || "team_change".equals(name));
+    }
+
     JSONObject call(String name, JSONObject a) throws Exception {
+        Sessions.Session caller = ChatHub.get(svc).sessions.find(McpServer.CALLER_CHAT.get());
+        if (blocksTeamTool(caller, name)) return text("BUSY: The team is working on an earlier task. "
+                + "Do this scheduled task yourself or tell the user what needs the team.");
         // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
         // call is then one arrival and one report by its agent, and the two are told apart (see ChatHub.ownStep)
         if ("team".equals(name) || "team_change".equals(name)) {

@@ -34,6 +34,8 @@ final class Sessions {
         List<String> linux = new ArrayList<>();
         /** A user message Buddy sent on its own at a scheduled time (see Schedules): the chat marks it so. */
         boolean scheduled;
+        /** A scheduled message handled by the leader alone, outside the team's task. */
+        boolean isolated;
         /** A notification rule's run (see Triggers): its line holds someone else's message (lite history leaves it out). */
         boolean rule;
         /**
@@ -232,6 +234,8 @@ final class Sessions {
         volatile String toldBy = "", told = "";
         /** A team's chat, not saved: how often its leader carried on by itself since the user last wrote (Team.carryOn). */
         int carriedOn;
+        /** Latched before dispatch through run end, also read by phone tools. */
+        volatile boolean isolated;
         /**
          * A team's chat, not saved: its leader's scheduled turn ended while its team wasn't done, so that run's end
          * wasn't told yet; the turn it carries on with is that scheduled run still (quiet: as it was), see Team.carryOn.
