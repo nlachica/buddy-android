@@ -44,3 +44,8 @@ VERDICT: REVISE
 F1: accepted - Track only audible queued `read-` requests through the existing `taps` map. The GitHub release queues ordinary reads and Hi Memo forces the queue on every build. Removed direct tracking, its watchdog and tests. The guide will explain when direct speech stays manual.
 
 F2: accepted - Guard an automatically reached final page immediately. Start the 1.5-second countdown once, on receipt of the first paged poll echoing that version. Added slow-draw, pre-echo, repeated-echo and echo +1,499/+1,500 ms checks.
+
+## Round 3 - Plan Reviewer (claude-opus-5-5)
+Round 2 fixes checked against the code. F1: the plan now tags only queued `read-` requests (`ReadQueue` readHere → `Out.tts` with a null sink → `Voice.routed` → `submitRouted`, Voice.java:1103-1132, WatchVoice.java:162-166). Direct `Voice.here`, cloud fallback and watch playback stay manual, and the guide step says so. F2: the guard runs from the automatic final turn until 1,500 ms after the first paged poll that echoes it. This matches 0.1.1, which awaits `show` before its next poll (buddy.js:85-87), so the echo follows a finished draw. Also checked: `WatchVoice.chunks` cuts contiguous substrings without trimming (WatchVoice.java:109-124), so summed UTF-16 lengths give correct offsets. Only the Hi Memo `phoneVoice` path chunks (WatchVoice.java:98). An ordinary oversized read is refused by the engine and stays manual, as the plan states. No blocker or major findings remain. Per the orchestrator, minor points are not raised in this final round.
+
+VERDICT: APPROVE
