@@ -173,19 +173,24 @@ verify.md gets only time, on/off, locked yes/no, group number or absent, state.
 Runs (`<app>` is the test app; the step that counts is always `open_app`, see below):
 1. **Baseline, screen on and unlocked:** a background chat calls `open_app <app>`; one sample. Expected here:
    group 0.
-2. **A scheduled start while locked:** schedule "call `open_app <app>` first, then `read_screen`" at least 3
-   minutes ahead. Lock with the power button; phone face up, untouched. Samples: before (a minute or more after
+2. **A scheduled start while locked:** schedule "call `open_app <app>`. If it fails, stop. Call no other tool" at
+   least 3 minutes ahead. Lock with the power button; phone face up, untouched. Samples: before (a minute or more after
    locking, before the start; it must show dark and locked), during (at least one between the start and the chat's
    last step), after (after the last step, before anyone touches the phone). Then Nicholas picks it up: it asks for
    the usual unlock.
 3. **An ordinary chat that goes on across locking:** screen on and unlocked, a background chat gets: `open_app
-   <app>`, `read_screen`, then `wait` for 2 minutes (twelve waits of 10 s; `wait` doesn't touch the hidden screen),
-   then `open_app <app>` again, then `read_screen`. One sample before. Nicholas locks with the power button in the
+   <app>` (if it fails, stop and call no other tool), then `wait` for 2 minutes (twelve waits of 10 s; `wait`
+   doesn't touch the hidden screen), then `open_app <app>` again (if it fails, stop). No other tool. One sample before. Nicholas locks with the power button in the
    first half minute of the wait; one sample during the wait (it must show dark and locked, or the run doesn't
    count), one after the last step.
 
+A run stops on a failed launch: its chat calls nothing more. No prompt asks for `read_screen`: its answer can carry
+a toast from any app, and in a Lite chat can fall back to the real screen. The blocker is verified only from the
+timed `open_app` results and the filtered display, power and lock samples; proof of what the hidden screen shows stays
+pending until it can be confined to the test app.
+
 Why `open_app`: it is the step whose answer carries the helper's refusal ("Could not open … in the background: …
-sleeps and wakes …"; `Shell.java:307-310,396-400`, `Tools.java:3449-3454`). A `read_screen` goes through
+sleeps and wakes …"; `Shell.java:307-310,396-400`, `Tools.java:3449-3454`). A `read_screen` also goes through
 accessibility and `open()` on an existing display ignores a failed wake (`Shell.java:525-529`); a tap turns the
 refusal into "Gesture was cancelled" (`Background.java:415-424`, `Tools.java:2675-2677`). Neither says whether the
 guard held.
