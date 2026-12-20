@@ -1,6 +1,6 @@
 // Wires buddy.js to MemoMind's web SDK and the glasses. The logic is in buddy.js.
 import { createGMPlugin } from './vendor/gm-plugin-web-sdk.esm.js';
-import { createBuddy, sdkStore } from './buddy.js';
+import { createBuddy, sdkDraw, sdkStore } from './buddy.js';
 
 const $ = (id) => document.getElementById(id);
 const say = (s) => { $('status').textContent = s; };
@@ -16,11 +16,9 @@ try {
     store: sdkStore(gm.storage),
     alive: () => !dead,
     onCode: (c) => { $('code').textContent = c; },
-    draw: async (status, body) => {
+    draw: async (...args) => {
       try {
-        await gm.display.updateText({ id: 1, x: 10, y: 10, width: 580, height: 60, border: 0, radius: 0, text: status });
-        await gm.display.updateText({ id: 2, x: 10, y: 80, width: 580, height: 260, border: 1, radius: 8, text: body });
-        say(status + ': ' + body);
+        await sdkDraw(gm.display, say, ...args);
       } catch (e) {
         if (e && (e.code === 'RUNTIME_CLOSED' || e.code === 'RUNTIME_REPLACED')) dead = true;
         throw e;

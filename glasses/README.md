@@ -5,11 +5,14 @@ The plugin (`plugin/`) runs in the MemoMind app and talks to Buddy at `http://12
 
 ## Versions
 
-**Already using 0.1.1? No re-import is needed.** Buddy controls narration paging on the phone using the existing
-`pages=1` poll and the version the plugin returns after drawing. Check the installed version, turn on the Buddy switch
-and open this plugin. A clipped notification or Hi Memo’s OpenClaw preview is a separate display. Version 0.1.0
-keeps its 280-character preview and talk click. To upgrade it, build and import 0.1.1 with Desktop Studio, then pair
-again. Only approve matching codes. Pair again after Buddy restarts.
+**Import 0.1.2 once for blank idle.** Use the built folder in signed-in Desktop Studio and scan its QR code
+as described under [Import](#import). Approve only matching codes. Pair again after Buddy restarts.
+Version 0.1.0 keeps its 280-character preview and talk click. Version 0.1.1 has pages and the idle prompt.
+The phone controls page fit and narration, so those changes need no separate plugin import.
+
+When paired and idle, the plugin clears both labels and the outline. The companion page's status area is
+intentionally empty too. Keep the plugin open. One click starts talk, and replies and approvals appear
+automatically. Forwarded notifications and Hi Memo’s OpenClaw preview are separate displays.
 
 ## Reading pages
 
@@ -25,8 +28,8 @@ Direct reads on builds without the watch link, cloud playback and watch playback
 engine gives no useful positions, speech skips text, drawing lags, or a card or interruption breaks the timing.
 
 Each appended answer has a fresh 60 seconds from reveal. A page turn refreshes that time and a waiting card pauses it.
-On reconnect the plugin may redraw its cache before polling. The phone rejects stale clicks and returns only the current,
-unexpired view. Re-pairing clears the old view.
+On wake or reconnect, 0.1.2 asks Buddy for the current view before redrawing phone content. Local pairing and
+error messages can reappear immediately. The phone ignores stale clicks. Re-pairing clears the old view.
 
 ## Locked-phone checks
 
@@ -35,6 +38,13 @@ Check the first and last lines, wide text, fit, visibility alongside notificatio
 Use a Hi Memo reply longer than 4,000 characters to cross a speech chunk. Try silent typed text, a mid-read click,
 stopping speech, a card, wake and reconnect, and expiry. Compare what you hear and see with the `BuddyGlasses`
 reading summary (engine, range presence and outcome). A successful poll cannot confirm physical fit or timing.
+
+Check that pairing instructions are legible and that startup idle, an expired reply (60 seconds) and an expired
+note (10 seconds) leave no header, text or outline, including at the corners. Try a single click from blank,
+an incoming reply and an approval over it. Wake and reconnect both before and after expiry. Check for stale text,
+accidental talk, missed events or changes to other apps' content. A bridge that rejects spaces may show generic
+text without a border. That counts as a failed blanking check. Record the bridge version and any fallback
+warning without personal text.
 
 ## Build (on the phone, in Buddy's Linux)
 

@@ -121,26 +121,30 @@ A small plugin in the MemoMind app puts Buddy on MemoMind One glasses: a status 
 
 The plugin shows new answers from the dedicated **Glasses** chat, including typed replies. To create or consistently use that chat, set `buddy_settings glasses_chat glasses` and ask a Hi Memo question. Otherwise Hi Memo can use your last chat. A talk click uses the chat open in Buddy, so open **Glasses** first if you want its answer on the display.
 
-**Check the installed plugin version.** Already on 0.1.1? Keep it and skip the build and import steps. Version 0.1.0 keeps the 280-character preview and click to talk. For pages, import 0.1.1 through Desktop Studio and pair again.
+**Import plugin 0.1.2 once for blank idle.** Version 0.1.0 keeps its 280-character preview and talk click. Version 0.1.1 has pages with the idle prompt. Page fit and narration are handled on the phone and need no separate import.
+
+Keep the plugin open. When paired and idle, 0.1.2 clears the header, text and outline. The status area on the plugin page goes blank too. Click once to talk. New status, replies and approvals appear automatically.
 
 1. In Buddy: **Settings → Other devices → MemoMind glasses** on (or `buddy_settings glasses on`; it asks on a card, also in a Bypass chat). Off is the default.
 2. Build the plugin in Buddy's Linux: `glasses/build.sh` in the repo (it needs bash, curl, Node and sha256sum; it fetches three MemoMind SDK files at a pinned commit and checks their hashes). It makes `glasses/out/buddy-glasses/` and `glasses/out/buddy-glasses.mmpkg`.
-3. Import it as in `glasses/README.md`: MemoMind's Developer Workbench takes a developer's own plugins from Desktop Studio on a computer, signed in with your developer account. The phone alone can't serve it.
+3. Sign in to Desktop Studio with your developer account and import the `glasses/out/buddy-glasses/` folder. Scan its QR code in MemoMind → Settings → Memo Lab → Developer Workbench → Scan to open app. See `glasses/README.md` for details.
 4. Click the glasses (or tap **Pair** on the plugin's page). The glasses and the page show a 6-digit code; the phone shows a card with the same code. Allow it only if they match. The token lives in Buddy's memory only, so after Buddy restarts (an update, a reboot) click once and allow once again.
 
 With **Audio device** (Settings → Voice) on Auto, the spoken reply goes to the glasses when they are connected, once Buddy has Android's Nearby devices permission (Android Settings → Apps → Buddy → Permissions): Buddy makes them the active headset when it starts to speak, so other sound moves to them too. Pick another device to keep the voice off them. If the permission is missing, Settings → Voice → Audio device says so and a tap asks for it. The plugin only works with Buddy's switch on; with it off the glasses say where the switch is. Limits are in `docs/features/039-glasses-app/`.
 
 #### Following a reply
 
-With plugin 0.1.1, the status line says **Buddy: click for next page** when a single click turns the page. A reply can start at `1/3 - click for more` and finish at `3/3 - end`. A silent typed reply waits for your clicks. Buddy never turns on speech for paging.
+With plugin 0.1.1 or later, the status line says **Buddy: click for next page** when a single click turns the page. A reply can start at `1/3 - click for more` and finish at `3/3 - end`. A silent typed reply waits for your clicks. Buddy never turns on speech for paging.
 
 When Buddy is already reading the reply, it can turn a page as the first words on that page are spoken. This needs queued phone text-to-speech and an engine that reports useful playback positions. Hi Memo forces this queue on every build that handles the request. For plugin talk or enabled read-aloud on the GitHub release, choose **Settings → Voice → Voice output → Phone**. Direct speech on F-Droid or local builds, cloud voices and watch playback use manual pages. A watch refusal can still lead to queued phone speech.
 
 Click for more mid-read to take over for the rest of the answer. If speech stops, a card interrupts, the display falls behind, or Buddy says “link” or skips code, keep clicking to read the full text. On a single page or a manually reached last page, a click can immediately interrupt speech and start talking. After an automatic turn to the last page, wait about 1.5 seconds after it appears before clicking to talk. “Hey buddy” and Hi Memo still work with pages open.
 
-Each new answer or appended message gets 60 seconds from its first display, which can be during narration or when the run ends. Page turns restart the clock and a waiting card pauses it. Reconnecting with the same pairing returns the current unexpired page. A cached screen can briefly reappear on wake. Its stale clicks are ignored. A new pairing starts with fresh replies only.
+Each new answer or appended message gets 60 seconds from its first display, which can be during narration or when the run ends. Page turns restart the clock and a waiting card pauses it. On wake or reconnect, 0.1.2 asks Buddy for the current view before redrawing phone content. Buddy ignores stale clicks. A new pairing starts with fresh replies only.
 
 **Locked-phone check.** With the plugin open and paired, lock the phone and ask for harmless numbered lines in **Glasses** through Hi Memo and a talk click. Include wide characters and a Hi Memo answer over 4,000 characters. Compare the first and last lines, fit, speech timing across pages and the speech split, and visibility alongside notifications. Try silent typing, a click mid-read, stopping speech, a waiting card, wake and reconnect, and expiry. The `BuddyGlasses` reading summary reports the engine package, whether ranges arrived and the outcome without reply text. Actual fit, timing and visibility need checking on the glasses.
+
+On the glasses, check that the header and all four corners disappear at idle, including after a reply expires or a note times out after 10 seconds. Try one click from blank and reconnect before and after expiry. Report any remaining prompt, outline or stale text.
 
 ### Hi Memo on MemoMind glasses
 
