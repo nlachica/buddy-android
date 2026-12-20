@@ -12,8 +12,9 @@ const LABEL = {
   idle: ['Buddy', 'Click to talk'],
 };
 
-// [status line, body] of a state answer. A box is never empty (updateText refuses empty text).
+// Only the phone can declare idle. Listening and thinking also have empty text.
 export function screen({ state, text, v = '' }) {
+  if (state === 'idle') return [null, null];
   const [status, body] = LABEL[state] || LABEL.idle;
   // A v starting with 'p' is a page a click turns: the status line says so, which no reply's own words can.
   return [v.startsWith('p') ? 'Buddy: click for next page' : status, text || body];
@@ -26,6 +27,22 @@ export const sdkStore = (s) => ({
   remove: (k) => s.remove(k),
 });
 
+export async function sdkDraw(display, say, status, body) {
+  const idle = status === null;
+  const header = { id: 1, x: 10, y: 10, width: 580, height: 60, border: 0, radius: 0, text: status ?? ' ' };
+  const box = { id: 2, x: 10, y: 80, width: 580, height: 260, border: idle ? 0 : 1, radius: idle ? 0 : 8, text: body ?? ' ' };
+  // The SDK rejects empty strings. Replace private text first, without clearing other labels.
+  if (idle) say('');
+  for (const label of idle ? [box, header] : [header, box]) {
+    try { await display.updateText(label); } catch (e) {
+      if (!idle || e?.code !== 'INVALID_REQUEST') throw e;
+      console.warn('Buddy: blank label refused, using generic text');
+      await display.updateText({ ...label, text: LABEL.idle[label.id - 1] });
+    }
+  }
+  if (!idle) say(status + ': ' + body);
+}
+
 export function createBuddy({ base, fetch, draw, sleep, store, alive = () => true, onCode = () => {} }) {
   // drawnV is what the display holds: a state's v, '' for a message of our own, null when unknown (a failed write).
   let token = null, v = '', drawnV = null, cur = null, msg = null, tries = 0, wake = null, pairing = false;
@@ -34,7 +51,13 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
   // Both boxes, repeated up to twice (BUSY, RATE_LIMITED). True once both were written.
   const write = async (status, body) => {
     for (let i = 0; ; i++) {
-      try { await draw(status, body); return true; } catch { if (i === 2) return false; await sleep(1000); }
+      try { await draw(status, body); return true; } catch {
+        if (i === 2) {
+          if (status === null) console.warn('Buddy: idle display write failed');
+          return false;
+        }
+        await sleep(1000);
+      }
     }
   };
   const show = (status, body, ver = '') => {

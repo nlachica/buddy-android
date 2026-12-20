@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createBuddy, sdkStore, screen, TALK } from '../plugin/buddy.js';
+import { createBuddy, sdkDraw, sdkStore, screen, TALK } from '../plugin/buddy.js';
 
 const reply = (status, body) => ({ status, json: async () => body });
 
@@ -28,19 +28,19 @@ function rig({ answers = [], token = 'tok', drawFails = 0, onPost } = {}) {
 }
 const st = (v, state, text = '') => reply(200, { v, state, text });
 
-test('screen: a line and a body per state, never empty', () => {
+test('screen: only explicit idle clears both labels', () => {
   assert.deepEqual(screen({ state: 'listening', text: '' }), ['Listening', 'Speak now']);
   assert.deepEqual(screen({ state: 'thinking', text: '' }), ['Thinking', '...']);
   assert.deepEqual(screen({ state: 'waiting', text: 'Send the mail?' }), ['Approval needed', 'Send the mail?']);
   assert.deepEqual(screen({ state: 'reply', text: 'It is 3 pm.' }), ['Buddy', 'It is 3 pm.']);
-  assert.deepEqual(screen({ state: 'idle', text: '' }), ['Buddy', 'Click to talk']);
+  assert.deepEqual(screen({ state: 'idle', text: 'stray', v: 'p1' }), [null, null]);
   assert.deepEqual(screen({ state: 'nonsense', text: '' }), ['Buddy', 'Click to talk']);
 });
 
 test('draws only when v changes', async () => {
   const r = rig({ answers: [st('a', 'idle'), st('a', 'idle'), st('b', 'reply', 'Hi')] });
   await r.buddy.run();
-  assert.deepEqual(r.drawn, [['Buddy', 'Click to talk'], ['Buddy', 'Hi'], ['Buddy', 'Click to talk']]); // last: the end marker
+  assert.deepEqual(r.drawn, [[null, null], ['Buddy', 'Hi'], [null, null]]); // last: the end marker
 });
 
 test('redraw writes the shown screen again', async () => {
@@ -276,21 +276,40 @@ test('a late 401 on a click for a superseded token does not erase the new pairin
 
 // ---------------------------------------------------------------- pages: a click is about what the display holds
 
+const header = (text) => ({ id: 1, x: 10, y: 10, width: 580, height: 60, border: 0, radius: 0, text });
+const box = (text, border = 1) => ({ id: 2, x: 10, y: 80, width: 580, height: 260, border, radius: border ? 8 : 0, text });
+const blank = [box(' ', 0), header(' ')];
+const other = { id: 3, text: 'Other' };
+const poll = (v) => 'http://x/glasses/state?v=' + v + '&pages=1';
+
 // A Buddy whose state polls wait for answer(); draws can fail (fails) or be held open (hold() gives the release).
 async function live() {
-  const drawn = [], posts = [], urls = [];
-  const h = { drawn, posts, urls, fails: 0, held: null, onPost: () => ({ result: 'page' }) };
-  let next;
-  h.buddy = createBuddy({
-    base: 'http://x', sleep: async () => {},
-    store: { get: async () => 'tok', set: async () => {}, remove: async () => {} },
-    draw: async (s, b) => {
+  const drawn = [], posts = [], urls = [], calls = [], sleeps = [];
+  const labels = new Map([[1, header('Buddy')], [2, box('old secret')], [3, other]]);
+  const h = { drawn, posts, urls, calls, sleeps, labels, mirror: 'old secret', fails: 0, held: null, onPost: () => ({ result: 'page' }) };
+  const display = {
+    async updateText(label) {
+      calls.push(label);
       if (h.fails > 0) { h.fails--; throw new Error('BUSY'); }
       if (h.held) await h.held;
+      if (h.beforeWrite) await h.beforeWrite(label);
+      labels.set(label.id, label);
+    },
+  };
+  let next;
+  h.buddy = createBuddy({
+    base: 'http://x', sleep: async (ms) => { sleeps.push(ms); },
+    store: { get: async () => 'tok', set: async () => {}, remove: async () => {} },
+    draw: async (s, b) => {
+      await sdkDraw(display, (text) => { h.mirror = text; }, s, b);
       drawn.push([s, b]);
     },
     fetch: async (url, init = {}) => {
-      if (init.method === 'POST') { posts.push(JSON.parse(init.body)); return reply(200, h.onPost()); }
+      if (init.method === 'POST') {
+        h.auth = init.headers.Authorization;
+        posts.push(JSON.parse(init.body));
+        return reply(200, h.onPost());
+      }
       urls.push(url);
       return new Promise((r) => { next = r; });
     },
@@ -304,6 +323,120 @@ async function live() {
 }
 const page1 = () => st('p1', 'reply', '1/3 - click for more\none');
 const nexts = { middle: st('p2', 'reply', '2/3 - click for more\ntwo'), last: st('l', 'reply', '3/3 - end\nthree'), idle: st('i', 'idle') };
+
+function assertBlank(h) {
+  assert.deepEqual([...h.labels.values()], [header(' '), box(' ', 0), other]);
+  assert.equal(h.mirror, '');
+}
+
+test('paired startup clears just Buddy once, echoes idle and listens on a single click', async () => {
+  const h = await live();
+  await h.answer(nexts.idle);
+  assertBlank(h);
+  assert.deepEqual(h.urls, [poll(''), poll('i')]);
+  await h.answer(nexts.idle);
+  assert.deepEqual(h.calls, blank);
+  await h.buddy.press({ ...TALK, action: 'double' });
+  await h.buddy.press({ ...TALK, button: 'secondary' });
+  await press(h.buddy);
+  assert.equal(h.auth, 'Bearer tok');
+  assert.deepEqual(h.posts, [{ event: 'button', action: 'single', v: 'i' }]);
+  await h.answer(st('l', 'listening'));
+  assert.deepEqual(h.calls.slice(2), [header('Listening'), box('Speak now')]);
+  assert.equal(h.mirror, 'Listening: Speak now');
+  assert.equal(h.urls.at(-1), poll('l'));
+});
+
+test('reply and note expiry clear the body first and only acknowledge a complete clear', async () => {
+  const h = await live();
+  for (const [answer, v, status, text] of [
+    [page1(), 'p1', 'Buddy: click for next page', '1/3 - click for more\none'],
+    [st('n', 'note', 'Done'), 'n', 'Buddy', 'Done'],
+  ]) {
+    await h.answer(answer);
+    assert.deepEqual(h.calls.slice(-2), [header(status), box(text)]);
+    let release;
+    h.beforeWrite = ({ id }) => id === 1 && new Promise((r) => { release = r; });
+    await h.answer(nexts.idle);
+    assert.deepEqual(h.calls.slice(-2), blank);
+    assert.equal(h.mirror, '');
+    assert.deepEqual(h.labels.get(2), box(' ', 0));
+    assert.equal(h.urls.at(-1), poll(v));
+    assert.equal(await h.clickV(), v);
+    h.beforeWrite = null;
+    release();
+    await tick();
+    assertBlank(h);
+    assert.equal(await h.clickV(), 'i');
+    assert.equal(h.urls.at(-1), poll('i'));
+  }
+});
+
+test('incoming views restore the outline from idle and preserve phone privacy placeholders', async () => {
+  const h = await live();
+  for (const [state, text, status] of [
+    ['reply', 'Hi', 'Buddy'], ['waiting', 'Approve?', 'Approval needed'],
+    ['reply', 'The reply is on the phone', 'Buddy'], ['waiting', 'Waiting on the phone', 'Approval needed'],
+    ['thinking', '', 'Thinking'],
+  ]) {
+    await h.answer(nexts.idle);
+    await h.answer(st('a', state, text));
+    assert.deepEqual(h.calls.slice(-2), [header(status), box(text || '...')]);
+    assert.equal(h.mirror, status + ': ' + (text || '...'));
+    assert.equal(h.urls.at(-1), poll('a'));
+  }
+  assert.deepEqual(h.posts, []);
+});
+
+for (const id of [2, 1]) {
+  test(`idle failure on ID ${id} retries the pair twice, suppresses clicks and recovers`, async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const h = await live();
+    await h.answer(page1());
+    h.beforeWrite = (label) => { if (label.id === id) throw new Error('secret'); };
+    await h.answer(nexts.idle);
+    assert.deepEqual(h.calls.slice(2), Array(3).fill(id === 2 ? [blank[0]] : blank).flat());
+    assert.deepEqual(h.sleeps, [1000, 1000]);
+    assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [['Buddy: idle display write failed']]);
+    assert.equal(h.mirror, '');
+    assert.equal(await h.clickV(), null);
+    assert.deepEqual(h.urls, [poll(''), poll('p1'), poll('')]);
+    h.beforeWrite = null;
+    await h.answer(nexts.idle);
+    assertBlank(h);
+    assert.equal(await h.clickV(), 'i');
+  });
+
+  test(`only the rejected idle label ${id} gets generic borderless text`, async (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    const h = await live();
+    h.beforeWrite = (label) => {
+      if (label.id === id && label.text === ' ') throw { code: 'INVALID_REQUEST', message: 'secret' };
+    };
+    await h.answer(nexts.idle);
+    const fallback = id === 2 ? box('Click to talk', 0) : header('Buddy');
+    assert.deepEqual(h.calls, id === 2 ? [blank[0], fallback, blank[1]] : [...blank, fallback]);
+    assert.deepEqual(h.labels.get(id), fallback);
+    assert.equal(h.mirror, '');
+    assert.equal(await h.clickV(), 'i');
+    assert.deepEqual(warn.mock.calls.map((c) => c.arguments), [['Buddy: blank label refused, using generic text']]);
+    h.beforeWrite = null;
+    await h.answer(page1());
+    await h.answer(nexts.idle);
+    assertBlank(h);
+  });
+}
+
+test('a rejected generic fallback uses the same bounded retry path', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const h = await live();
+  h.beforeWrite = () => { throw { code: 'INVALID_REQUEST' }; };
+  await h.answer(nexts.idle);
+  assert.deepEqual(h.calls, Array(3).fill([blank[0], box('Click to talk', 0)]).flat());
+  assert.deepEqual(h.sleeps, [1000, 1000]);
+  assert.equal(await h.clickV(), null);
+  assert.equal(h.urls.at(-1), poll(''));
+});
 
 test('every state poll asks for pages', async () => {
   const h = await live();
