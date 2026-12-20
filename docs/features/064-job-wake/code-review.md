@@ -30,3 +30,15 @@ F3: fixed in c3c75fb4. A run's prompt is left out as a job note only when `sched
 Checks: all 732 shared JUnit tests pass (javac 17 on the F-Droid sources against the SDK jar, not Gradle). Not run:
 GitHub-flavor sources and `testGithub` (CI-only). The changed call lines in `ChatHub.send` and `Team.carried` are
 compile-checked only; the tests cover the helpers they call. `linux/` is untouched, so its tests were not rerun.
+
+## Round 2 - Code Reviewer (gpt-6.3-astra)
+
+F1 [minor] A BUSY retry can leave two job notes waiting - `Schedules.java:684-688,780-784,963-979` and `ChatHub.java:1034-1046`. This needs a helper to become busy after admission and another job to finish before the delayed exit callback. The first note is out of the list while claimed, so the second gets its own row. `finishClaim(..., true)` then puts the first back unconditionally. Both can run, even in reverse order, costing an extra turn without losing either note. -> When restoring a refused job claim, prepend it to a waiting job row if the defused combination fits. Keep both if merging would lose text. Test claim → second note → BUSY retry with two short notes.
+
+F2 [minor] The local-only route test can pass with the handler missing - `JobWakeTest.java:105-107`. Both indexes equal -1 if the call disappears, and checking the start of the remote branch allows the wake block inside it. The current implementation correctly returns at `McpServer.java:375` before handling a wake at lines 456-461. -> Assert that the remote branch's final return precedes the wake block and that the single `JobWake.handle` call occurs inside that block.
+
+Round 1 F1–F3 are resolved. I traced rule and job sends through Lite replay and member handoff, checked the joined-note limit and marker handling, and verified that the typed tag still counts as user text. The review uses the shared Linux trust boundary recorded in `decisions.md`. A shell in another chat or a shell-enabled rule can still read a live run's credential.
+
+At `e29a574d`, all 732 shared JUnit tests passed on the existing stubbed F-Droid build. The offline CLI suite and all 98 Java 17 limits and Auto checks passed. The helper log shows all nine agent stand-ins received the variable. GitHub-flavor CI, real agent shells, device delivery and the post-install workspace `pipe-job` change remain unverified here.
+
+VERDICT: APPROVE
