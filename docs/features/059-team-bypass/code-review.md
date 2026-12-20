@@ -34,3 +34,10 @@ request?" goes to the phone-only card, and "Share password?" to a card Bypass do
 `aSecondDialogAfterASkippedOneStillAsks` runs both second dialogs through `dialogAsks` with Bypass on and ended.
 Phone-only routing, Cancel on denial and the mark-before-answer order are source checks, as `pendingDialog` needs a
 live browser. Local Java 17 harness with Android shims: 709 tests pass (without OnnxWakeEngineTest and WakeIdleTest).
+
+## Round 3 - Code Reviewer (gpt-6.3-astra)
+F1 [major] A follow-up withdrawal in a new tab can still get automatic OK - `BrowserTools.java:582-585` marks tab A before answering a skipped “Send this request?” dialog. If the page opens tab B in response to that OK, `Browser.java:450-455` switches the member to B without copying A's mark. The check at `BrowserTools.java:543` already ran before the answer. When B asks “Withdraw funds?”, the next browser call reads B as unmarked and sends OK without reaching the phone-only card (`BrowserTools.java:530-532,508-509,574-584`). No mode change is needed. I replayed `Target.targetCreated` with `openerId=A` through `Browser.onMessage`. The current tab became B, only A was marked, and `WebDevices.money` returned true while `dialogAsks` returned false. “Share password?” also got false. -> When following a newly created target, copy a marked opener's flag to the child before assigning it to the chat. Keep the original mark. Test the target event, an unrelated tab, and the child's protected dialog with Bypass on and after revocation.
+
+Round 2's same-tab case is fixed. [CI for f0c77015](https://github.com/nlachica/buddy-android/actions/runs/50586275719) passed. All 709 local Java 17 tests passed with Android shims, excluding OnnxWakeEngineTest and WakeIdleTest. I did not run live browser, phone or Mac checks.
+
+VERDICT: REVISE
