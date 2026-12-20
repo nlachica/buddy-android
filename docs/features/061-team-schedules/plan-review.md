@@ -36,3 +36,9 @@ F1: accepted - Named the production decisions each JVM test exercises. Use synth
 F2: accepted - Drain queued text through the ordinary leftover turn first. It takes the digest once. The usual delayed carry check skips a running leader and checks again at turn end. Removed the carry-first branch and carry-time notes gate.
 
 F3: accepted - Dropped the synchronous dispatch reservation and Run now listener change. Keep the existing pump guard, posted carry and service registration.
+
+## Round 3 - Plan Reviewer (claude-opus-5-5)
+The plan resolves Round 2's F1-F3. Each step names the production decision its JVM test drives: `Schedules.admit`/`due`, `Team.carryState`, `ChatHub.teamPrompt`/`commitDigest`/`pendingTeamMessage`, `Tools.blocksTeamTool`, `ChatHub.finishSchedule`, `Team.carryOutcome`/`carryReply`, the claim/cancel/finish index, `Team.tryPhone`/`tryApp`, and `Glasses.answer`/`heard`. Callback order, wake/unlock posts and the watch relay are checked as source-order and review items in verify.md, separate from executed assertions. Queued user text drains through the existing leftover turn before the delayed carry check. The reservation and Run now changes are dropped.
+Spot-checked against the code: `Schedules.atWork`/`due` (Schedules.java:509,533,548), `Team.carryOnSoon`/`carryOn`/`moreToCome` (Team.java:710-785), `takeApp`/`releaseApp`/`releaseApps` (Team.java:1225-1262), `runEnded`'s `teamGoesOn` and carry flags (ChatHub.java:2916-2955), `liveInput`/`takesNotes`/`endNotes`/`placeLeftover` (ChatHub.java:2564-2667), `Guard.forget`/`takeApproval` (Guard.java:433-463), `Helper.live` (Helper.java:134), and `cancelLater`/`busy` (Schedules.java:378,605). The claims hold. Members' answers reach a leader only through `await` or the digest, so gating the three team tools and the prompt covers the routing.
+This final round adds no blocker or major findings.
+VERDICT: APPROVE
