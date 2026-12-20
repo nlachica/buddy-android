@@ -62,7 +62,10 @@ public class GlassesTest {
         Glasses.Look look = new Glasses.Look();
         final FakeTalk talk = new FakeTalk();
         final List<String> asked = new ArrayList<>();
-        Runnable whileAsking;
+        Runnable whileAsking, beforeMain;
+        long time;
+
+        @Override public long now() { return time == 0 ? System.currentTimeMillis() : time; }
 
         @Override
         public boolean on() {
@@ -95,6 +98,7 @@ public class GlassesTest {
         public <T> T onMain(Callable<T> block) {
             if (!mainAnswers) return null;
             try {
+                if (beforeMain != null) beforeMain.run();
                 return block.call();
             } catch (Exception e) {
                 return null;
@@ -133,6 +137,10 @@ public class GlassesTest {
     }
 
     private static final String TALK = "{\"event\":\"button\",\"action\":\"single\",\"v\":\"x\"}";
+
+    private static String issuedTalk(FakePhone ph, String token) throws Exception {
+        return new JSONObject(TALK).put("v", state(ph, token, "v=&pages=1").getString("v")).toString();
+    }
 
     // ---------------------------------------------------------------- what is shown
 
@@ -415,6 +423,22 @@ public class GlassesTest {
     }
 
     @Test
+    public void timeoutChecksAgainEvenWithoutAChangeSignal() throws Exception {
+        FakePhone ph = new FakePhone();
+        String token = pairUp(ph);
+        answered(ph, "private");
+        String v = state(ph, token, "v=&pages=1").getString("v");
+        Glasses.pollMs = 50;
+        int[] calls = {0};
+        ph.beforeMain = () -> {
+            if (++calls[0] == 2) ph.look.listening = true;
+        };
+        JSONObject after = state(ph, token, "v=" + v + "&pages=1");
+        assertEquals("listening", after.getString("state"));
+        assertEquals("", after.getString("text"));
+    }
+
+    @Test
     public void aMainThreadThatNeverAnswersIs503NotAnIdleScreen() throws Exception {
         FakePhone ph = new FakePhone();
         String token = pairUp(ph);
@@ -429,7 +453,8 @@ public class GlassesTest {
     public void theTalkClickStartsOneListeningAndItsWordsAreSentOnce() throws Exception {
         FakePhone ph = new FakePhone();
         String token = pairUp(ph);
-        assertEquals("{\"result\":\"listening\"}", click(ph, token, TALK));
+        String talk = issuedTalk(ph, token);
+        assertEquals("{\"result\":\"listening\"}", click(ph, token, talk));
         assertEquals(1, ph.talk.started);
         ph.talk.listener.onFinal("what time is it");
         assertEquals(java.util.Arrays.asList("what time is it"), ph.talk.sent);
@@ -440,8 +465,9 @@ public class GlassesTest {
     public void whenBusyNothingStartsOrStops() throws Exception {
         FakePhone ph = new FakePhone();
         String token = pairUp(ph);
+        String talk = issuedTalk(ph, token);
         ph.talk.busy = true;
-        assertEquals("{\"result\":\"busy\"}", click(ph, token, TALK));
+        assertEquals("{\"result\":\"busy\"}", click(ph, token, talk));
         assertEquals(0, ph.talk.started);
     }
 
@@ -449,36 +475,38 @@ public class GlassesTest {
     public void aStartErrorIsFailedWithItsReason() throws Exception {
         FakePhone ph = new FakePhone();
         String token = pairUp(ph);
+        String talk = issuedTalk(ph, token);
         ph.talk.listenError = "Buddy needs the microphone.";
-        JSONObject o = new JSONObject(click(ph, token, TALK));
+        JSONObject o = new JSONObject(click(ph, token, talk));
         assertEquals("failed", o.getString("result"));
         assertEquals("Buddy needs the microphone.", o.getString("reason"));
         ph.talk.listenError = null;
         ph.talk.endAtOnce = true; // listening ended before listen returned
-        assertEquals("failed", new JSONObject(click(ph, token, TALK)).getString("result"));
+        assertEquals("failed", new JSONObject(click(ph, token, talk)).getString("result"));
         ph.talk.endAtOnce = false;
         ph.mainAnswers = false; // the main thread never ran it
-        assertEquals("failed", new JSONObject(click(ph, token, TALK)).getString("result"));
+        assertEquals("failed", new JSONObject(click(ph, token, talk)).getString("result"));
     }
 
     @Test
     public void nothingHeardAnErrorOrACutOffSendNothing() throws Exception {
         FakePhone ph = new FakePhone();
         String token = pairUp(ph);
-        click(ph, token, TALK);
+        String talk = issuedTalk(ph, token);
+        click(ph, token, talk);
         ph.talk.listener.onNothing(null);
         assertTrue(ph.talk.sent.isEmpty());
         assertEquals("I didn't catch that", Glasses.note);
 
         Glasses.note = null;
-        click(ph, token, TALK);
+        click(ph, token, talk);
         ph.talk.listener.onEnd("The recognizer stopped");
         assertTrue(ph.talk.sent.isEmpty());
         assertEquals("The recognizer stopped", Glasses.note);
 
         Glasses.note = null;
         ph.talk.cutOff = true;
-        click(ph, token, TALK);
+        click(ph, token, talk);
         ph.talk.listener.onFinal("half a sentence");
         assertTrue(ph.talk.sent.isEmpty());
         assertEquals(java.util.Arrays.asList("half a sentence"), ph.talk.drafts);
@@ -489,8 +517,9 @@ public class GlassesTest {
     public void aSendErrorShowsAsANote() throws Exception {
         FakePhone ph = new FakePhone();
         String token = pairUp(ph);
+        String talk = issuedTalk(ph, token);
         ph.talk.sendError = "No agent is signed in";
-        click(ph, token, TALK);
+        click(ph, token, talk);
         ph.talk.listener.onFinal("hello");
         assertEquals("No agent is signed in", Glasses.note);
     }
@@ -604,7 +633,7 @@ public class GlassesTest {
 
     /** The phone shows a fresh answer of the Glasses chat. */
     private static void answered(FakePhone ph, String text) {
-        long now = System.currentTimeMillis();
+        long now = ph.now();
         ph.look = reply(text, now);
         ph.look.key = new Sessions.Msg(Bubble.Kind.BUDDY, text);
         Glasses.shown = new Glasses.Shown(ph.look.key, now, false);
@@ -678,9 +707,63 @@ public class GlassesTest {
         assertEquals("ignored", clickOn(ph, token, v1));
         assertEquals(0, ph.talk.started);
         assertEquals(0, Glasses.shown.page);
-        assertEquals("listening", clickOn(ph, token, "0123456789abcdef")); // an idle or thinking screen's click
-        assertEquals(1, ph.talk.started);
+        assertEquals("ignored", clickOn(ph, token, "0123456789abcdef"));
+        assertEquals(0, ph.talk.started);
         assertEquals(0, Glasses.shown.page);
+    }
+
+    @Test
+    public void onlyAnExplicitEmptyClickCanRetryTheSameFailedStart() throws Exception {
+        FakePhone ph = new FakePhone();
+        String token = pairUp(ph);
+        String idle = state(ph, token, "v=&pages=1").getString("v");
+        assertEquals("ignored", clickOn(ph, token, ""));
+        ph.talk.listenError = "failed";
+        assertEquals("failed", clickOn(ph, token, idle));
+        for (String suffix : new String[]{"", ",\"v\":null", ",\"v\":42"})
+            assertEquals("{\"result\":\"ignored\"}", click(ph, token, "{\"event\":\"button\",\"action\":\"single\"" + suffix + "}"));
+        assertEquals("failed", clickOn(ph, token, ""));
+        ph.talk.listenError = null;
+        assertEquals("listening", clickOn(ph, token, ""));
+        assertEquals("ignored", clickOn(ph, token, ""));
+        ph.talk.listenError = "failed";
+        assertEquals("failed", clickOn(ph, token, idle));
+        state(ph, token, "v=&pages=1");
+        assertEquals("ignored", clickOn(ph, token, ""));
+        assertEquals("failed", clickOn(ph, token, idle));
+        answered(ph, lines(12));
+        ph.talk.listenError = null;
+        assertEquals("ignored", clickOn(ph, token, ""));
+        assertEquals(0, Glasses.shown.page);
+        assertEquals(1, ph.talk.started);
+    }
+
+    @Test
+    public void aFreshLookRejectsStaleVersionsEvenWhenWordsRepeat() throws Exception {
+        FakePhone ph = new FakePhone();
+        String token = pairUp(ph);
+        String idle = state(ph, token, "v=&pages=1").getString("v");
+        answered(ph, "same");
+        String end = state(ph, token, "v=&pages=1").getString("v");
+        ph.beforeMain = () -> answered(ph, "same");
+        assertEquals("ignored", clickOn(ph, token, end));
+        ph.beforeMain = null;
+        ph.look.replyAt -= Glasses.REPLY_MS;
+        assertEquals("ignored", clickOn(ph, token, idle));
+        answered(ph, lines(12));
+        String first = state(ph, token, "v=&pages=1").getString("v");
+        ph.beforeMain = () -> ph.look.card = "covered";
+        assertEquals("ignored", clickOn(ph, token, first));
+        ph.beforeMain = null;
+        answered(ph, lines(12));
+        assertEquals("ignored", clickOn(ph, token, first));
+        assertEquals(0, Glasses.shown.page);
+        token = pairUp(ph);
+        assertNull(Glasses.shown);
+        ph.look = new Glasses.Look();
+        assertNotEquals(idle, state(ph, token, "v=&pages=1").getString("v"));
+        assertEquals("ignored", clickOn(ph, token, idle));
+        assertEquals(0, ph.talk.started);
     }
 
     // ---------------------------------------------------------------- 051: the Glasses chat, the whole turn, the clock

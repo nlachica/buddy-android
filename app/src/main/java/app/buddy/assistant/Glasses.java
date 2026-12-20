@@ -85,8 +85,10 @@ final class Glasses {
     interface Phone {
         boolean on();
 
-        /** What is shown now, or null when the main thread didn't answer. */
+        /** What is shown now. Called on main. */
         Look look();
+
+        default long now() { return System.currentTimeMillis(); }
 
         Talk talk();
 
@@ -101,9 +103,13 @@ final class Glasses {
 
     private static final Object lock = new Object();
     private static long ticks;
-    /** Raised by forget(): a pairing or a poll that began before it is over. */
+    /** Raised by forget() or re-pair: a pairing or a poll that began before it is over. */
     private static volatile int generation;
     private static volatile String token;
+    private static volatile boolean connected, paged;
+    private static long serial;
+    private static String sent, echo, retry;
+
     private static final java.util.concurrent.atomic.AtomicBoolean pairing = new java.util.concurrent.atomic.AtomicBoolean();
     /** The text of the last pairing card: Bubble.speakCard leaves it alone (it would open the microphone for a stranger). */
     static volatile String cardText;
@@ -128,6 +134,7 @@ final class Glasses {
         String plain;
 
         Shown(Sessions.Msg key, long at, boolean pending) {
+            serial++;
             this.key = key;
             this.at = at;
             this.pending = pending;
@@ -161,11 +168,19 @@ final class Glasses {
     /** The token is gone and every waiting poll ends: switching off, a new pairing, McpServer binding or stopping. */
     static void forget() {
         synchronized (lock) {
-            token = null;
-            generation++;
-            ticks++;
-            lock.notifyAll();
+            reset(null);
         }
+    }
+
+    /** Under lock. A new pairing sees only messages heard after its first poll. */
+    private static void reset(String next) {
+        generation++;
+        connected = paged = false;
+        shown = null;
+        note = sent = echo = retry = null;
+        token = next;
+        ticks++;
+        lock.notifyAll();
     }
 
     static boolean isPairCard(String text) {
@@ -274,7 +289,7 @@ final class Glasses {
             this.text = text;
             this.expiresIn = expiresIn;
             this.more = more;
-            this.v = (more ? "p" : "") + hash(state + "\n" + text);
+            this.v = (more ? "p" : "") + hash(generation + "/" + serial + "/" + state + "\n" + text);
         }
     }
 
@@ -429,25 +444,32 @@ final class Glasses {
         changed();
     }
 
-    /**
-     * 051: what a talk click means, by the v it was made on. "page": that page says "click for more" and is still up.
-     * "ignored": such a page that no longer is (turned already, expired, replaced): never opens the microphone.
-     * "talk": anything else.
-     */
     static String turn(View w, String v) {
-        if (w.more && w.v.equals(v)) return "page";
-        return v.startsWith("p") ? "ignored" : "talk";
+        if (!w.v.equals(v)) return "ignored";
+        return w.more ? "page" : "talk";
     }
 
-    /** The click on a shown {@link Look}: the next page, nothing, or a turn. {result, reason, page}. Main thread. */
-    private static String[] press(Look l, String v, Talk t) {
-        long now = System.currentTimeMillis();
-        View w = view(l, true, now);
+    private static void observe(View w) {
+        if (!w.v.equals(sent)) sent = echo = null;
+        if (!w.v.equals(retry)) retry = null;
+    }
+
+    /** Use the fresh view in this pairing's poll mode, in the same main-thread call as the action. */
+    private static String[] press(Look l, String v, Talk t, long now) {
+        View w = view(l, paged, now);
+        observe(w);
+        if (v.isEmpty() && w.v.equals(retry)) v = retry;
         String what = turn(w, v);
-        if ("talk".equals(what)) return tap(t);
+        if ("talk".equals(what)) {
+            retry = null;
+            String[] result = tap(t);
+            if (paged && "failed".equals(result[0]) && ("idle".equals(w.state) || "note".equals(w.state)
+                    || "reply".equals(w.state))) retry = w.v;
+            return result;
+        }
         Shown s = shown;
         if (!"page".equals(what) || s == null || s.key != l.key) return new String[]{"ignored", null};
-        s.page = l.page + 1; // from the look, so the same click twice turns one page
+        s.page = l.page + 1;
         s.turnedAt = now;
         changed();
         return new String[]{"page", null, " " + (s.page + 1) + "/" + w.pages};
@@ -536,9 +558,7 @@ final class Glasses {
             for (byte x : b) t.append(String.format("%02x", x));
             synchronized (lock) { // atomic with forget(); the old token stays until here, and its polls wake on the change
                 if (!yes || g != generation || !ph.on()) return error(403, origin, "denied");
-                token = t.toString();
-                ticks++;
-                lock.notifyAll();
+                reset(t.toString());
             }
             return json(200, origin, new JSONObject().put("token", t.toString()));
         } finally {
@@ -551,7 +571,7 @@ final class Glasses {
         final int g = generation;
         final long by = System.currentTimeMillis() + pollMs;
         long last = 0;
-        View w = null;
+        View w;
         while (true) {
             if (g != generation || !ph.on() || !tokenOk(auth)) return !ph.on() ? error(403, origin, "off") : error(401, origin, "token");
             long now = System.currentTimeMillis();
@@ -560,19 +580,31 @@ final class Glasses {
                 seen = ticks;
             }
             if (now - last < LOOK_GAP_MS) Thread.sleep(LOOK_GAP_MS - (now - last));
+            final boolean first = last == 0;
             last = System.currentTimeMillis();
-            Look l = ph.look();
-            if (l != null) {
-                w = view(l, pages, last);
-                if (!w.v.equals(v)) break;
-            }
+            w = ph.onMain(() -> {
+                if (g != generation || !ph.on() || !tokenOk(auth)) return null;
+                if (first) synchronized (lock) {
+                    if (g != generation) return null;
+                    connected = true;
+                    if (pages != paged || v == null || v.isEmpty()) sent = echo = retry = null;
+                    paged = pages;
+                }
+                Look l = ph.look();
+                if (l == null || g != generation) return null;
+                View current = view(l, pages, ph.now());
+                observe(current);
+                if (first && pages && current.v.equals(sent) && current.v.equals(v)) echo = v;
+                if (pages && !current.v.equals(v)) sent = current.v;
+                return current;
+            });
+            if (w == null || !w.v.equals(v)) break;
             long ms = by - last;
-            if (w != null && w.expiresIn >= 0) ms = Math.min(ms, w.expiresIn + 5);
+            if (w.expiresIn >= 0) ms = Math.min(ms, w.expiresIn + 5);
             if (ms <= 0) break;
             synchronized (lock) {
                 if (ticks == seen) lock.wait(ms);
             }
-            if (System.currentTimeMillis() >= by) break;
         }
         if (g != generation || !tokenOk(auth)) return error(401, origin, "token"); // revoked while it waited: no text
         if (!ph.on()) return error(403, origin, "off");
@@ -589,12 +621,14 @@ final class Glasses {
         String result = "ignored", reason = null;
         if (TALK_EVENT.equals(in.optString("event")) && TALK_ACTION.equals(in.optString("action"))) {
             final int g = generation;
-            final Talk talk = ph.talk();
-            final String v = in.optString("v");
-            final Look l = ph.look();
-            // one block on the main thread: the switch and token once more, then the page turn or the busy check and start
-            String[] r = l == null ? null
-                    : ph.onMain(() -> g != generation || !ph.on() || !tokenOk(auth) ? new String[]{"ignored", null} : press(l, v, talk));
+            if (!(in.opt("v") instanceof String)) return json(200, origin, new JSONObject().put("result", result));
+            final String v = in.getString("v");
+            String[] r = ph.onMain(() -> {
+                if (g != generation || !connected || !ph.on() || !tokenOk(auth)) return new String[]{"ignored", null};
+                Look l = ph.look();
+                if (l == null || g != generation || !ph.on() || !tokenOk(auth)) return new String[]{"ignored", null};
+                return press(l, v, ph.talk(), ph.now());
+            });
             if (r == null) r = new String[]{"failed", "Buddy didn't answer"};
             result = r[0];
             reason = r[1];
@@ -622,37 +656,37 @@ final class Glasses {
 
         @Override
         public Look look() {
-            return WebDevices.onMain(() -> {
-                if (!following) { // the chats' changes wake the polls (once; here, on the main thread)
-                    following = true;
-                    ChatHub.get(c).addListener(new ChatHub.Listener() {
-                        @Override
-                        public void onChatsChanged() {
-                            settle(); // a turn ended, or a card opened or closed
-                            changed();
-                        }
-
-                        @Override
-                        public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
+            if (!following) { // the chats' changes wake the polls (once; here, on the main thread)
+                following = true;
+                ChatHub.get(c).addListener(new ChatHub.Listener() {
+                    @Override
+                    public void onChatsChanged() {
+                        settle(); // a turn ended, or a card opened or closed
+                        changed();
+                    }
+                    @Override
+                    public void onMessage(Sessions.Session ses, Sessions.Msg msg) {
+                        synchronized (lock) {
+                            if (!connected || !paired()) return;
                             shown = heard(shown, Prefs.glassesChat(c), ses, msg, System.currentTimeMillis());
-                            changed();
                         }
-                    });
-                }
-                Look l = new Look();
-                l.listening = Voice.listening();
-                BuddyService svc = BuddyService.get();
-                Bubble b = svc == null ? null : svc.bubble();
-                if (b != null) {
-                    l.card = b.pendingConfirmText();
-                    l.cardHidden = l.card != null && WebDevices.hidden(b);
-                }
-                settle(); // for a change that reached no listener
-                fill(l, glassesSession(), shown, Ui::linkText, System.currentTimeMillis());
-                l.note = note;
-                l.noteAt = noteAt;
-                return l;
-            });
+                        changed();
+                    }
+                });
+            }
+            Look l = new Look();
+            l.listening = Voice.listening();
+            BuddyService svc = BuddyService.get();
+            Bubble b = svc == null ? null : svc.bubble();
+            if (b != null) {
+                l.card = b.pendingConfirmText();
+                l.cardHidden = l.card != null && WebDevices.hidden(b);
+            }
+            settle(); // for a change that reached no listener
+            fill(l, glassesSession(), shown, Ui::linkText, System.currentTimeMillis());
+            l.note = note;
+            l.noteAt = noteAt;
+            return l;
         }
 
         private Sessions.Session glassesSession() {
