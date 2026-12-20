@@ -136,4 +136,88 @@ public class TeamScheduleTest {
             assertFalse(leader.carryScheduled || leader.carryQuiet || leader.carryQuietSaid);
         }
     }
+
+    @Test public void runStartedAloneLeavesThePreviousApprovalUsable() {
+        try {
+            McpServer.CALLER_KEY.set(leader.id);
+            Guard.approved("Turn it on");
+            Tools.runStarted(leader.id);
+            assertTrue(Guard.takeApproval());
+        } finally {
+            Guard.forget(leader.id);
+            McpServer.CALLER_KEY.remove();
+        }
+    }
+
+    @Test public void isolatedBoundariesForgetOnlyTheLeadersApproval() {
+        try {
+            for (boolean isolated : new boolean[]{true, false}) {
+                McpServer.CALLER_KEY.set(leader.id);
+                Guard.approved("Turn it on");
+                ChatHub.isolate(leader, isolated);
+                assertFalse(Guard.takeApproval());
+                assertNull(Guard.approvedPlan());
+            }
+            McpServer.CALLER_KEY.set(worker.id);
+            Guard.approved("Turn it on");
+            ChatHub.isolate(leader, true);
+            ChatHub.isolate(leader, false);
+            assertTrue(Guard.takeApproval());
+        } finally {
+            Guard.forget(worker.id);
+            McpServer.CALLER_KEY.remove();
+        }
+    }
+
+    @Test public void phoneCallsExcludeOnlyTheOtherSideOfThisTeam() throws Exception {
+        for (String name : new String[]{"type_text", "do_steps", "phone_shell", "clipboard_read", "clipboard_write"})
+            assertTrue(Tools.phoneCall(name, null));
+        assertTrue(Tools.phoneCall("routine", new org.json.JSONObject().put("action", "run")));
+        assertFalse(Tools.phoneCall("routine", new org.json.JSONObject().put("action", "list")));
+        assertFalse(Tools.phoneCall("browser_read", null));
+        Team t = leader.team;
+        for (boolean leaderFirst : new boolean[]{false, true}) {
+            assertTrue(t.tryPhone(leaderFirst));
+            assertTrue(t.tryPhone(leaderFirst));
+            assertTrue(t.phoneBusy());
+            assertFalse(t.tryPhone(!leaderFirst));
+            assertTrue(new Team().tryPhone(!leaderFirst));
+            t.releasePhone(leaderFirst);
+            assertFalse(t.tryPhone(!leaderFirst));
+            t.releasePhone(leaderFirst);
+            assertFalse(t.phoneBusy());
+            assertTrue(t.tryPhone(!leaderFirst));
+            t.releasePhone(!leaderFirst);
+        }
+        try {
+            TakeOver.BUSY.add(worker.id);
+            assertTrue(Team.manual(all, leader));
+        } finally {
+            TakeOver.BUSY.remove(worker.id);
+        }
+        assertFalse(Team.manual(all, leader));
+    }
+
+    @Test public void appOwnershipLastsBetweenCallsInEitherOrder() {
+        Sessions.Session other = new Sessions.Session("other", "claude");
+        leader.isolated = true;
+        try {
+            for (String mode : new String[]{Team.TURN, Team.DIFF}) {
+                leader.team.apps = mode;
+                assertEquals(Team.App.TAKEN, Team.tryApp(leader, worker, "app"));
+                assertEquals(Team.App.REFUSE, Team.tryApp(leader, leader, "app"));
+                assertEquals(mode.equals(Team.TURN) ? Team.App.WAIT : Team.App.TAKEN, Team.tryApp(leader, other, "app"));
+                Team.releaseApps(worker.id);
+                if (mode.equals(Team.DIFF)) assertEquals(Team.App.REFUSE, Team.tryApp(leader, leader, "app"));
+                Team.releaseApps(other.id);
+                assertEquals(Team.App.TAKEN, Team.tryApp(leader, leader, "app"));
+                assertEquals(Team.App.REFUSE, Team.tryApp(leader, worker, "app"));
+                assertEquals(Team.App.TAKEN, Team.tryApp(leader, worker, "different"));
+                Team.releaseApp(leader.id, "app"); // failed launch
+                assertEquals(Team.App.TAKEN, Team.tryApp(leader, worker, "app"));
+            }
+        } finally {
+            for (Sessions.Session s : Arrays.asList(leader, worker, other)) Team.releaseApps(s.id);
+        }
+    }
 }

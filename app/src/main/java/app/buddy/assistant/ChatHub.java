@@ -328,7 +328,7 @@ final class ChatHub {
         }
         viewing.remove(s);
         Team.releaseApps(s.id);
-        s.isolated = false;
+        isolate(s, false);
         s.previousOutcome = s.previousReply = null;
         // (a team member's own folder is the user's work: it stays; one that only looked things up has a helper's)
         if (!s.parent.isEmpty() && s.dev && (s.member.isEmpty() || !s.works)) { // a helper's own folder goes with it
@@ -508,10 +508,15 @@ final class ChatHub {
      */
     String sendScheduled(Sessions.Session ses, String text, String prompt, boolean isolated, java.util.function.IntConsumer exited) {
         if (ses.running) return app.getString(R.string.schedule_skip_running);
-        ses.isolated = isolated;
+        isolate(ses, isolated);
         String err = send(ses, text, null, prompt, true, false, exited);
-        if (err != null) ses.isolated = false;
+        if (err != null) isolate(ses, false);
         return err;
+    }
+
+    static void isolate(Sessions.Session ses, boolean isolated) {
+        if (ses.isolated != isolated) Guard.forget(ses.id);
+        ses.isolated = isolated;
     }
 
     /** A helper's one run (see Helpers): the chat shows its task, the agent gets it with the helper's rules. */
@@ -2983,7 +2988,7 @@ final class ChatHub {
         boolean timedOut = ses.scheduledRun && Schedules.finished(app, ses);
         if (!timedOut && (ses.awake || ses.scheduledRun || away) && !quiet && ses.parent.isEmpty() && !teamGoesOn
                 && !handed && (!ses.watch || ses.isolated)) KeepAwake.notifyEnded(app, ses);
-        ses.isolated = false;
+        isolate(ses, false);
         ses.scheduledRun = false;
         ses.spokenRun = false;
         ses.quietRun = false;

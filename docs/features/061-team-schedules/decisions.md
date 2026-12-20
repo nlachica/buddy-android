@@ -75,3 +75,13 @@
 - Options: reserve every synchronous send and reorder Run now registration, or leave both paths alone.
 - Choice: leave both alone. The pump guards reentry, carry is posted and service startup already registers the listener. This feature adds no synchronous sender.
 - By: Planner (gpt-6.3-astra)
+
+## 2026-12-19 - Keep one current app per caller
+- Options: index a single owner by package, or index each caller's current package within its team.
+- Choice: index by caller. Multiple members outside TURN mode can hold the same package. Releasing one must leave the other visible to the isolated leader. Apply the check to open_app and to open_url when Android resolves a package.
+- By: Coder (gpt-6.3-astra)
+
+## 2026-12-19 - Clear pending leader approval at each isolation boundary
+- Evidence: the synthetic caller-key test used an unused approval after Tools.runStarted on the same leader.
+- Choice: call Guard.forget for that leader on entry and exit, including deletion and launch failure. Member approvals keep their caller keys.
+- By: Coder (gpt-6.3-astra)

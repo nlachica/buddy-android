@@ -506,6 +506,12 @@ public final class Schedules extends BroadcastReceiver {
         return null;
     }
 
+    static void phoneReleased() {
+        main.post(() -> {
+            if (!waiting.isEmpty()) main.post(lookLater);
+        });
+    }
+
     private static final Runnable look = Schedules::pump;
     private static final Runnable lookLater = () -> main.post(look);
 

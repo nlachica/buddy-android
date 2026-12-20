@@ -370,7 +370,7 @@ final class Team {
 
     private static List<Sessions.Session> members(List<Sessions.Session> chats, String parent) {
         List<Sessions.Session> l = new ArrayList<>();
-        for (Sessions.Session s : new ArrayList<>(chats)) if (parent.equals(s.parent) && !s.member.isEmpty()) l.add(s);
+        for (Sessions.Session s : new ArrayList<>(chats)) if (s != null && parent.equals(s.parent) && !s.member.isEmpty()) l.add(s);
         return l;
     }
 
@@ -1243,35 +1243,71 @@ final class Team {
 
     // ------------------------------------------------------------------ one app at a time
 
-    /** Which member's chat has an app (apps: one at a time), by parent chat and package. */
-    private static final java.util.Map<String, String> held = new java.util.concurrent.ConcurrentHashMap<>();
+    private int memberCalls, leaderCalls;
 
-    /**
-     * A member is about to open an app (its tool thread). In a team whose members take turns in an app, this waits
-     * while another member has it, up to 4 minutes. Null when the app is this member's now, else what to tell it.
-     */
+    synchronized boolean phoneBusy() {
+        return memberCalls > 0 || leaderCalls > 0;
+    }
+
+    synchronized boolean tryPhone(boolean leader) {
+        if (leader ? memberCalls > 0 : leaderCalls > 0) return false;
+        if (leader) leaderCalls++;
+        else memberCalls++;
+        return true;
+    }
+
+    synchronized void releasePhone(boolean leader) {
+        if (leader) leaderCalls--;
+        else memberCalls--;
+    }
+
+    static Sessions.Session phoneParent(ChatHub hub, Sessions.Session caller) {
+        if (caller == null) return null;
+        if (caller.isolated) return caller;
+        return caller.member.isEmpty() ? null : hub.sessions.find(caller.parent);
+    }
+
+    static boolean manual(List<Sessions.Session> chats, Sessions.Session parent) {
+        if (TakeOver.active(parent.id) || TakeOver.BUSY.contains(parent.id)) return true;
+        for (Sessions.Session h : members(chats, parent.id))
+            if (TakeOver.active(h.id) || TakeOver.BUSY.contains(h.id)) return true;
+        return false;
+    }
+
+    static final String BUSY = "BUSY: another task or the user has the phone. Nothing was done. Try again later.";
+
+    // One current package per caller. Even members that don't take turns must exclude an isolated leader.
+    private static final java.util.Map<String, String> held = new java.util.HashMap<>();
+
+    enum App { TAKEN, WAIT, REFUSE }
+
+    static synchronized App tryApp(Sessions.Session parent, Sessions.Session caller, String pkg) {
+        String key = parent.id + "|" + pkg;
+        Team team = parent.team;
+        if (team == null) return App.REFUSE;
+        for (java.util.Map.Entry<String, String> e : held.entrySet()) {
+            if (!key.equals(e.getValue()) || caller.id.equals(e.getKey())) continue;
+            if (caller == parent || parent.id.equals(e.getKey())) return App.REFUSE;
+            if (TURN.equals(team.apps)) return App.WAIT;
+        }
+        held.put(caller.id, key);
+        return App.TAKEN;
+    }
+
+    /** Only fellow TURN members wait. Across tasks, refuse before launching so the owner can proceed. */
     static String takeApp(Context c, String chat, String pkg) throws InterruptedException {
         ChatHub hub = ChatHub.get(c);
-        Sessions.Session h = chat == null ? null : hub.sessions.find(chat);
-        if (h == null || h.member.isEmpty() || pkg == null) return null;
-        Sessions.Session parent = hub.sessions.find(h.parent);
-        if (parent == null || parent.team == null || !TURN.equals(parent.team.apps)) return null;
-        String key = parent.id + "|" + pkg;
+        Sessions.Session h = hub.sessions.find(chat);
+        Sessions.Session parent = phoneParent(hub, h);
+        if (parent == null || pkg == null) return null;
         long end = SystemClock.elapsedRealtime() + 4 * 60_000;
         while (true) {
-            String by = held.putIfAbsent(key, h.id);
-            if (by == null || by.equals(h.id)) {
-                // (one app at a time for a member too: the one it had before is free for the others now it has this one)
-                held.entrySet().removeIf(e -> e.getValue().equals(h.id) && !e.getKey().equals(key));
-                return null;
-            }
-            Sessions.Session other = hub.sessions.find(by);
-            if (other == null || !other.running) { // it is done there: the app is free
-                held.remove(key, by);
-                continue;
-            }
-            if (!h.running || SystemClock.elapsedRealtime() > end) {
-                return other.title + " still uses this app, and an app can only be open in one place. Do another part "
+            if (!h.running || "stopped".equals(h.outcome)) return "STOPPED: the run ended.";
+            App result = tryApp(parent, h, pkg);
+            if (result == App.TAKEN) return null;
+            if (result == App.REFUSE) return BUSY;
+            if (SystemClock.elapsedRealtime() > end) {
+                return "Another member still uses this app, and an app can only be open in one place. Do another part "
                         + "of your work first, or say in your answer that you are waiting for it.";
             }
             Thread.sleep(1000);
@@ -1279,13 +1315,14 @@ final class Team {
     }
 
     /** A member couldn't open the app it took (its launch failed): free for the others again. */
-    static void releaseApp(String chat, String pkg) {
+    static synchronized void releaseApp(String chat, String pkg) {
         if (chat == null || pkg == null) return;
-        held.entrySet().removeIf(e -> e.getValue().equals(chat) && e.getKey().endsWith("|" + pkg));
+        String key = held.get(chat);
+        if (key != null && key.endsWith("|" + pkg)) held.remove(chat);
     }
 
     /** A member's run ended: the apps it had are free. */
-    static void releaseApps(String chat) {
-        held.values().removeIf(chat::equals);
+    static synchronized void releaseApps(String chat) {
+        held.remove(chat);
     }
 }
