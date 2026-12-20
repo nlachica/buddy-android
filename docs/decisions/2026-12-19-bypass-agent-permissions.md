@@ -2,7 +2,7 @@
 
 - The app passes the chat's mode to `buddy-run ask` as a 14th argument (`bypass` or empty), decided by
   `Bypass.agentArg` (a team member follows its lead chat). It is not `approvalsFor()` / `Bypass.on()`, which decide
-  Buddy's own cards and stay unchanged.
+  Buddy's own cards (for members see `2026-12-19-team-members-follow-bypass.md`).
 - The helper sets `YOLO=1` only when that word is `bypass` and `DEV=1` (Linux tools on, or a rule run with "Shell and
   files in a rule's run" on). Then Claude Code gets `--permission-mode bypassPermissions` under `env IS_SANDBOX=1`
   (needed as root), and Codex gets `--dangerously-bypass-approvals-and-sandbox` instead of `--sandbox ...`.
