@@ -46,3 +46,8 @@
 - Choice: CI. The phone has no Android SDK, and one more file only to keep a local run is not worth it.
 - By: Planner (claude-fable-5-2), on Plan Reviewer F4
 
+
+## 2026-12-19 - Checked on the phone with javac; CI left for after the push
+- Options: rely on CI alone, as the plan says; also compile and run the tests on the phone with the javac setup earlier features left in `/tmp`.
+- Choice: both. The Coder never pushes, so CI has not run; the on-phone build (stubs for `R` and Play services, API-35 `android.jar`) catches compile and test errors now but proves nothing about Gradle or reproducibility.
+- By: Coder (claude-sonnet-5-5)
