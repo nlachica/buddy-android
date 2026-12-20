@@ -64,6 +64,7 @@ public class GlassesTest {
         final List<String> asked = new ArrayList<>();
         Runnable whileAsking, beforeMain;
         long time;
+        Sessions.Session live;
 
         @Override public long now() { return time == 0 ? System.currentTimeMillis() : time; }
 
@@ -74,6 +75,14 @@ public class GlassesTest {
 
         @Override
         public Glasses.Look look() {
+            if (live != null) {
+                Glasses.Look l = seen(live, look.card, now());
+                l.cardHidden = look.cardHidden;
+                l.listening = look.listening;
+                l.note = look.note;
+                l.noteAt = look.noteAt;
+                return l;
+            }
             Glasses.Shown s = Glasses.shown; // a page turn shows in the next look, as with Real
             if (look != null && s != null && s.key == look.key) {
                 look.page = s.page;
@@ -796,6 +805,247 @@ public class GlassesTest {
 
     private static Glasses.View draw(Sessions.Session s, long now) {
         return Glasses.view(seen(s, null, now), true, now);
+    }
+
+    // 056: exercise the same live look, range handler and poll echo as the phone.
+    private static final class Display {
+        final FakePhone ph = new FakePhone();
+        final Sessions.Session chat = chat("g");
+        final String token;
+
+        Display() throws Exception {
+            ph.time = T;
+            ph.live = chat;
+            token = pairUp(ph);
+            Glasses.pollMs = 0;
+            poll("");
+        }
+
+        Glasses.Reading add(String text, String clean) {
+            return new Glasses.Reading(say(chat, Bubble.Kind.BUDDY, text, ph.time), clean);
+        }
+
+        String poll(String v) throws Exception {
+            return state(ph, token, "pages=1&v=" + v).getString("v");
+        }
+
+        String drawn() throws Exception {
+            String v = poll("");
+            assertEquals(v, poll(v));
+            return v;
+        }
+
+        String click(String v) throws Exception {
+            return clickOn(ph, token, v);
+        }
+    }
+
+    @Test
+    public void onlyAStartOnTheNextDrawnBoundaryTurnsAndWakesThePoll() throws Exception {
+        Display d = new Display();
+        Glasses.Reading r = d.add(lines(12), lines(12));
+        String first = d.drawn();
+        r.range(d.ph, 6); // 4, even if a range spans 5
+        assertEquals(0, Glasses.shown.page);
+        Glasses.pollMs = 10_000;
+        AtomicReference<Glasses.Reply> out = new AtomicReference<>();
+        Thread waiting = poll(d.ph, d.token, first + "&pages=1", out);
+        Thread.sleep(350);
+        assertNull(out.get());
+        r.range(d.ph, 8);
+        waiting.join(3000);
+        JSONObject second = new JSONObject(out.get().body);
+        assertEquals("2/3 - click for more\n5\n6\n7\n8", second.getString("text"));
+        assertEquals("ignored", d.click(first));
+        r.range(d.ph, 8);
+        r.range(d.ph, 0);
+        r.range(d.ph, 16); // no second draw echo yet
+        assertEquals(1, Glasses.shown.page);
+        Glasses.pollMs = 0;
+        d.poll(second.getString("v"));
+        r.range(d.ph, 18);
+        assertEquals(2, Glasses.shown.page);
+        assertEquals(0, d.ph.talk.started);
+    }
+
+    @Test
+    public void slowFinalDrawGuardsOnlyUntil1500AfterItsFirstEcho() throws Exception {
+        Display d = new Display();
+        Glasses.Reading r = d.add(lines(8), lines(8));
+        String first = d.drawn();
+        r.range(d.ph, 8);
+        String end = d.poll(first);
+        d.ph.time += 6000;
+        assertEquals("ignored", d.click(first));
+        assertEquals("ignored", d.click(end));
+        assertEquals("ignored", d.click(""));
+        Glasses.pollMs = 10_000;
+        AtomicReference<Glasses.Reply> out = new AtomicReference<>();
+        Thread waiting = poll(d.ph, d.token, end + "&pages=1", out);
+        Thread.sleep(350);
+        assertNull(out.get());
+        d.ph.time += 1499;
+        Glasses.pollMs = 0;
+        d.poll(end);
+        assertEquals("ignored", d.click(end));
+        assertEquals(0, d.ph.talk.started);
+        d.ph.time++;
+        assertEquals("listening", d.click(end));
+        assertEquals(1, d.ph.talk.started);
+        d.ph.look.listening = true;
+        Glasses.changed();
+        waiting.join(3000);
+        assertEquals("listening", new JSONObject(out.get().body).getString("state"));
+    }
+
+    @Test
+    public void manualTakeoverLastsThroughAppendAndManualEndsStillTalk() throws Exception {
+        Display d = new Display();
+        Glasses.Reading r = d.add(lines(12), lines(12));
+        assertEquals("page", d.click(d.drawn()));
+        r.range(d.ph, 16);
+        assertEquals(1, Glasses.shown.page);
+        Glasses.Reading more = d.add("13\n14", "13\n14");
+        assertEquals(1, Glasses.shown.page);
+        more.range(d.ph, 0);
+        assertEquals("tap", more.reason);
+        assertEquals("page", d.click(d.drawn()));
+        assertEquals("page", d.click(d.drawn()));
+        assertEquals("listening", d.click(d.drawn()));
+        say(d.chat, Bubble.Kind.USER, "new", T);
+        d.add("short", "short").range(d.ph, 0);
+        assertEquals("listening", d.click(d.drawn()));
+        assertEquals(2, d.ph.talk.started);
+    }
+
+    @Test
+    public void skippedPagesCoversAndExpiryNeverCatchUpOrResurrect() throws Exception {
+        for (String why : new String[]{"gap", "card", "note", "listening", "expired", "private", "detached", "off", "repair"}) {
+            Display d = new Display();
+            Glasses.Reading r = d.add(lines(12), lines(12));
+            String first = d.drawn();
+            r.range(d.ph, 0);
+            switch (why) {
+                case "card": d.ph.look.card = "hidden"; d.ph.look.cardHidden = true; break;
+                case "note": d.ph.look.note = "note"; d.ph.look.noteAt = T; break;
+                case "listening": d.ph.look.listening = true; break;
+                case "expired": d.ph.time += Glasses.REPLY_MS; break;
+                case "private": d.chat.incognito = true; break;
+                case "detached": d.chat.messages.clear(); break;
+                case "off": d.ph.on = false; break;
+                case "repair": pairUp(d.ph); break;
+            }
+            r.range(d.ph, why.equals("gap") ? 16 : 8);
+            d.ph.look = new Glasses.Look();
+            d.ph.on = true;
+            d.chat.incognito = false;
+            r.range(d.ph, 10);
+            assertTrue(why, Glasses.shown == null || Glasses.shown.page == 0);
+            if (why.equals("expired")) {
+                assertEquals("ignored", d.click(first));
+                assertEquals("idle", state(d.ph, d.token, "pages=1&v=").getString("state"));
+            }
+            assertEquals(0, d.ph.talk.started);
+        }
+    }
+
+    @Test
+    public void earlyRevealAndExpiredAppendHaveIndependentClocks() throws Exception {
+        for (boolean early : new boolean[]{false, true}) {
+            Display d = new Display();
+            d.chat.running = true;
+            Glasses.Reading first = d.add(lines(8), lines(8));
+            assertEquals("thinking", draw(d.chat, T).state);
+            first.range(d.ph, 0);
+            d.drawn();
+            first.range(d.ph, 8);
+            assertEquals(1, Glasses.shown.page);
+            d.ph.time += Glasses.REPLY_MS + 1;
+            Glasses.Reading last = d.add("the end", "the end");
+            first.range(d.ph, 10);
+            assertEquals("thinking", draw(d.chat, d.ph.time).state);
+            assertEquals(0, Glasses.shown.page);
+            if (early) {
+                last.range(d.ph, 0);
+                assertEquals(Glasses.REPLY_MS, draw(d.chat, d.ph.time).expiresIn);
+            }
+            d.ph.time += 3000;
+            d.chat.running = false;
+            Glasses.settle(Glasses.shown, d.chat, false, d.ph.time);
+            Glasses.View v = draw(d.chat, d.ph.time);
+            assertEquals(Glasses.REPLY_MS - (early ? 3000 : 0), v.expiresIn);
+            assertTrue(v.text.startsWith("1/3"));
+            assertEquals("page", d.click(d.drawn()));
+            assertEquals("page", d.click(d.drawn()));
+            assertEquals("3/3 - end\nthe end", draw(d.chat, d.ph.time).text);
+        }
+    }
+
+    @Test
+    public void queuedMessagesStayInTheirSpansAndNeverCrossAnUnspokenGap() throws Exception {
+        Display d = new Display();
+        Glasses.Reading a = d.add(lines(8), lines(8));
+        Glasses.Reading b = d.add(lines(8), lines(8));
+        d.drawn();
+        a.range(d.ph, 8);
+        assertEquals(1, Glasses.shown.page);
+        a.finished();
+        d.drawn();
+        b.range(d.ph, 0);
+        assertEquals(2, Glasses.shown.page);
+        a.range(d.ph, 10);
+        assertEquals("stale", a.reason);
+        d.drawn();
+        b.range(d.ph, 8);
+        assertEquals(3, Glasses.shown.page);
+        b.finished();
+        say(d.chat, Bubble.Kind.ERROR, "unspoken", T);
+        Glasses.Reading c = d.add(lines(8), lines(8));
+        d.drawn();
+        c.range(d.ph, 0);
+        assertEquals("gap", c.reason);
+        assertEquals(3, Glasses.shown.page);
+    }
+
+    @Test
+    public void mappingUsesUnicodeLettersAndDigitsAndTheOriginalUtf16Offsets() throws Exception {
+        String plain = "• same\n• same\nsnake_case\n――――――\n表\nlabel\nsame\nend";
+        String clean = "- same\n same\nsnakecase\n---\n😀表\nlabel\n---\nsame\nend";
+        Display d = new Display();
+        Glasses.Reading r = d.add(plain, clean);
+        d.drawn();
+        r.range(d.ph, clean.indexOf("表") - 2);
+        assertEquals(0, Glasses.shown.page);
+        r.range(d.ph, clean.indexOf("表"));
+        assertEquals(1, Glasses.shown.page);
+        say(d.chat, Bubble.Kind.USER, "next", T);
+        String split = times("𐐀", 100);
+        r = d.add(split, split);
+        d.drawn();
+        r.range(d.ph, 118);
+        assertEquals(0, Glasses.shown.page);
+        r.range(d.ph, 120);
+        assertEquals(1, Glasses.shown.page);
+    }
+
+    @Test
+    public void aSubstitutionOrAnchorlessPageStopsBeforeTheFirstIncompletePage() throws Exception {
+        for (String missing : new String[]{"https://example.org", "int value = 0", "!\n!\n!\n!"}) {
+            Display d = new Display();
+            String prefix = lines(8) + "\n";
+            String body = missing.startsWith("!") ? missing : "same\n" + missing;
+            String clean = prefix + (missing.startsWith("!") ? "" : "same\nlink\n") + lines(8);
+            Glasses.Reading r = d.add(prefix + body + "\n" + lines(8), clean);
+            d.drawn();
+            r.range(d.ph, 8);
+            assertEquals(1, Glasses.shown.page);
+            d.drawn();
+            r.range(d.ph, prefix.length());
+            r.range(d.ph, clean.length() - 1);
+            assertEquals(1, Glasses.shown.page);
+            assertEquals("page", d.click(d.drawn()));
+            assertTrue(draw(d.chat, T).text.contains(missing));
+        }
     }
 
     @Test

@@ -60,6 +60,8 @@ final class Glasses {
         long replyAt;
         /** 051: the reply's page on the glasses, when it was turned to (0: never), and which answer it is. */
         int page;
+        List<String> pages;
+        boolean revealed;
         long turnedAt;
         Sessions.Msg key;
         /** A "didn't catch that" and when. */
@@ -132,6 +134,39 @@ final class Glasses {
         boolean idleError;
         /** The answer's text made plain, once. */
         String plain;
+        List<Sessions.Msg> turn = new ArrayList<>();
+        List<String> pages;
+        int[] ends; // cumulative letters and digits in each rendered message
+        int earliest, speaking = -1, completed;
+        String manual, guarded;
+        long finalEcho = -1;
+
+        boolean expired(long now) {
+            return !pending && coveredAt == 0 && now >= Math.max(at, turnedAt) + REPLY_MS;
+        }
+
+        void render(UnaryOperator<String> render, Sessions.Session ses) {
+            boolean alone = idleError && !key.cut;
+            plain = render.apply(alone ? key.text : answer(ses.messages));
+            pages = pages(plain);
+            ends = new int[turn.size()];
+            if (alone) return;
+            // Whole-turn markdown can render differently across message boundaries. Never guess those spans.
+            int pos = 0, count = 0;
+            for (int i = 0; i < turn.size(); i++) {
+                String body = turn.size() == 1 ? plain : render.apply(turn.get(i).text);
+                for (int j = nextLetter(body, 0); j < body.length();) {
+                    pos = nextLetter(plain, pos);
+                    int c = body.codePointAt(j);
+                    if (pos == plain.length() || plain.codePointAt(pos) != c) return;
+                    pos += Character.charCount(c);
+                    j = nextLetter(body, j + Character.charCount(c));
+                    count++;
+                }
+                ends[i] = count;
+            }
+            if (nextLetter(plain, pos) < plain.length()) ends[ends.length - 1] = 0;
+        }
 
         Shown(Sessions.Msg key, long at, boolean pending) {
             serial++;
@@ -221,6 +256,16 @@ final class Glasses {
         if (msg.kind == Bubble.Kind.USER) return null; // a new question: the old pages are gone
         if (!answers(msg)) return s;
         Shown next = new Shown(msg, now, thinking(ses));
+        next.turn = turnAnswers(ses.messages);
+        next.earliest = Math.max(0, next.turn.size() - 1);
+        if (s != null && next.turn.size() == s.turn.size() + 1
+                && next.turn.subList(0, s.turn.size()).equals(s.turn) && !s.expired(now)) {
+            next.page = s.page;
+            next.manual = s.manual;
+            next.earliest = s.earliest;
+            next.speaking = s.speaking;
+            next.completed = s.completed;
+        }
         // shortcut: an error Auto held back and adds after its run shows by itself too; mark it in ChatHub if that matters
         next.idleError = msg.kind == Bubble.Kind.ERROR && !ses.running;
         return next;
@@ -232,6 +277,10 @@ final class Glasses {
      */
     static void settle(Shown s, Sessions.Session ses, boolean card, long now) {
         if (s == null || ses == null) return;
+        if (card) {
+            sent = echo = retry = null;
+            if (s.speaking >= 0) s.manual = "covered";
+        }
         if (s.pending) {
             if (thinking(ses) || card) return;
             s.at = now;
@@ -248,25 +297,160 @@ final class Glasses {
 
     /** The Glasses chat into the look (which has its card already). plain: the markdown made plain, Android code. */
     static void fill(Look l, Sessions.Session ses, Shown s, UnaryOperator<String> plain, long now) {
-        if (ses == null) return;
-        l.running = thinking(ses);
-        l.incognito = ses.incognito;
-        List<Sessions.Msg> turn = turnAnswers(ses.messages);
-        // only the answer heard live: nothing from history, nor one a newer message has replaced
-        if (s == null || turn.isEmpty() || s.key != turn.get(turn.size() - 1)) return;
+        if (ses != null) {
+            l.running = thinking(ses);
+            l.incognito = ses.incognito;
+        }
+        if (s == null) return;
+        if (ses == null || s.turn.isEmpty() || s.turn.get(s.turn.size() - 1) != s.key
+                || !s.turn.equals(turnAnswers(ses.messages))) {
+            if (shown == s) shown = null;
+            return;
+        }
         l.replyAt = s.at;
         l.page = s.page;
         l.turnedAt = s.turnedAt;
         l.key = s.key;
         if (l.incognito) {
-            l.reply = s.key.text; // view never sends it
+            s.manual = "private";
+            s.plain = null;
+            s.pages = null;
+            l.reply = "private"; // view sends only the placeholder
             return;
         }
-        if (s.plain == null && !l.running && l.card == null && now < Math.max(s.at, s.turnedAt) + REPLY_MS) {
-            // a failed send is its own message: it must not bring the answer before it back (cut is set after heard())
-            s.plain = plain.apply(s.idleError && !s.key.cut ? s.key.text : answer(ses.messages));
+        if (s.plain == null && (!l.running || paged) && l.card == null && !s.expired(now)) s.render(plain, ses);
+        if (s.plain != null) {
+            l.reply = s.plain;
+            l.pages = s.pages;
+            l.revealed = !s.pending && s.pages.size() > 1;
         }
-        if (s.plain != null) l.reply = s.plain;
+    }
+
+    // ---------------------------------------------------------------- following an audible phone reading (056)
+
+    /** Only the live message and this pairing can claim a page. All changes below run on main. */
+    static final class Reading {
+        final Sessions.Msg msg;
+        final int epoch = generation;
+        final String clean;
+        int last = -1;
+        private Sessions.Msg mapped;
+        private int[] starts;
+        private int page, limit, lastPage;
+        private boolean complete;
+        String reason;
+
+        Reading(Sessions.Msg msg, String clean) {
+            this.msg = msg;
+            this.clean = clean;
+        }
+
+        private int index(Shown s) {
+            if (s == null || epoch != generation || !paged || !paired()) return -1;
+            int i = s.turn.indexOf(msg);
+            return i < s.earliest || i < s.speaking ? -1 : i;
+        }
+
+        /** Walk the display once per key. Only whole matching pages get a speech offset. */
+        private void align(Shown s, int index) {
+            mapped = s.key;
+            starts = new int[s.pages.size()];
+            java.util.Arrays.fill(starts, -1);
+            int from = index == 0 ? 0 : s.ends[index - 1], to = s.ends[index];
+            int count = 0, pos = 0;
+            complete = false;
+            page = lastPage = -1;
+            limit = 0;
+            if (to <= from) return;
+            for (int i = 0; i < s.pages.size() && count < to; i++) {
+                String body = s.pages.get(i);
+                int first = -1, before = count;
+                for (int j = 0; j < body.length() && count < to;) {
+                    int c = body.codePointAt(j);
+                    j += Character.charCount(c);
+                    if (!Character.isLetterOrDigit(c) || count++ < from) continue;
+                    pos = nextLetter(clean, pos);
+                    if (pos == clean.length() || clean.codePointAt(pos) != c) return;
+                    if (first < 0) first = pos;
+                    pos += Character.charCount(c);
+                }
+                if (count == before) return; // no speech anchor for this page
+                if (count == to && nextLetter(clean, pos) != clean.length()) return;
+                if (first >= 0) {
+                    if (lastPage < 0) page = i - 1;
+                    lastPage = i;
+                    starts[i] = first;
+                    limit = pos;
+                }
+            }
+            complete = count == to;
+        }
+
+        void range(Phone ph, int start) {
+            if (reason != null || start <= last || start < 0 || start >= clean.length()) return;
+            last = start;
+            if (epoch != generation || !paged || !ph.on()) {
+                reason = "disconnected";
+                return;
+            }
+            Look l = ph.look();
+            Shown s = shown;
+            int i = index(s);
+            if (i < 0 || l == null || s.key != l.key || l.incognito) {
+                reason = "stale";
+                return;
+            }
+            long now = ph.now();
+            s.speaking = i;
+            if (s.expired(now)) reason = "expired";
+            else if (l.listening || l.card != null || l.note != null && now - l.noteAt < NOTE_MS) manual("covered");
+            else if (s.pages != null) {
+                if (mapped != s.key) align(s, i);
+                while (page < lastPage && starts[page + 1] <= start) page++;
+                if (page < 0 || starts[page] < 0 || start >= limit && !complete) {
+                    if (!complete && start >= limit) manual("unmatched");
+                    return;
+                }
+                if (s.pending && msg == s.key && s.pages.size() > 1) {
+                    s.pending = false;
+                    s.at = now;
+                    changed();
+                }
+                if (s.pending) return;
+                if (s.manual != null) reason = s.manual;
+                else if (i > s.completed || page > s.page + 1) manual("gap");
+                else if (page == s.page + 1 && echo != null && echo.equals(view(l, true, now).v)) {
+                    s.page++;
+                    s.turnedAt = now;
+                    echo = null;
+                    if (s.page == s.pages.size() - 1) {
+                        l.page = s.page;
+                        s.guarded = view(l, true, now).v;
+                    }
+                    changed();
+                }
+            }
+        }
+
+        void manual(String why) {
+            if (reason == null) reason = why;
+            Shown s = shown;
+            if (index(s) >= 0 && s.manual == null) s.manual = reason;
+        }
+
+        void finished() {
+            Shown s = shown;
+            int i = index(s);
+            if (i < 0) return;
+            if (reason == null && complete && i == s.completed) s.completed++;
+            else manual("unmatched");
+        }
+    }
+
+    private static int nextLetter(String text, int at) {
+        while (at < text.length() && !Character.isLetterOrDigit(text.codePointAt(at)))
+            at += Character.charCount(text.codePointAt(at));
+        return at;
     }
 
     // ---------------------------------------------------------------- what is shown
@@ -305,13 +489,13 @@ final class Glasses {
     static View view(Look l, boolean pages, long now) {
         if (l.listening) return new View("listening", "", -1);
         if (l.card != null) return new View("waiting", l.cardHidden ? "Waiting on the phone" : clip(l.card), -1);
-        if (l.running) return new View("thinking", "", -1);
+        if (l.running && !(pages && l.revealed)) return new View("thinking", "", -1);
         if (l.note != null && now - l.noteAt < NOTE_MS) return new View("note", clip(l.note), l.noteAt + NOTE_MS - now);
         long left = Math.max(l.replyAt, l.turnedAt) + REPLY_MS - now;
         if (l.reply.isEmpty() || left <= 0) return new View("idle", "", -1);
         if (l.incognito) return new View("reply", "The reply is on the phone", left);
         if (!pages) return new View("reply", clip(l.reply), left);
-        List<String> p = pages(l.reply);
+        List<String> p = l.pages != null ? l.pages : pages(l.reply);
         if (p.size() == 1) return new View("reply", p.get(0), left);
         int i = Math.min(l.page, p.size() - 1);
         boolean more = i < p.size() - 1;
@@ -439,6 +623,9 @@ final class Glasses {
     }
 
     private static void say(String text) {
+        Shown s = shown;
+        if (s != null && s.speaking >= 0) s.manual = "covered";
+        sent = echo = retry = null;
         note = text;
         noteAt = System.currentTimeMillis();
         changed();
@@ -461,6 +648,9 @@ final class Glasses {
         if (v.isEmpty() && w.v.equals(retry)) v = retry;
         String what = turn(w, v);
         if ("talk".equals(what)) {
+            Shown s = shown;
+            if (paged && s != null && w.v.equals(s.guarded) && (s.finalEcho < 0 || now - s.finalEcho < 1500))
+                return new String[]{"ignored", null};
             retry = null;
             String[] result = tap(t);
             if (paged && "failed".equals(result[0]) && ("idle".equals(w.state) || "note".equals(w.state)
@@ -469,6 +659,7 @@ final class Glasses {
         }
         Shown s = shown;
         if (!"page".equals(what) || s == null || s.key != l.key) return new String[]{"ignored", null};
+        s.manual = "tap";
         s.page = l.page + 1;
         s.turnedAt = now;
         changed();
@@ -594,7 +785,11 @@ final class Glasses {
                 if (l == null || g != generation) return null;
                 View current = view(l, pages, ph.now());
                 observe(current);
-                if (first && pages && current.v.equals(sent) && current.v.equals(v)) echo = v;
+                if (first && pages && current.v.equals(sent) && current.v.equals(v)) {
+                    echo = v;
+                    Shown s = shown;
+                    if (s != null && v.equals(s.guarded) && s.finalEcho < 0) s.finalEcho = ph.now();
+                }
                 if (pages && !current.v.equals(v)) sent = current.v;
                 return current;
             });
@@ -686,6 +881,9 @@ final class Glasses {
             fill(l, glassesSession(), shown, Ui::linkText, System.currentTimeMillis());
             l.note = note;
             l.noteAt = noteAt;
+            Shown s = shown;
+            if (s != null && s.speaking >= 0 && (l.listening || l.note != null && now() - l.noteAt < NOTE_MS))
+                s.manual = "covered";
             return l;
         }
 
@@ -697,7 +895,15 @@ final class Glasses {
         private void settle() {
             BuddyService svc = BuddyService.get();
             Bubble b = svc == null ? null : svc.bubble();
-            Glasses.settle(shown, glassesSession(), b != null && b.pendingConfirmText() != null, System.currentTimeMillis());
+            Sessions.Session ses = glassesSession();
+            Shown s = shown;
+            if (s == null) return;
+            if (ses == null || ses.messages.lastIndexOf(s.key) < 0) {
+                shown = null;
+                return;
+            }
+            if (ses.incognito) s.manual = "private";
+            Glasses.settle(s, ses, b != null && b.pendingConfirmText() != null, System.currentTimeMillis());
         }
 
         @Override
