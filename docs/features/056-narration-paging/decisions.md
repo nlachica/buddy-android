@@ -40,3 +40,28 @@
 - Options include retaining text hashes and treating non-page versions as talk, or issuing versions per screen transition and accepting only a current match.
 - Choice is a pairing-scoped version checked with a fresh main-thread view in the same operation as the action. Keep the original capability mode for legacy clicks. Identical replies, covered pages and stale final or empty versions must never advance a replacement or open the microphone. A current final page talks once narration is quiet.
 - By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Follow the matching pages before a speech substitution (round 1, F1)
+- Options were whitespace-only comparison, ordered letter and digit comparison, or searching for a match after a difference.
+- Choice supersedes the whitespace rule above. Compare Unicode letters and digits and keep original speech offsets. Ordinary list and table formatting then works. Stop before the first incomplete page because a later repeated phrase could refer to different text.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Give appended messages a fresh clock (round 1, F2, F5)
+- Options were carrying all display state, restarting at page one, or keeping the page index and manual choice with a new clock.
+- Choice is the third option. A live append keeps the preceding pages in order. After a long tool wait expires the interim display, restart the combined answer on page one so all of it is reachable. Each new key starts its own clock at reveal. Run end does not extend an already revealed key.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Keep intentional interruptions and failed-start retries (round 1, F3, F4)
+- Options were blocking talk throughout playback, allowing every non-page click, or guarding only the automatic turn to the last page. Empty clicks could be rejected, trusted generally or tied to a failed start.
+- Choice supersedes the quiet-only and blanket empty-version rules above. Give an automatic final turn 1.5 seconds of protection so a near-simultaneous tap cannot start listening. Keep other current talk clicks. Allow an empty retry only for the same eligible failed view because 0.1.1 also sends empty versions for unrelated local notices.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Reuse the view hash (round 1, F5)
+- Options were a serial for each screen transition or adding answer identity to the existing hash.
+- Choice is the hash with pairing generation and answer serial, checked against a fresh view on main. The existing page counter distinguishes turns and the serial separates identical replies. Keep the poll echo for pacing. No screen registry is needed.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Observe engine support at playback (round 1, F6)
+- Options were inferring support from the selected package or recording whether the actual reading received ranges.
+- Choice is one content-free summary per tagged phone reading with the bound package and range presence. Callbacks are optional and a pinned engine can differ from the system default. Manual paging remains available while device verification is pending.
+- By Planner (GPT-6.3 Astra)

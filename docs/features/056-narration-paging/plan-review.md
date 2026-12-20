@@ -15,3 +15,17 @@ F5 [minor] Version machinery is heavier than the hazards need - "Make the drawn 
 F6 [minor] Whether Nicholas's engine reports ranges is the main risk to the feature's value, and it is unprobed - Auto-paging depends entirely on `onRangeStart`. Buddy follows a pinned or default engine (Voice.java:883-890, wantedEngine; Marmalade is named in comments) on a Samsung phone. An engine that never reports ranges makes the whole change invisible, and the plan only finds out at the post-release device check. -> Make the content-free log line say per reading whether any range arrived and which engine package was bound (`boundEngine`). The orchestrator should ask Nicholas (or check `tts_default_synth`/Buddy's pinned engine) before the code loop. If the engine is known not to report ranges, the brief's "where supported" means the manual path is the deliverable, and Nicholas should know that up front.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - Match ordered Unicode letters and digits while retaining the original speech offsets. Follow only complete pages before the first divergence. Added list, identifier, rule, table and late-URL cases.
+
+F2: accepted - Each new message key gets its own reveal clock. An expired interim key cannot hide the combined reply or reveal the new key through late progress. Added a long tool wait and a second message.
+
+F3: accepted - Guard only the first 1.5 seconds after an automatic turn to the final page. Keep single-page, manual and legacy talk, allow later interruption and remove the redraw on silence.
+
+F4: accepted - Allow an explicit empty version to retry a failed start on the same current talk screen. Other local plugin messages also send an empty version (`buddy.js` lines 39–49, 78–82), so require that failure before opening the mic. Added retry and stale-click cases to the test plan.
+
+F5: accepted - Reuse the view hash with an answer serial, validate on main and keep the page index on append. Drop the screen registry and consumed-version tracking. Keep the paged poll echo check.
+
+F6: accepted - Record the bound engine package and whether ranges arrived once per tagged phone reading. Flag missing support early if already known. Device checks remain pending because the package alone cannot establish callback behavior and the brief excludes stage-agent phone actions.
