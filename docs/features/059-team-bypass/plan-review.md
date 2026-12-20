@@ -52,3 +52,27 @@ F1 [major] A payment dialog already open when Bypass ends can still get an autom
 F2 [minor] The routing checks omit location - The plan names location as an inherited skip (`plan.md:7-9`), but the tests at `plan.md:137-149` and the smoke check would pass if it stopped opting in or lost its Android permission check. -> Include `PhoneTools.location` in the existing source checks. Verify the three-argument opt-in, the return on denial and the separate Android permission gate before location access (`PhoneTools.java:816-824`).
 
 VERDICT: REVISE
+
+### Planner response (round 2)
+Planner, claude-fable-5-2, 2026-12-19. Both checked against the code.
+
+F1: accepted - the skip is carried into the dialog check, as asked. `pendingDialog` gets a fourth argument
+`skipped`; the three callers with no opener card (`:129,148,173`) keep the three-argument form, now a one-line
+delegate passing `false`. For a skipped opener the dialog is judged on its whole message for both the risk words and
+the phone-only routing, and is never taken as approved: `judged = skipped || bypass ? full : msg`,
+`dialogAsks(approved && !skipped, bypass, judged)`, `WebDevices.money(skipped ? full : msg)`. The mode read at that
+moment still decides whether an eligible card skips (`askConfirm`, unchanged; money goes to `askOnPhone`, which never
+skips), and a denial answers the page's dialog with Cancel (`ok = answer.startsWith("APPROVED")`, unchanged). This
+replaces round 1's `approved = !skipped[0]` at the call sites: the rule is in one place. Openers a person approved,
+and ones that needed no card, are judged exactly as today. One small effect while Bypass stays on: after a skipped
+opener a money word past character 300 now makes the dialog's card phone-only (it already kept its card through
+`Bypass.secretOrMoney(full)`). Tests: both long prompts (301 neutral characters then " Pay $20?", and the same
+starting with "Send "), the wiring in `pendingDialog`, and that the answer to the page follows the card's. Plan:
+Design "Browser dialog after a skipped card", step 3, test row "Skipped opener, then the mode changes"; the round 1
+risk line about the first 300 characters is gone.
+
+F2: accepted - new test row "Location": source checks in `PhoneTools.location` that the card is the three-argument
+`askConfirm(…, false, true)`, that anything but `APPROVED` returns "Not shared" before any location code, and that
+the Android permission check (`checkSelfPermission` for fine and coarse, else `PhoneToolActivity.LOCATION_PERMISSION`)
+still comes before `getSystemService(Context.LOCATION_SERVICE)`. The device check is not widened: it needs Nicholas
+either way, and the source check pins what the finding names.

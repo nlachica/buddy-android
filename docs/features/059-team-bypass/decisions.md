@@ -61,3 +61,12 @@
 - Choice: the orchestrator, because the brief and the Coder's role forbid a stage agent publishing, and `build.yml`
   runs on `pull_request`, not on a feature branch push.
 - By: Planner (claude-fable-5-2), on Plan Reviewer (gpt-6.3-astra) F4
+
+## 2026-12-19 - After a skipped opener the page's dialog is judged on its whole message (plan review round 2 F1)
+- Options: (a) round 1's `approved = !skipped` at the call sites, dialog judged on the 300 shown characters once
+  Bypass ended; (b) `pendingDialog` takes `skipped`: not approved, whole message for the risk words and for the
+  phone-only routing, the mode read then decides a skip; (c) judge every dialog on its whole message.
+- Choice: (b), because with (a) a "Pay" past character 300 got OK though nobody approved the opener or the dialog.
+  Not (c): it changes non-Bypass chats. The three callers with no opener card keep a three-argument delegate. This
+  replaces (b) of the round 1 entry above.
+- By: Planner (claude-fable-5-2), on Plan Reviewer (gpt-6.3-astra) round 2 F1

@@ -1,6 +1,6 @@
 # Plan: 059-team-bypass
 
-Planner, claude-fable-5-2, 2026-12-19; revised after plan review round 1. Java paths are under `app/src/main/java/app/buddy/assistant/`, tests under
+Planner, claude-fable-5-2, 2026-12-19; revised after plan review rounds 1 and 2. Java paths are under `app/src/main/java/app/buddy/assistant/`, tests under
 `app/src/test/java/app/buddy/assistant/`.
 
 ## Goal
@@ -64,22 +64,37 @@ Audit note: unchanged code path. `BuddyService.noteBypassed(chat, summary)` alre
 without asking: …" as a step into the calling chat, for a member its own chat (opened from its mark on the team
 bar), where its steps and its run-rule notes (`Tools.noteInChat`) already are. See Questions for Nicholas Q1.
 
-Browser dialog after a skipped card (review F1). `BrowserTools` treats an approved tap or Enter as covering the
-page's "Are you sure?" dialog 500 ms later, and a card Bypass skipped counts as approved there. While Bypass is on
-that is harmless (`pendingDialog` judges the dialog on its own), but if the mode or the membership ends inside that
-window, a "Pay $20?" dialog would get OK with no card. Fix: a skipped card is not an approval for the dialog.
+Browser dialog after a skipped card (review F1, both rounds). `BrowserTools` treats an approved tap or Enter as
+covering the page's "Are you sure?" dialog 500 ms later, and a card Bypass skipped counts as approved there. While
+Bypass is on that is harmless (`pendingDialog` judges the dialog on its own), but if the mode or the membership ends
+inside that window, a "Pay $20?" dialog would get OK with no card, though nobody approved the tap either. Fix: a
+skipped card approves nothing for the dialog, and such a dialog is judged on its whole message.
 
 ```java
 // BrowserTools.approve(what, card, draft, send, money, boolean[] skipped): null still means go ahead
 if (answer.startsWith("APPROVED")) { skipped[0] = BuddyService.BYPASSED.equals(answer); return null; }
-// tap:   approved = !skipped[0];                          (the first dialog check and the retry both use it)
-// Enter: pendingDialog(key, risky && !skipped[0], money);
+// tap (first check and retry): pendingDialog(key, approved, money, skipped[0]);   Enter: pendingDialog(key, risky, money, skipped[0]);
+// the three callers with no opener card keep: pendingDialog(key, approved, money) { return pendingDialog(key, approved, money, false); }
+
+// pendingDialog(key, approved, money, skipped), its last part:
+boolean bypass = Bypass.on(svc, McpServer.CALLER_CHAT.get());
+String judged = skipped || bypass ? full : msg;                 // 059: nobody approved a skipped opener: the whole text
+boolean ok = !dialogAsks(approved && !skipped, bypass, judged);
+if (!ok) {
+    String ask = svc.getString(R.string.browser_card_dialog, host(key), msg);
+    String answer = WebDevices.money(skipped ? full : msg) ? WebDevices.askOnPhone(svc, ask)
+            : svc.askConfirm(ask, false, !money && !moneySite(key) && !Bypass.secretOrMoney(full));
+    ok = answer.startsWith("APPROVED");
+}
+Browser.answerDialog(key, ok);
 ```
 
-`pendingDialog` and `dialogAsks` stay as they are. Bypass still on: `dialogAsks(false, true, full)` is what
-`(true, true, full)` gives today. Bypass ended: the dialog is asked as for any tap nobody approved in that mode, and
-`askConfirm`/`askOnPhone` read the mode then. A person's approval outside Bypass still covers the dialog. This also
-closes the same window for a leader changing its own mode.
+`dialogAsks` stays as it is. After a skipped opener a risky dialog is always asked, whatever its length and whatever
+the mode is by then: money words anywhere in it send it to the phone-only card (`askOnPhone` never skips), anything
+else goes to `askConfirm`, which reads the mode at that moment (still Bypass and eligible: skipped and noted; Bypass
+ended: a card), and a denial answers the page with Cancel. Openers a person approved, and taps that needed no card,
+are judged exactly as today (`skipped` false). While Bypass stays on the only difference is that a money word past
+character 300 now makes the card phone-only. This also closes the same window for a leader changing its own mode.
 
 Texts that say members always card are corrected (guide, member briefing, the Bypass summary the sheet shows and the
 settings card's effect line, two code comments). `BuddyService.BYPASSED` stays as is (it is compared with `equals`
@@ -90,8 +105,8 @@ Alternatives considered:
 - Pass a "member" flag from every approval site: many edits in upstream files, easy to miss one.
 - Give members the lead's whole mode (Routine too): beyond the brief.
 - Note in the leader's chat: see Q1 (it breaks the Team round fold, `ChatActivity.show` sets `round = null` on a step).
-- Browser dialog: a new "opener was skipped" parameter on `pendingDialog` so the full text is judged after Bypass
-  ended too: five call sites change for a risky word past character 300; the non-Bypass rule is kept instead.
+- Browser dialog: `approved = !skipped` at the call sites only (round 1): after Bypass ended a risky word past
+  character 300 got OK with no card; always judging the whole text: changes non-Bypass chats.
 
 ## Steps
 1. **Tests first** (`TeamBypassTest.java`, new): the cases in the test plan. They fail to compile until step 2.
@@ -99,8 +114,10 @@ Alternatives considered:
    `approvalsFor`/`on` leave out members). `ChatHub.java:2090-2101`: the member branch becomes the one-line delegate;
    Javadoc says a working member of a Bypass chat's team gets `"bypass"`, a look-only one and a sub-agent `""`.
    One commit with step 1.
-3. **Browser dialog.** `BrowserTools.java`: `approve` gets the `skipped` out flag (`:470-477`); the tap (`:249-267`,
-   retry `:280`) and Enter (`:349-356`) use it as in Design. Its tests in the same commit. No other Java logic changes.
+3. **Browser dialog.** `BrowserTools.java`: `approve` gets the `skipped` out flag (`:470-477`); `pendingDialog` gets
+   the `skipped` argument and the three lines in Design (`:509,536-543`), with the three-argument delegate for
+   `:129,148,173`; the tap (`:249-267`, retry `:280`) and Enter (`:349-356`, the flag declared before the `if`) pass
+   `skipped[0]`. Its tests in the same commit. No other Java logic changes.
 4. **Texts.** One commit.
    - `Team.java:327-330` member briefing: "…comes to the user on a card first, in your name" becomes "…may come to
      the user on a card first, in your name: the chat's approvals setting decides". Not mode-dependent (the mode can
@@ -138,9 +155,10 @@ Alternatives considered:
 | Respect changes at action time | same objects, lead's mode flipped bypass → `""` → routine → strict → bypass gives `"bypass"`, `""`, `""`, `"strict"`, `"bypass"`; team replaced by one without the member, by `null`, by a look-only one: `""` each time, then back |
 | Always-ask buttons keep their card | `Bypass.skips(false, <a working member's "bypass">, false)` is false; source checks that the user's list reaches that opt-in on both paths: in `Tools.guard` the `money` flag contains `\|\| userAsks` and goes to `guardAction`, which passes `!money && !Bypass.secretOrMoney(summary)` to `ask`, which hands `bypass` to `svc.askConfirm(summary, canAuto, bypass)`; in `BrowserTools` the tap has `boolean money = userAsks \|\|` and `approve` passes `!money && !Bypass.secretOrMoney(summary)` to `askConfirm` |
 | A skipped `confirm` approves nothing later | source check in `Tools` `case "confirm"`: `Guard.approved(` only under `answer.startsWith("APPROVED") && !BuddyService.BYPASSED.equals(answer)` |
-| Skipped opener, then the mode changes (F1) | `BrowserTools.dialogAsks(false, false, "Pay $20?")` true (skipped, Bypass over: asked), `(false, true, "Pay $20?")` true, `(true, false, "Pay $20?")` false (a person's approval outside Bypass still covers it); source checks: `approve` sets `skipped[0] = BuddyService.BYPASSED.equals(answer)`, the tap has `approved = !skipped[0]`, Enter passes `risky && !skipped[0]` to `pendingDialog` |
+| Skipped opener, then the mode changes (F1) | with `pad` = 301 neutral characters, `a = pad + " Pay $20?"`, `b = "Send " + a`: `BrowserTools.dialogAsks(false, false, a)` true and on `ChatHub.clip(a, 300)` false (why the whole text is judged); `WebDevices.money(b)` true and on `ChatHub.clip(b, 300)` false (why the routing reads it too); `dialogAsks(false, false, "Pay $20?")` and `(false, true, "Pay $20?")` true; `(true, false, "Pay $20?")` false (a person's approval outside Bypass still covers it). Source checks: `approve` sets `skipped[0] = BuddyService.BYPASSED.equals(answer)`; the tap's two calls and Enter's pass `skipped[0]` to `pendingDialog`, the three-argument form passes `false`; `pendingDialog` has `skipped \|\| bypass ? full : msg`, `dialogAsks(approved && !skipped, bypass, judged)` and `WebDevices.money(skipped ? full : msg)`; denial prevents OK: after the card `ok = answer.startsWith("APPROVED")` and the one `Browser.answerDialog(key, ok)` follows it |
 | Exceptions keep their card | via the stand-in with a Bypass lead's member: `cat ~/.ssh/id_ed25519`, `gh auth token`, `cat .env`, `echo payment` each show 1 card; source checks that the kept sites still don't opt in: `PhoneTools.clipboardRead` and `Tools.openUrlChecked` and `Team.change` call the two-argument `askConfirm`, `askOwn` and money in `Tools.ask` go to `WebDevices.askOnPhone`, `phoneShell` passes `!own && !remote && !Bypass.secretOrMoney(cmd)` |
 | No privilege expansion | `Tools.helperRefused(name, true)` is true for `buddy_settings`, `update_buddy`, `install_apk`, `wait_for_install`, `team`, `team_change`, `team_start`, `schedule_message`, `add_notification_rule`, `cancel_scheduled`, `take_photo`, `share`, `notify`, `point_out`, `reply_notification`; source checks on the body of `Tools.call0` (from its signature to the `"team".equals(name)` dispatch): the `Helpers.works` branch tests `helperRefused(name, true)` and refuses `ask`; the `Helpers.is` branch tests `helperRefused(name, false)` and denies `confirm`; `Tools.helperRefused("run_on_computer", false)` and `("phone_shell", false)` are true (a look-only member runs no Mac or phone command) |
+| Location (F2) | source checks in `PhoneTools.location`: the card is `svc.askConfirm(svc.getString(R.string.tools_card_location), false, true)`; next comes `if (!answer.startsWith("APPROVED")) return`; the Android permission gate (`checkSelfPermission` for `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION`, else `PhoneToolActivity.LOCATION_PERMISSION`) comes after that and before `getSystemService(Context.LOCATION_SERVICE)` |
 | Stale membership | member id not in `lead.team`; `lead.team == null`; `works` still true with the team now look-only: all `""` |
 | Non-working | `works == false` under a Bypass lead: `""` (and `"strict"` lead with `works == false`: `""`, as before) |
 | Unrelated sessions | `lead == null` (missing parent); member of a lead in `""` whose own `approvals` is `"bypass"`: `""`; old sub-agent (`member` empty) under a Bypass lead: `""`; a lead that itself has a parent: `""`; lead in a rule's run: `""` |
@@ -165,10 +183,8 @@ itself: any condition that doesn't hold gives `""`, which is today's card.
   the leader's already do. The kept cards (money, secrets, Buddy itself) are the same backstop. This is the ask.
 - The audit note lives in the member's chat, which is deleted when the team is turned off or the leader removes a
   helper member (Q1).
-- `approvalsFor` and `BrowserTools` are upstream files: one line in the first, about six in the second (a parameter
-  and two uses); the rule itself is in `Bypass.java`.
-- After Bypass ends, a dialog opened by a skipped tap is judged on its first 300 characters, as in every non-Bypass
-  chat; a risky word only after that is not caught (upstream's rule, unchanged).
+- `approvalsFor` and `BrowserTools` are upstream files: one line in the first, about ten in the second (two
+  parameters, a delegate, three uses); the rule itself is in `Bypass.java`.
 - Source-reading wiring tests break on a harmless refactor of those lines; they are the only way to pin the sites
   without an Android runtime, as 042 and 053 did.
 
