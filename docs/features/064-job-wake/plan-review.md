@@ -85,3 +85,9 @@ valid token, body `"ok\u0000bad"`, 400 and `queue` not called. Table, step 1, te
 F5: accepted - a job's text is saved under `jobText`, with no `text` key; its presence is the flag (no separate saved
 boolean). A reader that knows only `text` skips the record. Tests: a job round-trips, a legacy record loads as
 before, a job's JSON has no `text` key. Design 3, step 2, test row 1.
+
+## Round 3 - Plan Reviewer (gpt-6.3-astra)
+
+F1 [major] A Lite team leader gets the job prompt back as the user's last message - The fixed chat line in plan.md:98-102 protects message history, but a separate path still violates item 4 (plan.md:15-17). For a normal, non-isolated Lite wake, `ChatHub.java:861,900,934-936` saves the full prompt in `ses.liteAsk`. When a teammate answers after the leader's turn, `Team.java:770-796` and `ChatHub.java:704-714,897-899` replay it under “The user's last message to you, which the team works on”. The fence survives, but Buddy now gives the agent conflicting instructions about whose words these are. This is reachable with Linux tools and a team on Qwen4 (`linux/buddy-run:1127-1129,1203-1205`, `Lite.java:110-115`). -> Allow a small `ChatHub` change to introduce a saved `[BUDDY_JOB]` prompt as an automated job update on carry-on. Test the assembled continuation with a distinctive fenced job body and verify the user heading appears only for the ordinary user case.
+
+VERDICT: REVISE
