@@ -82,3 +82,13 @@
   prints the user's name on the line that says locked. The brief rules out settings changes, grants and private
   content.
 - By: Planner (claude-fable-5-2), on Plan Reviewer round 2, F1-F3
+
+## 2026-12-19 - orchestrator: plan loop
+- Options: run more plan rounds; accept plan.md as is; accept plan.md with round-3 F1 applied.
+- Choice: accept plan.md with round-3 F1 applied. The plan's outcome (blocker on the S21 FE, `mayPower` guard
+  refactor with no behaviour change, `ShellPowerTest`) is unchallenged; F1 only touches the post-release device checks.
+  Coder: remove every `read_screen` request from the device-check prompts for Runs 2 and 3, say explicitly that a
+  run stops on a failed launch, and verify the blocker only from the timed hidden-screen `open_app` results and the
+  filtered display, power and lock samples. Leave any proof of UI contents pending until it can be confined to the
+  test app. Update plan.md and verify.md to match.
+- By: orchestrator (Screen-off investigation team member, claude-opus-5-5)
