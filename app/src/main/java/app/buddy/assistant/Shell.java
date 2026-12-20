@@ -72,11 +72,8 @@ public final class Shell {
         volatile Bitmap still;
         /** When the chat last acted on it or said it's still at work (looking at it doesn't count). */
         volatile long active = SystemClock.uptimeMillis();
-        /**
-         * The display has a power group of its own, so it can sleep and wake without the phone's screen doing the
-         * same. Asked of the system when the display is made; unknown counts as shared.
-         */
-        boolean ownPower;
+        /** The display's power group, asked of the system when the display is made (see powerGroup, mayPower). */
+        int group;
     }
 
     /**
@@ -87,8 +84,16 @@ public final class Shell {
     private static volatile boolean sharedPower;
 
     /** What an action on a display answers when it sleeps with the phone's screen and can't be woken alone. */
-    private static final String ASLEEP = "the phone's screen is off, and on this phone the hidden screen sleeps and wakes"
+    static final String ASLEEP = "the phone's screen is off, and on this phone the hidden screen sleeps and wakes"
             + " with it: background mode works here only while the phone's screen is on";
+
+    /**
+     * Whether a display of the helper's may be put to sleep or woken: only with a power group of its own, so the
+     * phone's screen doesn't do the same (0: the phone's group, or unknown), and never once they proved shared.
+     */
+    static boolean mayPower(boolean sharedPower, int group) {
+        return !sharedPower && group != 0;
+    }
 
     /** The display's power group (0 is the phone's own), or 0 when it can't be read (stderr says why). */
     @android.annotation.SuppressLint({"BlockedPrivateApi", "SoonBlockedPrivateApi", "DiscouragedPrivateApi", "PrivateApi"})
@@ -421,7 +426,7 @@ public final class Shell {
      * display rests; until then a resting display's app stays awake.
      */
     private static void sleepIfAllRest(Screen any) throws Exception {
-        if (sharedPower || !any.ownPower) return; // its sleep would be the phone's screen's too
+        if (!mayPower(sharedPower, any.group)) return; // its sleep would be the phone's screen's too
         synchronized (screens) {
             for (Screen x : screens.values()) if (!x.resting) return;
         }
@@ -499,7 +504,7 @@ public final class Shell {
                         String.class, int.class);
             }
             if (on(s.id)) return true;
-            if (sharedPower || !s.ownPower) return false;
+            if (!mayPower(sharedPower, s.group)) return false;
             boolean phoneOff = !on(android.view.Display.DEFAULT_DISPLAY);
             wakeDisplay.invoke(power, SystemClock.uptimeMillis(), 2 /* an application asked */, "buddy:background",
                     "com.android.shell", s.id);
@@ -561,7 +566,7 @@ public final class Shell {
             s.display = dm.createVirtualDisplay("buddy-" + chat, w, h, dpi, s.reader.getSurface(), flags);
             if (s.display == null) throw new IllegalStateException("the system made no display");
             s.id = s.display.getDisplay().getDisplayId();
-            s.ownPower = powerGroup(s.display.getDisplay()) != 0;
+            s.group = powerGroup(s.display.getDisplay());
             hideKeyboard(s.id);
             screens.put(chat, s);
             return s;
