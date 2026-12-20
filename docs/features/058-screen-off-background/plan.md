@@ -1,8 +1,8 @@
 # Plan: 058-screen-off-background
 
-2026-12-19 (Planner, claude-fable-5-2). Revised after plan review round 1: the second ask is gone, the plan is the
-blocker path. Line numbers are `app/src/main/java/app/buddy/assistant/Shell.java` at
-`ca48580c` unless a file is named. "The helper" is `Shell` (runs as the shell user); "the hidden screen" is a chat's
+2026-12-19 (Planner, claude-fable-5-2). Revised after plan review round 1 (the second ask is gone, the plan is the
+blocker path) and round 2 (the device checks only). Line numbers are
+`app/src/main/java/app/buddy/assistant/Shell.java` at `ca48580c` unless a file is named. "The helper" is `Shell` (runs as the shell user); "the hidden screen" is a chat's
 virtual display; "group" is the Android display/power group (0 is the phone's own screen).
 
 ## Goal
@@ -132,36 +132,65 @@ Only with Nicholas's authorization, by him or a session he authorizes; no stage 
 nothing the helper does, so they need no new release: they confirm the blocker and the safe failure on the Buddy
 that is installed, and they are the acceptance checks for any later fix.
 
-Rules:
-- **Test app:** the phone's Clock app (nothing private on it). Not MemoMind.
-- Keep-awake and "Wake the phone for this task" stay off. No setting is changed, nothing is granted, the helper is
-  not restarted.
-- **A sample** is three read-only reads, taken from a session other than the chat under test (for example adb from
-  the computer), without touching the phone:
-  1. the phone's screen: `dumpsys power` (the default group's wakefulness) and `dumpsys display` (display 0's state);
-  2. the lock: `dumpsys trust` (device locked for the user) and `dumpsys window` (keyguard showing);
-  3. the hidden screen: in `dumpsys display`, the `buddy-<chat>` entry only: its group id and its state.
-  Field names differ between builds and were not checked from here: the observer notes which field gave each fact.
-  Output stays on the phone; verify.md gets only time, on/off, locked yes/no, group number, state.
-- **Task progress** is separate evidence: the chat's own step results with their times (opened, read, or the
-  shared-power error).
+**Before any run, all of these hold already.** Each is read without changing anything. If one doesn't hold or can't
+be told, the runs stay pending: nothing is switched, granted, started or paired to make it hold.
+- **Test app:** one Nicholas names beforehand, having checked that it shows nothing private and that he doesn't
+  depend on its sound (for example Calculator). Not Clock (alarms, alarm labels), not MemoMind.
+- **"Mute apps on hidden screens" is off** (Buddy's Background mode screen; `mute_hidden`, on by default). With it
+  on, an app in front on a hidden screen gets `cmd appops set … PLAY_AUDIO ignore` (`Background.java:297` →
+  `HiddenMute.java:90-123`, `HiddenMuteOps.java:137-144`): a device-state change, also on a run that goes well.
+- **The helper runs, this version's:** Buddy's Background mode screen says "Ready" (a `ping`, nothing else:
+  `BackgroundActivity.java:234-237`, `Background.java:662`), read just before each run. Not checked with a screen
+  tool: every screen tool of a background chat calls `Background.display`, which starts a missing helper by itself
+  (`Background.java:278-289`), and that start can switch Wireless debugging on, grant WRITE_SECURE_SETTINGS and
+  write `adb_enabled=1` (`Background.java:762-763,976`, `Shell.java:352-356`).
+- **The chat under test is already set to work in the background,** and the task for run 2 is scheduled before the
+  phone is locked.
+- **The observer is already connected** (for example adb from the computer, already authorized).
+- Keep-awake and "Wake the phone for this task" are off, as they are.
+
+**A sample** is three read-only reads from the observer's session, not the chat under test, without touching the
+phone. Each is one command whose filter runs on the phone (`adb shell '<dumpsys …> | grep -o <pattern>'`), so only
+the matched fields leave it, never a dump:
+1. the phone's screen: `dumpsys power` (the default group's wakefulness) and `dumpsys display` (display 0's state);
+2. the lock: `dumpsys trust` (only the `deviceLocked=` field: its line also carries the user's name) and
+   `dumpsys window` (keyguard showing);
+3. the hidden screen: from `dumpsys display`, for the display named `buddy-<chat>` only: its group id and its
+   state. No such display is "absent", which is a result (before the scheduled start there is none yet); its
+   group is recorded from the first sample that has it.
+
+Field names differ between builds and were not checked from here. A pattern that matches nothing leaves that fact
+"unverified"; the pattern is widened only by Nicholas, and no unfiltered dump goes into a chat, a log or verify.md.
+verify.md gets only time, on/off, locked yes/no, group number or absent, state.
+
+- **Task progress** is separate evidence: the chat's own step results with their times.
 - A sample that wasn't taken is "unverified". Nothing is inferred from the samples around it; a lock screen on
   pickup says nothing about the minutes before.
-- **Stop** at the first sample or glance that shows the phone's screen on, or the phone not locked, while nobody
-  touched it: end the task, record it, run nothing further.
+- **Stop** (end the task, record it, run nothing further, retry nothing) at the first of: a sample or a glance that
+  shows the phone's screen on, or the phone not locked, while nobody touched it; a step that answers that the
+  hidden screen can't be used or the helper isn't running; the Background mode screen no longer saying "Ready".
 
-Runs:
-1. **Baseline, screen on and unlocked:** a background chat opens Clock; one sample. Expected here: group 0.
-2. **A scheduled start while locked:** schedule "open Clock on the hidden screen and read it" at least 3 minutes
-   ahead. Lock with the power button; phone face up, untouched. Samples: before (a minute or more after locking,
-   before the start), during (at least one between the start and the chat's last step; every 30 s if it runs
-   longer), after (after the last step, before anyone touches the phone). Then Nicholas picks it up: it asks for the
-   usual unlock.
-3. **An ordinary chat that goes on across locking:** screen on and unlocked, a background chat gets a task of
-   several steps on Clock (open, read, wait, switch tab, read, and so on). One sample before. Lock with the power
-   button while it works. Samples during (after locking, while the chat still takes steps) and after.
+Runs (`<app>` is the test app; the step that counts is always `open_app`, see below):
+1. **Baseline, screen on and unlocked:** a background chat calls `open_app <app>`; one sample. Expected here:
+   group 0.
+2. **A scheduled start while locked:** schedule "call `open_app <app>` first, then `read_screen`" at least 3
+   minutes ahead. Lock with the power button; phone face up, untouched. Samples: before (a minute or more after
+   locking, before the start; it must show dark and locked), during (at least one between the start and the chat's
+   last step), after (after the last step, before anyone touches the phone). Then Nicholas picks it up: it asks for
+   the usual unlock.
+3. **An ordinary chat that goes on across locking:** screen on and unlocked, a background chat gets: `open_app
+   <app>`, `read_screen`, then `wait` for 2 minutes (twelve waits of 10 s; `wait` doesn't touch the hidden screen),
+   then `open_app <app>` again, then `read_screen`. One sample before. Nicholas locks with the power button in the
+   first half minute of the wait; one sample during the wait (it must show dark and locked, or the run doesn't
+   count), one after the last step.
 
-Expected today: in runs 2 and 3 the first step with the screen off answers the shared-power error, the hidden
+Why `open_app`: it is the step whose answer carries the helper's refusal ("Could not open … in the background: …
+sleeps and wakes …"; `Shell.java:307-310,396-400`, `Tools.java:3449-3454`). A `read_screen` goes through
+accessibility and `open()` on an existing display ignores a failed wake (`Shell.java:525-529`); a tap turns the
+refusal into "Gesture was cancelled" (`Background.java:415-424`, `Tools.java:2675-2677`). Neither says whether the
+guard held.
+
+Expected today: in runs 2 and 3 the `open_app` with the screen off answers the shared-power error, the hidden
 screen's group is 0 and its state follows the phone's, and every sample shows the phone dark and locked. That
 confirms the blocker and the safe failure by observation. For a later fix the same runs apply, expecting the task
 to finish, the hidden screen in a group other than 0 and on, and the phone dark and locked in every sample.
@@ -194,8 +223,10 @@ None that block the plan.
    - **Also allow a one-off experiment, outside Buddy.** A throwaway program run once as the shell user makes one
      hidden display without the device-group flag, prints its group number and exits. No release, no helper restart,
      no setting, no grant, no sleep or wake call. It is a live action on the phone, so only with your OK, as its own
-     small task (whether it can be built on the phone is unchecked). AOSP says the answer will be 0 again; if it
-     isn't, that is a lead, not yet a fix: independent power would still have to be shown before Buddy relies on it.
+     small task (whether it can be built on the phone is unchecked). AOSP predicts no difference between the two
+     requests (the own-group flag wins either way, with a group other than 0 for both); this phone answers 0 with
+     the flag, and what it answers without is unknown. A group other than 0 would be a lead, not yet a fix:
+     independent power would still have to be shown before Buddy relies on it.
    - **Allow a device-state route later.** The remaining candidate is registering a companion "virtual device" for
      the shell user. That is a device-state change you ruled out in the brief; it would be its own feature with its
      own approval and is not planned here.

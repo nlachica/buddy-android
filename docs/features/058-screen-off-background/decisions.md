@@ -68,3 +68,17 @@
 - Choice: the second. MemoMind's contents may be private, and a lock screen afterwards doesn't show the phone stayed
   locked and dark during the run. A missing sample stays unverified; any light or unlock stops the checks.
 - By: Planner (claude-fable-5-2), on Plan Reviewer F3
+
+## 2026-12-19 - Device checks run only when nothing has to be changed for them
+- Options: (a) the checks of the entry above (Clock, helper assumed running, the first step after locking whatever
+  it is, whole dumps read by the observer); (b) preconditions that hold already or the runs stay pending: a test app
+  Nicholas names (nothing private, no sound he depends on), "Mute apps on hidden screens" off, the helper "Ready"
+  on the Background mode screen, the chat already in background mode, the observer already connected; `open_app` as
+  the step that counts; dumps filtered on the phone.
+- Choice: (b). Replaces "the Clock app" in the entry above; its samples before, during and after stay. With the
+  mute switch on (the default) opening any app on a hidden screen sets `PLAY_AUDIO ignore` for it, and Clock's
+  sound is its alarms; a screen tool starts a missing helper by itself, which can switch Wireless debugging on and
+  grant WRITE_SECURE_SETTINGS; only `open_app` carries the helper's refusal back to the chat; and `dumpsys trust`
+  prints the user's name on the line that says locked. The brief rules out settings changes, grants and private
+  content.
+- By: Planner (claude-fable-5-2), on Plan Reviewer round 2, F1-F3

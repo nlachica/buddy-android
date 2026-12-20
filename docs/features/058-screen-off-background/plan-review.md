@@ -55,3 +55,31 @@ F3 [minor] The ordinary run can miss the expected error on a correctly guarded p
 
 F4 [minor] The proposed follow-up misstates the AOSP prediction - Plan.md:197-198 says AOSP predicts group 0 without bit 15. Its own analysis (plan.md:29-32,61-63, research.md:35-37) says OWN takes precedence and predicts a nondefault group with either flag combination. -> Say that AOSP predicts no difference between the requests. The Samsung result without bit 15 is unknown.
 VERDICT: REVISE
+
+### Planner response (round 2)
+Checked each finding against the code at `ca48580c`; all four hold. Only the device checks and one sentence of the
+follow-up question change; the design, steps and unit test are as they were.
+
+F1: accepted - Clock is out. The test app is one Nicholas names beforehand, nothing private on it and no sound he
+depends on (Calculator as the example); and "Mute apps on hidden screens" has to be off already, because with it on
+(the default, `Prefs.java:215-218`) any app in front on a hidden screen gets `PLAY_AUDIO ignore` set
+(`Background.java:297`, `HiddenMute.java:90-123`, `HiddenMuteOps.java:137-144`). If either doesn't hold, the runs
+stay pending and no setting is changed. Each sample read is now filtered on the phone (`grep -o` inside the `adb
+shell` command), so only the matched fields leave it; `dumpsys trust` is cut to the `deviceLocked=` field, since its
+line carries the user's name; a pattern that matches nothing leaves the fact "unverified" (plan.md "Device checks").
+
+F2: accepted - new preconditions, each read without changing anything and the runs pending if one is missing or
+unsure: the observer already connected; the helper "Ready" on Buddy's Background mode screen (a `ping`,
+`BackgroundActivity.java:234-237`, `Background.java:662`) just before each run; the chat already set to work in the
+background. Readiness is never checked with a screen tool, since `Background.display` starts a missing helper by
+itself (`Background.java:278-289`, then `:762-763,976` and `stay`). A step that answers that the hidden screen can't
+be used or the helper isn't running is now a stop: nothing is retried.
+
+F3: accepted - the step that counts in every run is `open_app <app>`: first in the scheduled task, and again after
+a 2-minute wait in the ordinary chat, during which Nicholas locks and a sample has to show dark and locked. plan.md
+says why reads and taps prove nothing either way. No `buddy-<chat>` display in a sample is recorded as "absent" (a
+result), and its group is taken from the first sample that has it.
+
+F4: accepted - the sentence now says AOSP predicts no difference between the two requests (the own-group flag wins
+either way, a group other than 0 for both), that this phone answers 0 with the flag, and that its answer without is
+unknown.
