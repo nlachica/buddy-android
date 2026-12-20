@@ -1052,14 +1052,17 @@ final class Voice {
             this.base = base;
         }
 
-        void partEnded(String failure) {
+        void partEnded(String failure, long playbackAt) {
             if (reading == null) return;
             if (failure != null) reading.manual(failure);
-            if (base + text.length() == reading.clean.length()) reading.finish(null);
+            if (reading.lastPart(base, text)) {
+                reading.ended(playbackAt);
+                reading.finish(null);
+            }
         }
 
         void failed(java.util.concurrent.Executor main) {
-            partEnded("engine failed");
+            partEnded("engine failed", 0);
             main.execute(() -> {
                 if (gen == routedGen) done.run();
             });
@@ -1120,8 +1123,14 @@ final class Voice {
 
     /** Unregister immediately, so even ranges in the main queue cannot overtake an interruption. */
     static void end(String id, String failure, java.util.concurrent.Executor main) {
-        Tap t = taps.remove(id);
-        if (t == null) return;
+        Tap t;
+        synchronized (taps) { // claim and publish together, before a competing drop can restore the silent clock
+            t = taps.remove(id);
+            if (t == null) return;
+            Req r = t.request;
+            if (failure == null && r.reading != null && r.reading.lastPart(r.base, r.text))
+                r.reading.receivedAt = t.phone.now();
+        }
         Req r = t.request;
         if (r.sink != null) readFile().delete();
         main.execute(() -> {
@@ -1129,8 +1138,11 @@ final class Voice {
             routedActive = null;
             String why = failure;
             if (why == null && !t.usable) why = t.arrived ? "unusable ranges" : "no ranges";
-            r.partEnded(why);
-            r.done.run();
+            try {
+                r.partEnded(why, r.reading == null ? 0 : r.reading.receivedAt);
+            } finally {
+                r.done.run();
+            }
         });
     }
 
@@ -1209,14 +1221,20 @@ final class Voice {
 
     /** Forget every routed request and stop what the engine is doing for them (main thread). Their done never runs. */
     static void dropRouted() {
-        routedGen++;
+        boolean tapped;
+        synchronized (taps) {
+            routedGen++;
+            tapped = !taps.isEmpty();
+            taps.clear();
+        }
         Req r = routedActive != null ? routedActive : routedPending;
-        if (r != null && r.reading != null) r.reading.finish("dropped");
         routedActive = routedPending = null;
-        boolean tapped = !taps.isEmpty();
-        taps.clear();
         if (appCtx != null) readFile().delete();
         if (tapped && tts != null && ttsReady) tts.stop();
+        if (r != null && r.reading != null) {
+            if (r.reading.lastPart(r.base, r.text)) r.reading.ended(r.reading.receivedAt);
+            r.reading.finish("dropped");
+        }
     }
 
     private static Context appCtx;

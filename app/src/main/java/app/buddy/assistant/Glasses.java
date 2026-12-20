@@ -147,7 +147,12 @@ final class Glasses {
         long playedAt;
         boolean silentSuffix;
 
+        void reconcile() {
+            if (reading != null && reading.receivedAt != 0) reading.ended(reading.receivedAt);
+        }
+
         long deadline() {
+            reconcile();
             if (reading != null) return -1;
             long ordinary = Math.max(at, turnedAt) + REPLY_MS;
             if (playedAt == 0) return ordinary;
@@ -332,6 +337,7 @@ final class Glasses {
      */
     static void settle(Shown s, Sessions.Session ses, boolean card, long now) {
         if (s == null || ses == null) return;
+        s.reconcile();
         if (card) {
             sent = echo = retry = null;
             if (s.speaking >= 0) s.manual = "covered";
@@ -400,10 +406,15 @@ final class Glasses {
         volatile boolean ranges;
         boolean logged;
         private boolean bound, ended;
+        volatile long receivedAt; // final audible onDone, published before its main-thread post
 
         Reading(Sessions.Msg msg, String clean) {
             this.msg = msg;
             this.clean = clean;
+        }
+
+        boolean lastPart(int base, String part) {
+            return base + part.length() == clean.length();
         }
 
         void bind(long now) {
