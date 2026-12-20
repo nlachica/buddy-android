@@ -107,3 +107,12 @@
 - Choice: the second, because a skipped dialog card approved nothing either, so the page's next question ("Withdraw
   funds?") must still ask. An OK with no card leaves the mark. This replaces the clearing rule above.
 - By: Coder (claude-sonnet-5-5), on Code Reviewer (gpt-6.3-astra) round 2 F1
+
+## 2026-12-19 - orchestrator: code loop (3 rounds REVISE; round 3 F1 accepted, one more code loop)
+- Options: (a) ship as is; (b) fix round 3 F1 in another code loop; (c) drop the per-tab mark design.
+- Choice: (b). F1 is real (a skipped dialog's OK opens a child tab whose "Withdraw funds?" dialog then gets OK with no
+  card) and narrow: when `Browser` follows a newly created target whose opener tab is marked, copy the mark to the
+  child before assigning it to the chat; keep the opener's mark. Tests: the target event copies the mark, an unrelated
+  tab stays unmarked, and the child's money/secret dialog keeps its card with Bypass on and after revocation. Rounds 1
+  and 2 are fixed and CI passed on f0c77015, so nothing else is reopened.
+- By: orchestrator (Team approvals, claude-opus-5-5)
