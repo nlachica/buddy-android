@@ -1,2 +1,14 @@
 # Code review: 064-job-wake
 <!-- Rounds: "## Round N - Code Reviewer (model)", findings F1.., "VERDICT: APPROVE|REVISE", then "### Coder response (round N)" -->
+
+## Round 1 - Code Reviewer (gpt-6.3-astra)
+
+F1 [major] A Lite team can replay a notification as the user's request after a wake - `ChatHub.java:929,974-990` and `Team.java:541-554`. A notification rule bound to the leader can run while a detached job is working (`Triggers.java:432-437,552-555`). It overwrites `liteAsk` and adds a USER row containing the sender's text, marked `rule` (`Triggers.java:621-622`, `ChatHub.java:934-957`). The wake preserves that prompt and the member handoff skips the wake row but accepts the rule row. I replayed user → rule → job → carry-on through the compiled helpers and got `[BUDDY_RULE] test notification` under “The user's last message to you”. A member can also get the unfenced notification under “The user's own words”. This violates the real-user replay requirement in `decisions.md:106` even with rule shell access off. -> Preserve the leader's real request across rule runs, exclude `x.rule` in the member lookup, and test both handoff and carry-on with an intervening bound notification. Check that only the real request is attributed to the user.
+
+F2 [minor] The first note can exceed the queue limit and joining can recreate a marker - `JobWake.java:100-101` and `Schedules.java:963-973`. The 4,000-character check runs only on an append. I verified that 280 copies of `[BUDDY_` expand from 1,960 to 5,880 characters and are accepted as the first note. Also, notes ending in `[` and starting with `BUDDY_SCHEDULED]` join into a marker that `Untrusted.defuse` recognizes across the newline (`Untrusted.java:24-26`). The outer fence still protects the prompt. -> Defuse the complete candidate text in `jobNote`, check its resulting length for both insert and append, then mutate the queue only on success. Test expansion and the split marker through the actual join.
+
+F3 [minor] A user can accidentally suppress their own Lite request - `ChatHub.java:929,988`. Pasting a message beginning with `[BUDDY_JOB]` in a normal chat leaves the previous task in `liteAsk`, so Continue or a leader's next turn can resume that older task. -> Use the existing `scheduled` flag together with the prompt tag when deciding to preserve the previous request. Test an ordinary user message starting with the tag.
+
+Checks at `6369c68d` passed for all 731 shared JUnit tests on the existing stubbed F-Droid build, the offline `buddy-wake` suite and all 98 Java 17 limits and Auto checks. The Coder's helper log shows all nine agent stand-ins received the variable. No push CI run was available for this commit. Real agent shells, device delivery and workspace `pipe-job` remain post-install checks per plan.
+
+VERDICT: REVISE
