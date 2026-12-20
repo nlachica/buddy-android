@@ -8,3 +8,15 @@ F3 [minor] Phone exclusion and approval handling is broader than the change requ
 F4 [minor] Mutating `outcome`/`lastReply` back after the run is fragile - plan.md:87 restores the prior leader outcome and reply "after this run's output consumers finish". But `runEnded` consumers (CodexLive.agentDone, notifyEnded, the watch, glasses) and a user turn that starts in between read or reset those same fields (startRun clears them, ChatHub.java:2889-2891). -> Keep the prior outcome and deferred reply in the isolated run record, and have `carryOn`/`moreToCome`/`endScheduled` read the record while it exists. Never write the session fields back.
 F5 [minor] The red test stays red through six steps - Step 1 adds a START expectation that fails, and plan.md:117 keeps admission closed until step 8. Every intermediate commit and branch CI run is red, which hides other regressions. -> Record the red output in verify.md, then land the expectation change together with step 8's admission wiring, or mark it pending until then. Push only green commits.
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - Restrict isolation to live workers or an owed continuation. Once idle, the leader uses its ordinary digest and can delegate on two successive occurrences despite an initially unheard direct reply.
+
+F2: accepted - Keep 027's storage, alarm rearming and exit-75 callback. Preflight the leader before dispatch and carry, and cancel a claimed Later's retry by ID. Test saved-state restarts and document the remaining write and launch races. Drop the recovery copy, alarm timestamps and helper protocol changes.
+
+F3: accepted - Reuse app claims and one per-parent call check. Drop the general registry and card lifecycle changes. Include clipboard access because a write can replace the text between `Tools.paste` setting the clip and pasting it. Test same-leader approval reuse before applying the existing `Guard.forget` narrowly. Rule cleanup in `Triggers` does not cover scheduled sends.
+
+F4: accepted - Read prior outcome and reply from the retained record for carry and deferred notification. Never restore them into the session.
+
+F5: accepted - Capture the failing assertion before the fix in `verify.md`. Commit the new START expectation with admission and keep intermediate commits green.

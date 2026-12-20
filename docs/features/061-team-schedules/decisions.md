@@ -35,3 +35,28 @@
 - Options: rely on the delayed exit callback alone, parse the error string, or identify the attempt at the helper's PID check.
 - Choice: preflight Helper.live and identify scheduled attempts and carries at that check. Reserve until accepted and retain exit 75 recovery with a single-use callback. The older run can finish before the delayed callback. Only a definite refusal of a still-wanted occurrence restores it, and refusal of a carry preserves the original answers without replaying the task.
 - By: Planner (gpt-6.3-astra)
+
+## 2026-12-19 - Round 1, F1. Limit isolation to live work and owed continuations
+- Options: isolate on every unread item, or only on a live member or unfinished continuation after giving ready carry priority.
+- Choice: narrow the earlier isolation decision. Direct replies can stay unheard indefinitely because they trigger no carry. An idle team must remain available to the next scheduled turn and its successors.
+- By: Planner (gpt-6.3-astra)
+
+## 2026-12-19 - Round 1, F2. Keep 027 persistence and helper refusal handling
+- Options: add the proposed recovery copy, alarm timestamps and helper handshake, flush the writer on main, or keep the existing save and exit-75 paths with a targeted cancellation fix.
+- Choice: supersede the earlier recovery-copy and helper-protocol decisions. Check helper liveness before dispatch and carry. Track a claimed Later only through its exit callback so cancellation can suppress a BUSY retry. Existing rearming and saved-state restore suffice for normal restarts. The writer flush waits for the whole queue. Document the asynchronous save and preflight races.
+- By: Planner (gpt-6.3-astra)
+
+## 2026-12-19 - Round 1, F3. Limit phone exclusion to overlapping calls and app ownership
+- Options: maintain a registry of calls and cards across runs, or extend existing app claims and use one per-parent conflict check.
+- Choice: narrow the earlier phone decision to the latter. Cover SCREEN, phone shell and the shared clipboard used by paste. Keep caller-keyed approvals. Test the same leader key across turns and use existing leader-only cleanup if the test demonstrates reuse. No card lifecycle changes.
+- By: Planner (gpt-6.3-astra)
+
+## 2026-12-19 - Round 1, F4. Read deferred completion without rewriting the session
+- Options: restore the old outcome and reply after notifying listeners, or pass the saved values directly to the earlier work's consumers.
+- Choice: keep the original pair across isolated turns and use it for carry eligibility and deferred notification only. Writing back can overwrite the next turn or change what a late listener sees.
+- By: Planner (gpt-6.3-astra)
+
+## 2026-12-19 - Round 1, F5. Land the new expectation with admission
+- Options: leave intermediate commits failing, or capture the failure first and enable the permanent START assertion with the fix.
+- Choice: retain the red evidence in verify.md and keep intermediate checks green so unrelated regressions remain visible.
+- By: Planner (gpt-6.3-astra)
