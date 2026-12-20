@@ -70,3 +70,14 @@
   Not (c): it changes non-Bypass chats. The three callers with no opener card keep a three-argument delegate. This
   replaces (b) of the round 1 entry above.
 - By: Planner (claude-fable-5-2), on Plan Reviewer (gpt-6.3-astra) round 2 F1
+
+## 2026-12-19 - orchestrator: plan loop (3 rounds REVISE, round 3 F1 and F2 both accepted, plan amended, go to code)
+- Options: (a) take the plan as it is to code; (b) accept round 3's two findings as a short amendment and go to code;
+  (c) another plan round.
+- Choice: (b). Both findings are real and narrow, each closes a path where a payment or withdrawal dialog got OK with
+  no one's approval, and the fix for each is a few lines on the design already reviewed. The design is otherwise
+  settled after three rounds, so a fourth round costs more than it buys; the code reviewer checks the amendment.
+  F1: phone-only routing reads `WebDevices.money(judged)` (whole text whenever Bypass is on or the opener was skipped).
+  F2: the skipped flag survives in a per-tab set until that tab's dialog is answered, so a dialog that turns up during
+  settle and is handled on a later call (`browser_read` etc.) is still judged as after a skipped opener.
+- By: orchestrator (Team approvals, claude-opus-5-5)

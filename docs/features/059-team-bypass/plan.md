@@ -198,3 +198,18 @@ None.
    - In the team's chat, naming the member: visible without opening the member and kept after the team ends, but one
      line per command lands in the chat you read and it breaks the folded "Team round" cards.
    - Both.
+
+## Amendment (orchestrator, after plan round 3) - implement these; they override the lines above where they differ
+1. **Routing reads the judged text (round 3 F1).** In `pendingDialog`, `WebDevices.money(judged)` replaces
+   `WebDevices.money(skipped ? full : msg)`, with `judged = skipped || bypass ? full : msg`. So while Bypass is on,
+   a dialog with no opener (e.g. after `browser_open`) whose money word ("Withdraw") is past character 300 still goes
+   to the phone-only card and never skips. Non-Bypass chats with a non-skipped opener are unchanged (`msg`).
+2. **The skip outlives the 500 ms check, per tab (round 3 F2).** `BrowserTools` keeps a small synchronized set of tab
+   keys whose last opener's card Bypass skipped. A skipped tap/Enter adds its tab's key; any later tap or Enter on that
+   tab that is not skipped removes it first; when a dialog on that tab is answered (OK or Cancel) the key is removed.
+   The three-argument `pendingDialog` (callers with no opener: `:129,148,173`) passes `skipped = set.contains(key)`
+   instead of `false`. Other tabs and ordinary Ask flows are unchanged. Closing a tab drops its key.
+3. **Tests.** (a) No opener, Bypass on: `"Send " + pad301 + " Withdraw funds?"`: `WebDevices.money` on the whole text
+   true and on `ChatHub.clip(…, 300)` false, plus a source check that `pendingDialog` uses `WebDevices.money(judged)`.
+   (b) Source/unit checks for the per-tab set: a skipped opener adds the key, the three-argument form reads it, answering
+   the dialog removes it, a later non-skipped tap removes it, another tab's key is unaffected; a denial sends Cancel.
