@@ -47,30 +47,46 @@ builds and posts as today. `WorkNotice` gets a second constructor argument, a `B
 the shipping logic. With `glasses` true the existing dedupe gives the wanted behavior for free: the first call cancels,
 later name changes return KEEP (nothing posted, nothing cancelled again), and the first call after disconnect posts.
 
-**2. `GlassesBt`, a new file (about 70 lines): whether MemoMind glasses are connected over Bluetooth.** Signal: a
+**2. `GlassesBt`, a new file (about 90 lines): whether MemoMind glasses are connected over Bluetooth.** Signal: a
 device whose name passes `GlassesAudio.glasses(name)` is in the HEADSET profile's connected list (research's
-recommendation; the phone links the glasses as HFP + A2DP + SPP).
+recommendation; the phone links the glasses as HFP + A2DP + SPP). All of it runs on the main thread (profile
+callbacks arrive there, as `GlassesAudio` and `HeadsetMic` assume).
 
-- `GlassesBt(Context c, Runnable changed)`: stores its arguments only (it is a `BuddyService` field initializer, built
-  before the service has a context).
-- `boolean connected()`: calls `ensure()`, returns the cached flag `on`. Main thread.
-- `ensure()` (idempotent, cheap): returns if stopped or `!Events.bluetoothAllowed(c)` (logs that once). Registers the
-  receiver once for `BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED` (`RECEIVER_EXPORTED` on API 33+, as
-  `Events.java:88` does: the broadcast comes from the Bluetooth app). If there is no proxy and none is asked for, and
-  the adapter exists and is enabled, calls `getProfileProxy(appContext, listener, HEADSET)`; `asked` is the call's
-  result. All in `try`/`catch SecurityException`.
+State: `proxy` (kept until `stop()`), `asked` (Android accepted the request; never cleared), `up` (the headset service
+is there now), `pending` (asked, first answer not in yet), `on` (what `connected()` returns), `stopped`.
+
+- `GlassesBt(Context c, Runnable changed)`: stores its arguments and makes a main-looper `Handler` (it is a
+  `BuddyService` field initializer, built before the service has a context).
+- `boolean connected()`: calls `ensure()`, returns `on`.
+- `ensure()` (idempotent, cheap): returns if stopped. If `!Events.bluetoothAllowed(c)`: sets `on` and `pending` false,
+  drops the timeout, logs that once, returns (so a denial never leaves a stale true). Registers the receiver once for
+  `BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED` (`RECEIVER_EXPORTED` on API 33+, as `Events.java:88` does: the
+  broadcast comes from the Bluetooth app). If `!asked` and the adapter exists and is enabled:
+  `asked = getProfileProxy(appContext, listener, HEADSET)`, and when that is true: `pending = true`, `on = true`,
+  `postDelayed(giveUp, 5000)`, log "asked". It does not run `changed` (the caller reads `on` next, and the first
+  answer always runs it). All in `try`/`catch SecurityException`.
+- **Startup (review F1).** While `pending`, `connected()` is true, so nothing is posted until Android has said whether
+  the glasses are there: a post made in that gap would be mirrored and a later cancel can't take it back.
+  `first()` ends it: `pending = false`, drop the timeout, `on = up && listed()`, log the result with the milliseconds
+  since the ask, and run `changed` **always**, also when no glasses are found, because `WorkNotice` may be holding a
+  post back. It is called by the first `onServiceConnected` and by `giveUp` after 5 s without an answer (logged).
+  A rejected request (`asked` false), Bluetooth off or a missing permission never set `pending`: posted at once, as today.
 - Receiver `onReceive`: `ensure()`, then `check()`. It ignores the intent's contents.
-- Listener: `onServiceConnected` keeps the proxy (closes it instead if already stopped) and calls `check()`;
-  `onServiceDisconnected` clears the proxy and `asked`, then `check()` (same shape as `GlassesAudio.java:148-159`).
-- `check()`: `now` = proxy present and some `getConnectedDevices()` entry has a glasses name; `SecurityException` or
-  no proxy means false. If `now != on`: set `on`, `Log.i("BuddyGlassesBt", "glasses connected" / "glasses gone")`,
-  run `changed`.
-- `stop()`: marks stopped, unregisters the receiver, `closeProfileProxy`, clears `on`. Does not run `changed`.
+- Listener: `onServiceConnected` closes the proxy and returns if already stopped; else keeps it, sets `up`, then
+  `first()` if `pending`, else `check()`. `onServiceDisconnected` sets `up` false and calls `check()`; it keeps
+  `proxy` and `asked` (review F3): Android keeps the registration across Bluetooth off/on and calls
+  `onServiceConnected` again, so asking again would add a second registration and drop the handle `stop()` needs.
+- `check()`: returns while `pending`. `now = up && listed()`. If `now != on`: set `on`,
+  `Log.i("BuddyGlassesBt", "glasses connected" / "glasses gone")`, run `changed`.
+- `listed()`: some `proxy.getConnectedDevices()` entry has a glasses name; `SecurityException` means false.
+- `stop()`: marks stopped, drops the timeout, unregisters the receiver, `closeProfileProxy` on the kept proxy (also
+  when Bluetooth is off), clears `on` and `pending`. Does not run `changed`.
 
-The flag is recomputed from the proxy's list on every event and never set from an intent, so it cannot stick: proxy
+The flag is recomputed from the proxy's list on every event and never set from an intent, so it cannot stick: service
 loss, Bluetooth off, or a revoked permission all read as "not connected", and the notice is posted as today (fail
-open). Calling `ensure()` from `connected()` means every `WorkNotice.update()` retries a start that could not happen
-yet (permission granted later, Bluetooth switched on later) at the cost of one permission check.
+open). The one deliberate "true without proof" is the pending window, bounded at 5 s. Calling `ensure()` from
+`connected()` means every `WorkNotice.update()` retries a start that could not happen yet (permission granted later,
+Bluetooth switched on later) at the cost of one permission check.
 
 **3. Wiring in `BuddyService`** (`:65`, `:500`): a `GlassesBt` field whose `changed` runs `workNotice.update()`,
 `new WorkNotice(this, glassesBt::connected)`, and `glassesBt.stop()` after `workNotice.remove()` in `onDestroy`.
@@ -86,6 +102,9 @@ Alternatives considered:
 - `GlassesAudio.Android.state()`: mixes in the Auto setting and call state; returns AWAY/PICKED for unrelated reasons.
 - Also watch A2DP: a second proxy for no known gain; add it only if the device check shows HEADSET is not enough.
 - Read the proxy on every `update()` instead of caching: a binder call on the main thread per chat change.
+- Start the watcher before the first `update()` instead of a pending state: the answer is asynchronous either way.
+- A pure state class inside `GlassesBt` so the pending/timeout handling is JVM-tested: a second abstraction for six
+  booleans of Android glue; the gate tests cover what `WorkNotice` does with the signal's sequence.
 - Bluetooth code inside `WorkNotice.java`: keeps one file, but mixes Android glue into the class the tests load.
 - A separate channel or another forwarding hint: 055 tried the hint; MemoMind ignored it.
 
@@ -94,6 +113,7 @@ Alternatives considered:
 1. **Gate and tests.** `WorkNotice.java`: add `Gate`, replace `shown`/`fresh` and lines 69-76 with it, add the
    `BooleanSupplier glasses` constructor argument, drop `shown = null` from `remove()`. `BuddyService.java:65`: pass
    `() -> false` for now. `WorkNoticeTest.java`: add the gate tests from the test plan. Behavior unchanged.
+   The tests need Gradle (see test plan): push and let CI run them.
 2. **Watcher and wiring.** New `GlassesBt.java` as designed. `BuddyService.java`: the field, `glassesBt::connected`
    in place of `() -> false`, `glassesBt.stop()` in `onDestroy`. Do not write the word `setLocalOnly` anywhere in the
    new file or comments: `WorkNoticeTest.onlyWorkNoticeRequestsLocalDelivery` greps every Java file for it.
@@ -110,20 +130,26 @@ Alternatives considered:
 |---|---|
 | WorkNotice posts nothing while the glasses are connected, posts again after | New JVM tests on `WorkNotice.Gate` in `WorkNoticeTest` (below) |
 | Nothing else changed | The three existing `WorkNoticeTest` tests pass untouched; diff touches only `WorkNotice.java`, `GlassesBt.java`, `BuddyService.java` (field, constructor call, one `onDestroy` line), `WorkNoticeTest.java`, `docs/GUIDE.md`, the feature folder |
-| Builds, reproducible APK | `./gradlew --no-daemon testGithubDebugUnitTest` (or, where Gradle can't run on the phone, compile and run `WorkNoticeTest` with JDK 17 + JUnit as 055 did) and the PR's CI, every check green |
+| Builds, tests pass, reproducible APK | `./gradlew --no-daemon testGithubDebugUnitTest` on a build host. This phone has no Android SDK, and 055's bare JDK + JUnit run can't compile `WorkNotice.Gate` (its file needs Android and app classes), so here the proof is CI: the PR's `apk` job runs that Gradle task (`build.yml:70`; before a PR, `gh workflow run build.yml -R nlachica/buddy-android --ref feat/057-no-work-notice-with-glasses`). Every check green, and verify.md quotes the run |
 | The reply stays on the glasses | Device check by Nicholas, pending (below) |
 
-Gate tests (`Gate g = new Gate()`):
+Gate tests (`Gate g = new Gate()`; the gate sees the signal as a boolean, and a pending lookup reads as true):
 - `postsNothingWhileGlassesAreConnectedAndAgainAfter`: `next("a", false)` POST; `next("a", true)` CANCEL (connect
   cancels); `next("a, b", true)`, `next(null, true)`, `next("b", true)` all KEEP (chats start, stop and change:
   nothing posted); `next("b", false)` POST (disconnect brings it back).
-- `freshGateWithGlassesClearsALeftover`: first call `next("a", true)` is CANCEL, never POST.
+- `startupLookupThenGlasses` (pending → connected → disconnected, work already wanted): fresh gate, `next("a", true)`
+  CANCEL, never POST (clears a leftover); `next("a, b", true)` KEEP (a due task starts before the answer);
+  `next("a, b", true)` KEEP (the answer: glasses); `next("a, b", false)` POST (they disconnect).
+- `startupLookupWithoutGlasses` (pending → absent or timeout): fresh gate, `next("a", true)` CANCEL; `next("a", false)`
+  POST (the first answer, or the 5 s timeout, runs `update()` again).
 - `withoutGlassesItBehavesAsBefore`: `next(null, false)` CANCEL (fresh); `next("a", false)` POST; same again KEEP;
   `next("b", false)` POST; `next(null, false)` CANCEL; again KEEP.
 
 `GlassesBt` is Android glue like `GlassesAudio.Android` and `HeadsetMic` (no JVM test there either; unit tests run
-with `isReturnDefaultValues`). Its name match is already covered by `GlassesAudioTest`. It is proven by code review
-against the design's fail-open rules and by the device check.
+with `isReturnDefaultValues`). Its name match is already covered by `GlassesAudioTest`. Its pending window, timeout,
+kept proxy and denial handling have no JVM test: they are proven by code review against the design (the reviewer
+walks: start with glasses on, start without, no answer, permission missing, Bluetooth off then on, `stop()` while
+Bluetooth is off), by its log lines, and by the device check.
 
 **Device check (Nicholas, after the release is installed; not a gate for the unattended run):**
 1. Glasses on and connected, phone locked, one chat working in the background. Say a Hi Memo request. The reply
@@ -131,23 +157,30 @@ against the design's fail-open rules and by the device check.
 2. Glasses still connected: the phone's shade shows no *Working in the background* while a chat works; the bubble and
    Sessions screen show it and can stop it.
 3. Switch the glasses off (or disconnect them in Bluetooth settings) while a chat works: the notice appears on the
-   phone within a few seconds. Switch them on: it goes.
-4. If step 1 or 2 fails, `adb logcat -s BuddyGlassesBt` tells which side: no "glasses connected" line means the
+   phone within a few seconds. Switch them on: it goes. Then the same with the phone's Bluetooth switched off and on
+   again (shows the kept registration comes back).
+4. Startup: right after the update installs with the glasses connected, `adb logcat -d -s BuddyGlassesBt` shows
+   "asked" and a first answer "glasses connected" with its milliseconds; nothing of Buddy's appeared on the glasses.
+5. If step 1 or 2 fails, `adb logcat -s BuddyGlassesBt` tells which side: no "glasses connected" line means the
    HEADSET signal (or the Nearby devices permission) is the problem, a line present means MemoMind mirrors something
    else (see Open questions).
 
-Run-time fallback if the signal is wrong or missing: the notice is posted exactly as in fork.12 (no worse than
-today), and the log line says what Buddy saw.
+Run-time fallback if the signal is wrong or missing: the notice is posted as in fork.12 (no worse than today; its
+first post after Buddy starts can come up to 5 s late), and the log line says what Buddy saw.
 
 ## Risks
 
 - **HEADSET is a stand-in for MemoMind's own mirror link**, which Buddy cannot see. If hands-free is off for the
   glasses in Android's Bluetooth settings while MemoMind still mirrors, the gate never closes and the bug remains
-  (fail open; device check step 4 shows it; follow-up would add A2DP).
+  (fail open; device check step 5 shows it; follow-up would add A2DP).
 - **Connected but not worn**: the phone shows no notice either. Accepted by the brief (bubble and Sessions remain);
   Stop from the lock screen is not available then.
-- **One early post after a Buddy restart** with a chat already running: the profile proxy arrives a moment after the
-  first `update()`, so the notice can be posted once and cancelled right after.
+- **Startup window**: nothing is posted until the first HEADSET answer (normally well under a second; unmeasured
+  on this phone, the log line records it). If the answer takes over 5 s and the glasses are connected, one post can
+  still reach them. If Bluetooth is switched on later, the notice may go and come back once on the phone.
+- **Bluetooth off and on**: the watcher relies on Android reconnecting the kept HEADSET registration (AOSP does, per
+  the source the reviewer cites; not checked on this phone). If it did not, the signal stays "not connected" until
+  Buddy restarts: the notice shows as today (device check step 3).
 - **Nearby devices permission not granted**: gate stays open, behavior as today, logged once. Glasses audio (047/048)
   needs the same permission, so it is very likely granted on Nicholas's phone (unverified).
 - **Hands-free link flapping** makes the notice appear and go on the phone; it is silent (`setOnlyAlertOnce`, quiet channel).

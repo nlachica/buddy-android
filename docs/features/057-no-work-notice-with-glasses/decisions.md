@@ -30,3 +30,19 @@
 - Options: also gate the wake-word notice, file-transfer progress and on-phone-model progress; list them.
 - Choice: list them in the plan's open questions. The wake-word notice belongs to a foreground service and can't be withheld (a different fix, in `WakeService`), and whether any of the three reaches the glasses is unverified. Nicholas reported only the work notice.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-19 - Startup: hide until the first Bluetooth answer (plan review F1)
+- Options: (a) accept one early post (round 0); (b) treat a pending first lookup as "connected", bounded by a timeout; (c) a pure, JVM-tested state class for the watcher.
+- Choice: (b), 5 s. A post made before Android reports already-connected glasses is mirrored, and the cancel after it can't take that back; a due scheduled task can cause one in the same startup call. The first answer always runs `update()`. Rejection, no permission, Bluetooth off and the timeout all fail open. (c) is a second abstraction for a few booleans; the gate tests cover the sequence, the rest is review, log and device check.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F1
+
+## 2026-12-19 - Keep the HEADSET proxy until stop; denial reads false (plan review F2, F3)
+- Options: clear the proxy and ask again after service loss (as `GlassesAudio` does); keep the one registration and wait for Android's reconnect.
+- Choice: keep it. Android reconnects the same registration after Bluetooth off/on, so a second request would duplicate the listener and lose the handle `stop()` closes. A denied permission clears the cached flag. No "refresh when access returns": revoking a runtime permission kills the process.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F2/F3
+
+## 2026-12-19 - The gate tests run under Gradle in CI, no standalone run (plan review F4)
+- Options: Gradle unit test task in CI; move `Gate` to its own file so a bare JDK + JUnit run compiles it; a compiled app classpath on the phone.
+- Choice: CI. The phone has no Android SDK, and one more file only to keep a local run is not worth it.
+- By: Planner (claude-fable-5-2), on Plan Reviewer F4
+
