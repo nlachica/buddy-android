@@ -21,6 +21,54 @@ import java.util.Set;
 public class SchedulesWaitTest {
     private static final long H = 3600_000L, T0 = 1_000_000L;
     private static final String[] KEYS = {"b", "b/x"}; // a Schedule, and the agent's own message
+    private void saved(String... ids) {
+        java.util.List<String> actual = new java.util.ArrayList<>();
+        for (Schedules.Later l : b.later) actual.add(Schedules.Later.of(l.toJson()).id);
+        assertEquals(Arrays.asList(ids), actual);
+    }
+
+    @Test public void onlyTheCurrentUncancelledBusyClaimRestoresOnceInOrder() {
+        Schedules.Later x = new Schedules.Later("x", T0, "task");
+        b.later.add(x);
+        b.later.add(new Schedules.Later("y", T0 + H, "later"));
+        saved("x", "y");
+        b.later.remove(x); // cancelled before dispatch
+        assertEquals(null, Schedules.claimLater(b, x));
+        saved("y");
+        b.later.add(0, x);
+        Schedules.Claim first = Schedules.claimLater(b, x);
+        saved("y");
+        assertEquals(null, Schedules.claimLater(b, x));
+        assertTrue(Schedules.finishClaim(b, first, true));
+        saved("x", "y");
+        Schedules.Claim second = Schedules.claimLater(b, x);
+        assertFalse(Schedules.finishClaim(b, first, true));
+        assertTrue(Schedules.cancelClaim(b, "x"));
+        assertFalse(Schedules.finishClaim(b, second, true));
+        saved("y");
+        for (boolean retry : new boolean[]{false, true}) {
+            b.later.add(0, x);
+            Schedules.Claim next = Schedules.claimLater(b, x);
+            assertEquals(retry, Schedules.finishClaim(b, next, retry));
+            assertFalse(Schedules.finishClaim(b, next, true));
+            if (retry) assertTrue(b.later.remove(x)); // cancel after requeue
+            saved("y");
+        }
+        assertEquals(null, Schedules.refused(null, b, x, null, null, false, waiting, because, T0));
+        assertTrue(waiting.isEmpty());
+    }
+
+    @Test public void retryDoesNotMoveTheNextOccurrence() {
+        b.schedule = new Schedules.Plan();
+        long next = b.schedule.next(T0);
+        Schedules.Plan sent = b.schedule.copy();
+        waiting.put("b", T0);
+        assertEquals("b", Schedules.refused(null, b, null, sent, null, true, waiting, because, T0));
+        assertEquals(1, waiting.size());
+        assertEquals(Long.valueOf(T0 + H), waiting.get("b"));
+        assertEquals(next, b.schedule.next(T0));
+    }
+
 
     private final Sessions.Session a = new Sessions.Session("a", "claude"); // the pipeline
     private final Sessions.Session b = new Sessions.Session("b", "claude"); // the task's chat
@@ -240,7 +288,7 @@ public class SchedulesWaitTest {
         // the refusal is handled before the "chat is idle or has a new run" return: the earlier run may end first
         String hub = src("ChatHub.java");
         int gone = hub.indexOf("private void helperGone");
-        assertTrue(hub.indexOf("busy.run()", gone) > 0 && hub.indexOf("busy.run()", gone) < hub.indexOf("if (!ses.running", gone));
+        assertTrue(hub.indexOf("exited.accept(code)", gone) > 0 && hub.indexOf("exited.accept(code)", gone) < hub.indexOf("if (!ses.running", gone));
     }
 
     @Test public void aRefusedRunIsRetriedAsWhatWasSentAndOnlyIfStillWanted() {
@@ -277,7 +325,10 @@ public class SchedulesWaitTest {
         // the change notification comes after start() has claimed the chat, not before
         String s = src("Schedules.java");
         int pump = s.indexOf("private static void pump()");
-        int start = s.indexOf("else start(s, l, event);", pump);
+        int start = s.indexOf("else start(s, claim, event);", pump);
+        int claim = s.indexOf("claimLater(s, l)", pump);
+        int save = s.indexOf("hub.sessions.save(s)", claim);
+        assertTrue(claim > pump && save > claim && save < start);
         assertTrue(start > 0 && s.indexOf("hub.changed()", start) > start && s.indexOf("hub.changed()", start) < s.indexOf("main.removeCallbacks(look)", pump));
         assertFalse(s.substring(pump, start).contains("hub.changed()"));
     }

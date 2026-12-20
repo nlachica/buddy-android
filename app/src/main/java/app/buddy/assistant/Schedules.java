@@ -278,6 +278,17 @@ public final class Schedules extends BroadcastReceiver {
     private static final Map<String, Long> waiting = new LinkedHashMap<>();
     /** Of those, the ones an event started: chat id → the event, for the agent ("the charger is connected"). */
     private static final Map<String, String> because = new java.util.HashMap<>();
+    /** A fresh identity for each dispatch, until cancellation or its helper exit (main thread). */
+    static final class Claim {
+        final Later later;
+
+        Claim(Later later) {
+            this.later = later;
+        }
+    }
+
+    private static final Map<String, Claim> claims = new java.util.HashMap<>();
+
     /** Chats in a scheduled task's run (the phone tools look them up from their own threads). */
     private static final Set<String> running = ConcurrentHashMap.newKeySet();
     /** Runs waiting for the user to unlock, by chat id: until when (elapsedRealtime). */
@@ -357,6 +368,7 @@ public final class Schedules extends BroadcastReceiver {
     static void cancelAll(Context c, Sessions.Session s) {
         cancel(c, s.id);
         for (Later l : s.later) cancelLater(c, s, l);
+        claims.keySet().removeIf(key -> key.startsWith(s.id + "/"));
         Auto.cancel(c, s.id);
     }
 
@@ -377,6 +389,10 @@ public final class Schedules extends BroadcastReceiver {
 
     /** The user cancels one of the agent's scheduled messages (main thread). */
     static void cancelLater(Context c, Sessions.Session s, String id) {
+        if (cancelClaim(s, id)) {
+            android.widget.Toast.makeText(c, "Already dispatching. Cancelled any retry.", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
         for (Later l : new ArrayList<>(s.later)) {
             if (!l.id.equals(id)) continue;
             cancelLater(c, s, l);
@@ -506,19 +522,23 @@ public final class Schedules extends BroadcastReceiver {
                         : !SetupState.signedIn(app, s.backend) ? app.getString(R.string.rules_log_not_signed_in, s.brainName())
                         : null;
                 if (skip == null) { // fork 027: see due()
-                    Due d = due(waiting, key, atWork(hub.sessions.all, s, now), svc.paused(), svc.controlRevoked() != null, online(), now);
+                    Due d = due(waiting, key, atWork(hub.sessions.all, s, now) || Helper.live(app, s.id), svc.paused(), svc.controlRevoked() != null, online(), now);
                     if (d == Due.WAIT) continue;
                     if (d == Due.GIVE_UP) skip = app.getString(R.string.schedule_skip_busy);
                 }
                 waiting.remove(key);
                 String event = because.remove(key);
                 keep(app, key);
+                Claim claim = null;
                 if (l != null) {
-                    s.later.remove(l); // sent once, whatever happens now (put back if the helper refuses it, see busy)
+                    if (skip == null) {
+                        claim = claimLater(s, l);
+                        if (claim == null) continue;
+                    } else s.later.remove(l);
                     hub.sessions.save(s);
                 }
                 if (skip != null) notice(app, s, app.getString(R.string.schedule_skipped_title, s.label()), skip);
-                else start(s, l, event);
+                else start(s, claim, event);
                 // after start has claimed the chat: a listener may start a run of its own at once (a bound rule's)
                 if (l != null) hub.changed();
             }
@@ -598,6 +618,32 @@ public final class Schedules extends BroadcastReceiver {
         return s.schedule != null && !s.schedule.paused && s.schedule.sameRun(plan) ? s.id : null;
     }
 
+    static Claim claimLater(Sessions.Session s, Later l) {
+        String key = s.id + "/" + l.id;
+        if (claims.containsKey(key) || !s.later.remove(l)) return null;
+        Claim claim = new Claim(l);
+        claims.put(key, claim);
+        return claim;
+    }
+
+    static boolean cancelClaim(Sessions.Session s, String id) {
+        return claims.remove(s.id + "/" + id) != null;
+    }
+
+    /** Only a refused attempt that still owns this key may put its message back. */
+    static boolean finishClaim(Sessions.Session s, Claim claim, boolean retry) {
+        Later l = claim.later;
+        if (!claims.remove(s.id + "/" + l.id, claim) || !retry) return false;
+        insertLater(s, l);
+        return true;
+    }
+
+    private static void insertLater(Sessions.Session s, Later l) {
+        int i = 0;
+        while (i < s.later.size() && s.later.get(i).at <= l.at) i++;
+        s.later.add(i, l);
+    }
+
     /**
      * fork 027: the helper refused the run sent for (s, l, plan) (see retryKey): it waits again and starts once the
      * earlier run ends. event: what started it, put back, and its count for today given back (it counts when it starts).
@@ -608,7 +654,6 @@ public final class Schedules extends BroadcastReceiver {
                 SystemClock.elapsedRealtime());
         if (key == null) return;
         if (l != null) { // taken out of its chat's later when sent
-            s.later.add(l);
             hub.sessions.save(s);
         }
         keep(app, key);
@@ -646,7 +691,8 @@ public final class Schedules extends BroadcastReceiver {
     }
 
     /** event: what started it, when an event did (for the agent: "the charger is connected"), else null. */
-    private static void start(Sessions.Session s, Later l, String event) {
+    private static void start(Sessions.Session s, Claim claim, String event) {
+        Later l = claim == null ? null : claim.later;
         String text = l != null ? l.text : s.schedule.text;
         boolean locked = Triggers.locked(app);
         StringBuilder prompt = new StringBuilder(l != null
@@ -678,8 +724,13 @@ public final class Schedules extends BroadcastReceiver {
         }
         prompt.append('\n').append(text);
         Plan sent = l == null ? s.schedule.copy() : null;
-        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString(), () -> busy(s, l, sent, event));
+        String err = ChatHub.get(app).sendScheduled(s, text, prompt.toString(), code -> {
+            boolean retry = code == Helper.BUSY;
+            if (claim != null && !finishClaim(s, claim, retry && ChatHub.get(app).sessions.find(s.id) == s)) return;
+            if (retry) busy(s, l, sent, event);
+        });
         if (err != null) {
+            if (claim != null) finishClaim(s, claim, false);
             notice(app, s, app.getString(R.string.schedule_skipped_title, s.label()), err);
             return;
         }
@@ -848,6 +899,7 @@ public final class Schedules extends BroadcastReceiver {
             switch (name) {
                 case "schedule_message": return scheduleMessage(c, s, a);
                 case "cancel_scheduled": {
+                    if (cancelClaim(s, a.optString("id"))) return "Already dispatching. Cancelled any retry, not the action.";
                     Later l = later(s, a.optString("id"));
                     if (l == null) return "No scheduled message " + a.optString("id") + " in this chat. " + list(s);
                     cancelLater(c, s, l.id);
@@ -879,9 +931,7 @@ public final class Schedules extends BroadcastReceiver {
         Later l = new Later(java.util.UUID.randomUUID().toString().substring(0, 6), at, text);
         l.remind = a.optBoolean("remind");
         l.quiet = a.optBoolean("quiet");
-        int i = 0;
-        while (i < s.later.size() && s.later.get(i).at <= at) i++;
-        s.later.add(i, l);
+        insertLater(s, l);
         ChatHub.get(c).sessions.save(s);
         setLater(c, s, l);
         ChatHub.get(c).changed();

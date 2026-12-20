@@ -504,9 +504,9 @@ final class ChatHub {
      * A scheduled task's run (see Schedules): the user's saved message, shown as theirs and marked "Scheduled", with
      * the chat's own settings (Linux tools included). The agent gets it with a line saying when and why it came.
      */
-    String sendScheduled(Sessions.Session ses, String text, String prompt, Runnable busy) {
+    String sendScheduled(Sessions.Session ses, String text, String prompt, java.util.function.IntConsumer exited) {
         if (ses.running) return app.getString(R.string.schedule_skip_running);
-        return send(ses, text, null, prompt, true, false, busy);
+        return send(ses, text, null, prompt, true, false, exited);
     }
 
     /** A helper's one run (see Helpers): the chat shows its task, the agent gets it with the helper's rules. */
@@ -775,9 +775,9 @@ final class ChatHub {
         return send(ses, text, files, prompt, scheduled, rule, null);
     }
 
-    /** busy: what to do if the helper refuses this run as BUSY (fork 027: a scheduled run is put back, see Schedules). */
+    /** exited: settle a scheduled claim even if the chat has moved on (see Schedules). */
     private String send(final Sessions.Session ses, String text, List<String> files, String prompt, boolean scheduled,
-                        boolean rule, Runnable busy) {
+                        boolean rule, java.util.function.IntConsumer exited) {
         if (ses.running) {
             if (files != null && !files.isEmpty()) return app.getString(R.string.hub_still_working_attachments);
             return addNote(ses, text, userSend);
@@ -894,7 +894,7 @@ final class ChatHub {
         try {
             // a rule's run works for someone else's message: with the rules screen's switch off, no shell, files or web, even with
             // Linux tools on; with it on (fork 038) shell and files, whatever this chat's own Linux setting says
-            Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, busy), HELPER_GONE_MS),
+            Helper.runFor(app, ses.id, code -> main.postDelayed(() -> helperGone(ses, run[0], code, exited), HELPER_GONE_MS),
                     "ask", ses.id, ses.backend, rule ? ruleMode(Prefs.ruleFiles(app)) : devArg(ses), forAgent,
                     model(ses), hasFiles ? android.text.TextUtils.join(",", files) : "", ses.effort, fresh ? "fresh" : "",
                     lite ? "lite" : "", ses.folder, sendingGlasses ? "quick" : "", Bypass.agentArg(ses, sessions));
@@ -1000,10 +1000,10 @@ final class ChatHub {
      * outright (Android freeing memory, Buddy's Linux crashing): then the chat stayed "working" for good, and a chat
      * waiting for it as its sub-agent with it. The run ends here, as failed.
      */
-    private void helperGone(Sessions.Session ses, int runId, int code, Runnable busy) {
+    private void helperGone(Sessions.Session ses, int runId, int code, java.util.function.IntConsumer exited) {
         // fork 027: a refusal is about the occurrence that was sent, whatever the chat does by now (the earlier run
         // may have ended meanwhile, and the Schedule must still start)
-        if (code == Helper.BUSY && busy != null) busy.run();
+        if (exited != null) exited.accept(code);
         if (!ses.running || ses.runId != runId) return;
         // the chat's earlier run is still going (this helper only said so): that run's own end ends the chat's work,
         // and until then Stop must still reach it
