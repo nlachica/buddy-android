@@ -30,3 +30,18 @@
 - Options were to treat the draw echo as evidence of fit, wait for hardware, or verify each layer separately.
 - Choice is to test page content, Studio rendering and physical visibility separately. Keep 056's draw retries, tap fallback and text-free outcome log. A draw echo carries no clipping signal, so avoid live repagination. The full phone reply remains available if an edge is missing. Leave the hardware verdict partial until Nicholas checks the ruler.
 - By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Round 1 supersedes the shorter hint
+- Options were to add a short hint for extreme counts or keep the existing label.
+- Keep the label. Two six-digit numbers, the slash and the click instruction fit in 30 columns. A separate branch for million-page replies adds no practical benefit. Retain only the one-line NUL replacement in `pages(String)` so both passes and narration share the same bodies.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Measure spare capacity as well as visible markers
+- Options were to record pass/fail alone or also estimate spare rows and measure where digits and W wrap.
+- Record all three observations even on a pass. They guide a later adjustment without assuming that a half-empty box doubles capacity or that all glyphs have the same width.
+- By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Hand Studio the actual display strings
+- Options were to reconstruct examples in Studio or save the shipping `view` and `screen` output once per candidate.
+- The Coder saves the exact pairs in `studio-inputs.md` so both geometries use identical labels, status and line breaks. If the current box clips, return to the Coder for a documented reduction and regenerated inputs before repeating the comparison.
+- By Planner (GPT-6.3 Astra)

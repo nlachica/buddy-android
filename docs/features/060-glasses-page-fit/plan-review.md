@@ -14,3 +14,13 @@ F3 [minor] Who produces the Studio input strings, and when, is unstated. The tes
 F4 [nit] Replacing NUL with U+FFFD goes slightly beyond the ask. It is harmless only if done inside `pages()`, so bodies, `view` and `Reading.align` all see the same strings. NUL and U+FFFD are both non-letters, so `align` and `render`'s `ends` are unaffected. Keep it a one-liner in `pages()` with one test, not a separate helper.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+
+F1: accepted - Added spare rows below E08 and first-wrap positions for separate 60-digit and 60-W probes to the README check and pending verification fields. Use those observations for a later retune.
+
+F2: accepted - Dropped the shorter hint and synthetic list test. The existing hint fits six-digit counts in 30 columns. Kept the 9→10 and 99→100 checks.
+
+F3: accepted - Step 2 assigns the Coder the exact Studio inputs in `studio-inputs.md` before the orchestrator's run. Clipping goes back to the Coder for a recorded budget reduction, fresh inputs and another comparison.
+
+F4: accepted - Specified one replacement in `pages(String)` before both passes and one regression test for the suffix after NUL.
