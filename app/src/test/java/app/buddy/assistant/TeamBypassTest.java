@@ -225,13 +225,28 @@ public class TeamBypassTest {
     /** The skip outlives the check 500 ms after the tap, for that tab only. */
     @Test
     public void theSkipStaysWithItsTabUntilItsDialogIsAnswered() throws Exception {
-        inOrder(body("BrowserTools", "private void markSkipped("), "Browser.tab(key, false)",
-                "if (skipped) skippedTabs.add(tab);", "else skippedTabs.remove(tab);");
+        has(body("BrowserTools", "private void markSkipped("), "mark(Browser.tab(key, false), skipped);");
+        inOrder(body("BrowserTools", "private static void mark("), "if (tab == null) return;",
+                "if (skipped) Browser.skippedTabs.add(tab);", "else Browser.skippedTabs.remove(tab);");
         has(body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money) throws"),
-                "pendingDialog(key, approved, money, skippedTabs.contains(Browser.tab(key, false)))");
+                "pendingDialog(key, approved, money, tab != null && Browser.skippedTabs.contains(tab))");
         inOrder(body("BrowserTools", "private String pendingDialog(String key, boolean approved, boolean money, boolean skipped)"),
-                "if (skipped) skippedTabs.add(tab);", "Browser.answerDialog(key, ok);", "skippedTabs.remove(tab);");
-        has(body("BrowserTools", "private String tabs("), "skippedTabs.remove(id);");
+                "if (skipped) mark(tab, true);", "Browser.answerDialog(key, ok);", "mark(tab, false);");
+    }
+
+    /** A tab that goes (closed by anyone, or with the whole browser) takes its mark, and only its own. */
+    @Test
+    public void aClosedTabTakesItsMarkWithIt() throws Exception {
+        Browser.skippedTabs.add("a");
+        Browser.skippedTabs.add("b");
+        java.lang.reflect.Method message = Browser.class.getDeclaredMethod("onMessage", org.json.JSONObject.class);
+        message.setAccessible(true);
+        message.invoke(null, new org.json.JSONObject("{\"method\":\"Target.targetDestroyed\",\"params\":{\"targetId\":\"a\"}}"));
+        assertEquals(java.util.Collections.singleton("b"), Browser.skippedTabs);
+        java.lang.reflect.Method reset = Browser.class.getDeclaredMethod("reset");
+        reset.setAccessible(true);
+        reset.invoke(null);
+        assertTrue(Browser.skippedTabs.isEmpty());
     }
 
     // -------------------------------------------------- what the user reads where the mode is chosen

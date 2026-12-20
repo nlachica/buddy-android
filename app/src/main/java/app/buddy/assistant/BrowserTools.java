@@ -6,12 +6,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
@@ -34,8 +31,6 @@ final class BrowserTools {
     private final BuddyService svc;
     /** When the agent was told a page warns that leaving loses what's typed, by chat: going again within 5 min leaves. */
     private final Map<String, Long> leaveWarned = new ConcurrentHashMap<>();
-    /** 059: tabs (target ids) whose last tap or Enter went ahead on a card Bypass skipped, until their dialog is answered. */
-    private final Set<String> skippedTabs = Collections.synchronizedSet(new HashSet<>());
 
     BrowserTools(BuddyService svc) {
         this.svc = svc;
@@ -403,7 +398,6 @@ final class BrowserTools {
                 return after(key, "Switched to tab " + n + ".", null);
             }
             Browser.call("Target.closeTarget", new JSONObject().put("targetId", id), null, 5000);
-            skippedTabs.remove(id);
             return "Closed tab " + n + ".";
         }
         if (mine.isEmpty()) return "No tabs open. Use browser_open.";
@@ -496,9 +490,13 @@ final class BrowserTools {
 
     /** 059: a tap or Enter about to go ahead: does its tab's dialog still count as after a skipped card? */
     private void markSkipped(String key, boolean skipped) throws Exception {
-        String tab = Browser.tab(key, false);
-        if (skipped) skippedTabs.add(tab);
-        else skippedTabs.remove(tab);
+        mark(Browser.tab(key, false), skipped);
+    }
+
+    private static void mark(String tab, boolean skipped) {
+        if (tab == null) return; // the tap closed its own tab
+        if (skipped) Browser.skippedTabs.add(tab);
+        else Browser.skippedTabs.remove(tab);
     }
 
     /** Does a page's "Are you sure?" dialog go to the user: it is a risky one, and no tap approved it (or this is a Bypass chat). */
@@ -530,7 +528,8 @@ final class BrowserTools {
 
     /** For a call with no tap of its own: what the current tab's last tap left (059). */
     private String pendingDialog(String key, boolean approved, boolean money) throws Exception {
-        return pendingDialog(key, approved, money, skippedTabs.contains(Browser.tab(key, false)));
+        String tab = Browser.tab(key, false);
+        return pendingDialog(key, approved, money, tab != null && Browser.skippedTabs.contains(tab));
     }
 
     /**
@@ -541,7 +540,7 @@ final class BrowserTools {
      */
     private String pendingDialog(String key, boolean approved, boolean money, boolean skipped) throws Exception {
         String tab = Browser.tab(key, false);
-        if (skipped) skippedTabs.add(tab); // also a tab the tap itself opened
+        if (skipped) mark(tab, true); // also a tab the tap itself opened
         JSONObject d = Browser.dialog(key);
         if (d == null) return null;
         String type = d.optString("type"), msg = ChatHub.clip(d.optString("message", ""), 300);
@@ -580,7 +579,7 @@ final class BrowserTools {
             ok = answer.startsWith("APPROVED");
         }
         Browser.answerDialog(key, ok);
-        skippedTabs.remove(tab);
+        mark(tab, false);
         return "The page asked “" + msg + "”: Buddy answered " + (ok ? "OK" : "Cancel (the user didn't approve)") + ".";
     }
 }

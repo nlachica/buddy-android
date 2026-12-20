@@ -21,6 +21,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -76,6 +77,8 @@ final class Browser {
     private static final Map<String, JSONObject> pages = new ConcurrentHashMap<>();
     /** A JavaScript dialog (alert, confirm, …) waiting on a tab, by session. */
     private static final Map<String, JSONObject> dialogs = new ConcurrentHashMap<>();
+    /** 059: tabs whose last tap or Enter went ahead on a card Bypass skipped, until their dialog is answered. */
+    static final Set<String> skippedTabs = ConcurrentHashMap.newKeySet();
     /** Live views: chat key → its frame sinks, and the session its screencast runs in. */
     private static final Map<String, List<Frames>> viewers = new ConcurrentHashMap<>();
     private static final Map<String, String> casting = new ConcurrentHashMap<>();
@@ -301,6 +304,7 @@ final class Browser {
         sessions.clear();
         pages.clear();
         dialogs.clear();
+        skippedTabs.clear();
         casting.clear();
         worlds.clear();
         owners.clear();
@@ -459,6 +463,7 @@ final class Browser {
                 String id = p.optString("targetId");
                 JSONObject gone = pages.remove(id);
                 owners.remove(id);
+                skippedTabs.remove(id);
                 String sess = sessions.remove(id);
                 if (sess != null) {
                     dialogs.remove(sess);
