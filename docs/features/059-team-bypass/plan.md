@@ -1,6 +1,6 @@
 # Plan: 059-team-bypass
 
-Planner, claude-fable-5-2, 2026-12-19. Java paths are under `app/src/main/java/app/buddy/assistant/`, tests under
+Planner, claude-fable-5-2, 2026-12-19; revised after plan review round 1. Java paths are under `app/src/main/java/app/buddy/assistant/`, tests under
 `app/src/test/java/app/buddy/assistant/`.
 
 ## Goal
@@ -64,41 +64,69 @@ Audit note: unchanged code path. `BuddyService.noteBypassed(chat, summary)` alre
 without asking: …" as a step into the calling chat, for a member its own chat (opened from its mark on the team
 bar), where its steps and its run-rule notes (`Tools.noteInChat`) already are. See Questions for Nicholas Q1.
 
-Texts that say members always card are corrected (guide, member briefing, the Bypass info on the sheet and on the
-settings card, two code comments). `BuddyService.BYPASSED` stays as is (it is compared with `equals` in
-`Tools.java:768`).
+Browser dialog after a skipped card (review F1). `BrowserTools` treats an approved tap or Enter as covering the
+page's "Are you sure?" dialog 500 ms later, and a card Bypass skipped counts as approved there. While Bypass is on
+that is harmless (`pendingDialog` judges the dialog on its own), but if the mode or the membership ends inside that
+window, a "Pay $20?" dialog would get OK with no card. Fix: a skipped card is not an approval for the dialog.
+
+```java
+// BrowserTools.approve(what, card, draft, send, money, boolean[] skipped): null still means go ahead
+if (answer.startsWith("APPROVED")) { skipped[0] = BuddyService.BYPASSED.equals(answer); return null; }
+// tap:   approved = !skipped[0];                          (the first dialog check and the retry both use it)
+// Enter: pendingDialog(key, risky && !skipped[0], money);
+```
+
+`pendingDialog` and `dialogAsks` stay as they are. Bypass still on: `dialogAsks(false, true, full)` is what
+`(true, true, full)` gives today. Bypass ended: the dialog is asked as for any tap nobody approved in that mode, and
+`askConfirm`/`askOnPhone` read the mode then. A person's approval outside Bypass still covers the dialog. This also
+closes the same window for a leader changing its own mode.
+
+Texts that say members always card are corrected (guide, member briefing, the Bypass summary the sheet shows and the
+settings card's effect line, two code comments). `BuddyService.BYPASSED` stays as is (it is compared with `equals`
+in `Tools.java:768`).
 
 Alternatives considered:
 - Check the lead's mode inside `askConfirm` only: misses `Bypass.on` (browser dialog), two places to keep in step.
 - Pass a "member" flag from every approval site: many edits in upstream files, easy to miss one.
 - Give members the lead's whole mode (Routine too): beyond the brief.
 - Note in the leader's chat: see Q1 (it breaks the Team round fold, `ChatActivity.show` sets `round = null` on a step).
+- Browser dialog: a new "opener was skipped" parameter on `pendingDialog` so the full text is judged after Bypass
+  ended too: five call sites change for a risky word past character 300; the non-Bypass rule is kept instead.
 
 ## Steps
 1. **Tests first** (`TeamBypassTest.java`, new): the cases in the test plan. They fail to compile until step 2.
 2. **The rule and its delegate.** `Bypass.java`: add `memberApprovals` as above; fix the comment at `:31` (it says
    `approvalsFor`/`on` leave out members). `ChatHub.java:2090-2101`: the member branch becomes the one-line delegate;
    Javadoc says a working member of a Bypass chat's team gets `"bypass"`, a look-only one and a sub-agent `""`.
-   No other Java logic changes. One commit with step 1.
-3. **Texts.** One commit.
+   One commit with step 1.
+3. **Browser dialog.** `BrowserTools.java`: `approve` gets the `skipped` out flag (`:470-477`); the tap (`:249-267`,
+   retry `:280`) and Enter (`:349-356`) use it as in Design. Its tests in the same commit. No other Java logic changes.
+4. **Texts.** One commit.
    - `Team.java:327-330` member briefing: "…comes to the user on a card first, in your name" becomes "…may come to
      the user on a card first, in your name: the chat's approvals setting decides". Not mode-dependent (the mode can
      change after the briefing).
-   - `res/values/strings.xml` `chat_approvals_bypass_info`: add one sentence, "This chat's working team members
-     follow it; members that only look things up never do." (English only, like the fork's strings.)
-   - `SettingsTool.java` `effect("bypass")`: the same clause, keeping the start "no approval cards" and the words
-     `ChatApprovalsSettingTest` checks (Claude Code, Codex, Linux tools, next run).
+   - `res/values/strings.xml` `chat_approvals_bypass_sum` (the text the sheet shows, `ChatActivity.java:2278`;
+     `chat_approvals_bypass_info` has no reader and is left alone): after "…noted in the chat." add "This chat's
+     working team members skip Buddy's cards the same way, each step noted in that member's chat; members that only
+     look things up are still refused what sends or changes things." About Buddy's cards only: the sentence on Claude
+     Code and Codex ("this chat's and its team's runs") stays as it is. English only, like the fork's strings.
+   - `SettingsTool.java` `effect("bypass")` (`:1351-1358`): the same sentence before "In a run that has…", keeping
+     the start "no approval cards" and the words `ChatApprovalsSettingTest` checks (Claude Code, Codex, Linux
+     tools, the rules switch's name, next run).
    - `docs/GUIDE.md` (one file; `linux/GUIDE.md` is a symlink to it): the team **Approvals** bullet (`:233`), the
      sub-agents bullet (`:246`) and the **Bypass** bullet (`:329`, keep it one line and keep the words the test
      checks): in a chat set to Bypass a working member's steps go ahead without a card like the leader's, each noted
      in that member's own chat; what Bypass still asks comes up as the leader's card; members that only look things
-     up are refused as before; a change of the chat's mode or of the team applies from the member's next step.
-4. **Decision record.** New `docs/decisions/2026-12-19-team-members-follow-bypass.md` (the rule in five lines, pointing
+     up are refused as before; a change of the chat's mode or of the team applies from the member's next step. The
+     Bypass bullet uses the words "working team members" and "Buddy's cards" (the test looks for them).
+5. **Decision record.** New `docs/decisions/2026-12-19-team-members-follow-bypass.md` (the rule in five lines, pointing
    here), and in `docs/decisions/2026-12-19-bypass-agent-permissions.md` change "and stay unchanged" to point at it.
    Coder appends any deviation to this feature's `decisions.md`.
-5. **CI.** Push the branch; the PR's CI runs `testGithubDebugUnitTest` and the release builds. Locally run
+6. **CI.** The Coder commits locally and never pushes; it runs
    `./gradlew --no-daemon testGithubDebugUnitTest --tests '*BypassTest*' --tests '*ChatApprovalsSettingTest*'` if an
-   Android SDK is present (research: probably not; then CI is the proof).
+   Android SDK is present (research: probably not) and says in its notes which tests did not run. The orchestrator,
+   after its confirm step, pushes the branch and opens the PR: `build.yml` runs on `pull_request` (a branch push
+   alone starts nothing) with `testGithubDebugUnitTest` and the release builds. The Verifier records the checks.
 
 ## Test plan
 `TeamBypassTest` builds real `Sessions.Session` and `Team` objects (`new Sessions.Session(id, "claude")`,
@@ -108,20 +136,28 @@ Alternatives considered:
 |---|---|
 | Working member of a Bypass leader skips routine cards (Mac and phone) | `memberApprovals(member, lead, false)` is `"bypass"` and `Bypass.skips(true, that, false)` is true; through `Tools.computerRun` with the card stood in (as `ComputerBypassTest`): `git status` runs with 0 cards |
 | Respect changes at action time | same objects, lead's mode flipped bypass → `""` → routine → strict → bypass gives `"bypass"`, `""`, `""`, `"strict"`, `"bypass"`; team replaced by one without the member, by `null`, by a look-only one: `""` each time, then back |
+| Always-ask buttons keep their card | `Bypass.skips(false, <a working member's "bypass">, false)` is false; source checks that the user's list reaches that opt-in on both paths: in `Tools.guard` the `money` flag contains `\|\| userAsks` and goes to `guardAction`, which passes `!money && !Bypass.secretOrMoney(summary)` to `ask`, which hands `bypass` to `svc.askConfirm(summary, canAuto, bypass)`; in `BrowserTools` the tap has `boolean money = userAsks \|\|` and `approve` passes `!money && !Bypass.secretOrMoney(summary)` to `askConfirm` |
+| A skipped `confirm` approves nothing later | source check in `Tools` `case "confirm"`: `Guard.approved(` only under `answer.startsWith("APPROVED") && !BuddyService.BYPASSED.equals(answer)` |
+| Skipped opener, then the mode changes (F1) | `BrowserTools.dialogAsks(false, false, "Pay $20?")` true (skipped, Bypass over: asked), `(false, true, "Pay $20?")` true, `(true, false, "Pay $20?")` false (a person's approval outside Bypass still covers it); source checks: `approve` sets `skipped[0] = BuddyService.BYPASSED.equals(answer)`, the tap has `approved = !skipped[0]`, Enter passes `risky && !skipped[0]` to `pendingDialog` |
 | Exceptions keep their card | via the stand-in with a Bypass lead's member: `cat ~/.ssh/id_ed25519`, `gh auth token`, `cat .env`, `echo payment` each show 1 card; source checks that the kept sites still don't opt in: `PhoneTools.clipboardRead` and `Tools.openUrlChecked` and `Team.change` call the two-argument `askConfirm`, `askOwn` and money in `Tools.ask` go to `WebDevices.askOnPhone`, `phoneShell` passes `!own && !remote && !Bypass.secretOrMoney(cmd)` |
-| No privilege expansion | `Tools.helperRefused(name, true)` is true for `buddy_settings`, `update_buddy`, `install_apk`, `wait_for_install`, `team`, `team_change`, `team_start`, `schedule_message`, `add_notification_rule`, `cancel_scheduled`, `take_photo`, `share`, `notify`, `point_out`, `reply_notification`; source check that `Tools.call` tests `helperRefused(name, true)` and refuses `ask` in the `Helpers.works` branch before dispatch |
+| No privilege expansion | `Tools.helperRefused(name, true)` is true for `buddy_settings`, `update_buddy`, `install_apk`, `wait_for_install`, `team`, `team_change`, `team_start`, `schedule_message`, `add_notification_rule`, `cancel_scheduled`, `take_photo`, `share`, `notify`, `point_out`, `reply_notification`; source checks on the body of `Tools.call0` (from its signature to the `"team".equals(name)` dispatch): the `Helpers.works` branch tests `helperRefused(name, true)` and refuses `ask`; the `Helpers.is` branch tests `helperRefused(name, false)` and denies `confirm`; `Tools.helperRefused("run_on_computer", false)` and `("phone_shell", false)` are true (a look-only member runs no Mac or phone command) |
 | Stale membership | member id not in `lead.team`; `lead.team == null`; `works` still true with the team now look-only: all `""` |
 | Non-working | `works == false` under a Bypass lead: `""` (and `"strict"` lead with `works == false`: `""`, as before) |
 | Unrelated sessions | `lead == null` (missing parent); member of a lead in `""` whose own `approvals` is `"bypass"`: `""`; old sub-agent (`member` empty) under a Bypass lead: `""`; a lead that itself has a parent: `""`; lead in a rule's run: `""` |
 | Other modes preserved | lead `"strict"` and `works`: `"strict"`; lead `"routine"`: `""` |
 | Routing at the actual approval sites | source checks: `ChatHub.approvalsFor` contains `Bypass.memberApprovals(s, byId(s.parent), Triggers.ruleRun(s.parent))`; in `BuddyService.askConfirm` (three-argument) `Helpers.lookOnly(this, chat)` comes before `Bypass.skips(bypass, ChatHub.get(this).approvalsFor(chat), Triggers.ruleRun(chat))`, then `noteBypassed(chat, summary)`, all before `card(`; `Bypass.on` still reads `approvalsFor` |
-| Guide | assertion that the Bypass bullet and the team Approvals bullet of `docs/GUIDE.md` mention working members; existing `ChatApprovalsSettingTest` still passes |
+| Guide and shown texts | the string `chat_approvals_bypass_sum`, the settings card for `bypass` (as `ChatApprovalsSettingTest.everyDescriptionOfBypassSaysWhatTheAgentsDo` gets it) and the guide's Bypass bullet each contain "working team members" and "Buddy's cards"; the guide's team Approvals bullet mentions Bypass; existing `ChatApprovalsSettingTest` still passes |
 | CI | the PR's checks, all green |
 
-Pending for `verify.md` (needs the released app and Nicholas, so `VERDICT: PARTIAL` until done): in a Bypass chat
-with a working team, a member runs a harmless command on the MacBook and one `phone_shell` command with no card,
-each with a "✓ Approved by Bypass" step in that member's chat; a command naming a key file still shows the leader's
-card; after setting the chat to Ask the member's next command cards. No run-time fallback is needed beyond the rule
+Pending for `verify.md` (needs the released app and Nicholas, so `VERDICT: PARTIAL` until done). Set up first, or
+the phone half proves nothing (`phone_shell` only reaches the card when the ask switch is in effect and no earlier
+confirm covers the command, `Tools.java:907-915,943-948`): Settings → Background mode set up with Phone commands on,
+Linux tools on in the chat, the chat's "ask before phone commands" in effect (the chat's option on Ask, or unset
+with the Settings switch on), and a command the member did not `confirm` first. Then, in a Bypass chat with a
+working team: a member runs one harmless command on the MacBook (`git status`) and one `phone_shell` command (`date`)
+with no card, each with a "✓ Approved by Bypass" step in that member's chat; a command naming a key file still shows
+the leader's card; with the chat set to Ask the member runs the same two commands again and each shows the leader's
+card. No run-time fallback is needed beyond the rule
 itself: any condition that doesn't hold gives `""`, which is today's card.
 
 ## Risks
@@ -129,7 +165,10 @@ itself: any condition that doesn't hold gives `""`, which is today's card.
   the leader's already do. The kept cards (money, secrets, Buddy itself) are the same backstop. This is the ask.
 - The audit note lives in the member's chat, which is deleted when the team is turned off or the leader removes a
   helper member (Q1).
-- `approvalsFor` is in an upstream file: the edit is one line, the logic is in `Bypass.java`.
+- `approvalsFor` and `BrowserTools` are upstream files: one line in the first, about six in the second (a parameter
+  and two uses); the rule itself is in `Bypass.java`.
+- After Bypass ends, a dialog opened by a skipped tap is judged on its first 300 characters, as in every non-Bypass
+  chat; a risky word only after that is not caught (upstream's rule, unchanged).
 - Source-reading wiring tests break on a harmless refactor of those lines; they are the only way to pin the sites
   without an Android runtime, as 042 and 053 did.
 

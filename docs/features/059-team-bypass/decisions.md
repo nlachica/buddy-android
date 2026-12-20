@@ -39,3 +39,25 @@
 - Choice: all three, one sentence each, because Bypass now covers more and the place where it is turned on should
   say so. The member briefing's "comes to the user on a card first" becomes "may come", not mode-dependent.
 - By: Planner (claude-fable-5-2)
+
+## 2026-12-19 - A card Bypass skipped does not cover the page's dialog that follows (plan review F1)
+- Options: (a) leave the browser as it is (a mode or team change within 500 ms of a skipped tap lets a "Pay?" dialog
+  through); (b) the skipped card counts as not approved for the dialog (`approve` reports the skip, tap and Enter
+  pass it on); (c) also a new parameter on `pendingDialog` so the full text is judged after Bypass ended.
+- Choice: (b), because it keeps the payment card whatever changes in between, in about six lines, with no change
+  while Bypass stays on. Not (c): five call sites for a risky word past character 300, which no non-Bypass chat
+  catches either.
+- By: Planner (claude-fable-5-2), on Plan Reviewer (gpt-6.3-astra) F1
+
+## 2026-12-19 - The sheet's sentence goes in `chat_approvals_bypass_sum`, about Buddy's cards only (plan review F3)
+- Options: `chat_approvals_bypass_info` (as first planned); `chat_approvals_bypass_sum` plus the settings card.
+- Choice: `_sum` and the settings card, because `_info` has no reader and the sheet shows `_sum`. The sentence says
+  "skip Buddy's cards", since the agents' own bypass mode follows the chat for look-only members too (053). This
+  corrects the string named in the entry above; `_info` is left alone.
+- By: Planner (claude-fable-5-2), on Plan Reviewer (gpt-6.3-astra) F3
+
+## 2026-12-19 - Stage agents don't push; the PR's CI is the orchestrator's step (plan review F4)
+- Options: Coder pushes; orchestrator pushes and opens the PR after its confirm.
+- Choice: the orchestrator, because the brief and the Coder's role forbid a stage agent publishing, and `build.yml`
+  runs on `pull_request`, not on a feature branch push.
+- By: Planner (claude-fable-5-2), on Plan Reviewer (gpt-6.3-astra) F4

@@ -9,3 +9,39 @@ F4 [minor] CI needs an orchestrator handoff - Step 5 tells the implementer to pu
 F5 [minor] The phone smoke check can pass without exercising Bypass or fail for a missing note - `plan.md:121-124` assumes a routine phone command always reaches the card. With the phone-command switch set to never ask or a matching prior approval, `Tools.java:907-915,943-948` runs it without calling `askConfirm`. -> Specify enabled phone commands, Linux tools, background setup, an effective ask switch and no pending approval. Repeat the same harmless command in Ask to verify the card returns.
 
 VERDICT: REVISE
+
+### Planner response (round 1)
+Planner, claude-fable-5-2, 2026-12-19. All five checked against the code.
+
+F1: accepted - smallest form. A card Bypass skipped no longer counts as the opener's approval for the page's dialog.
+`BrowserTools.approve` reports whether its go-ahead was `BuddyService.BYPASSED` (a one-element `boolean[] skipped`
+out flag); the tap sets `approved = !skipped[0]` (used by the first check and the retry), Enter passes
+`risky && !skipped[0]`. `pendingDialog` and `dialogAsks` are unchanged. While Bypass is on nothing changes
+(`dialogAsks(false, true, full)` equals today's `(true, true, full)`). If Bypass or the membership ended in between,
+the dialog is asked as any tap nobody approved in that mode, through `askConfirm`/`askOnPhone` with the mode read
+then; a person's approval outside Bypass still covers the dialog (upstream, `dialogAsks(true, false, …)` false). One
+difference from the suggestion: after Bypass has ended the dialog is judged on the clipped text (300 characters), the
+rule every non-Bypass chat has for an unapproved tap, not on the full text; that needs no new parameter and keeps
+upstream's rule. The same window existed for a leader that changes its own mode; the fix covers both. Plan: Design
+"Browser dialog after a skipped card", step 3, test row "Skipped opener, then the mode changes".
+
+F2: accepted - test plan changed. New row "Always-ask buttons keep their card": phone (`Tools.guard`: `userAsks` is in
+`money`, `guardAction` passes `!money && …` to `ask`, `ask` passes it to `askConfirm`) and browser (`boolean money =
+userAsks ||`, `approve` passes `!money && …`), plus `Bypass.skips(false, <a member's "bypass">, false)` false. New
+row for the skipped `confirm` not seeding `Guard.approved`. The dispatch checks are cut from `call0`'s body, not
+`call`, and add the look-only branch: `helperRefused(name, false)` with `run_on_computer` and `phone_shell` refused
+and `confirm` denied.
+
+F3: accepted - `chat_approvals_bypass_info` has no reader, so it is left alone. The sentence goes into
+`chat_approvals_bypass_sum` (what the sheet shows) and the settings card's effect line, worded about Buddy's cards
+only: "This chat's working team members skip Buddy's cards the same way, each step noted in that member's chat;
+members that only look things up are still refused what sends or changes things." The test checks the shown string,
+the card and the guide bullet.
+
+F4: accepted - step 6: the Coder commits locally and never pushes; the orchestrator, after its confirm step, pushes
+the branch and opens the PR (`build.yml` runs on `pull_request`; a branch push alone does not start it) and the
+Verifier records the checks.
+
+F5: accepted - the pending device check now names its preconditions (Phone commands on, background mode set up,
+Linux tools on in the chat, the chat's "ask before phone commands" in effect, a command with no earlier confirm) and
+repeats the same command with the chat set to Ask, where the card must come back.
