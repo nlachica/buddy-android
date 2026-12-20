@@ -40,3 +40,9 @@
 - Options were letting every queued write finish or checking the state request's identity through its draw.
 - Choice is to reuse the request identity. A disconnected draw may be sleeping before a retry when the glasses reconnect. Allow a call already sent to settle, skip further stale payloads and withhold acknowledgement until the fresh view is drawn.
 - By Planner (GPT-6.3 Astra)
+
+## 2026-12-19 - Wake requests a refresh and leaves completion to the poll loop
+- Options were waiting for the new phone draw in `redraw()` or letting the existing loop finish it.
+- Choice is to return immediately after requesting a phone refresh. Local replay still returns the queued draw promise. Both event hooks already ignore the return value. Tests answer the fresh GET explicitly.
+- The GET forwards the existing 40-second timeout to its controller until the response is read. This works without `AbortSignal.any` or a second timeout path. Wake also aborts the draw's signal so clicks stop immediately on an interrupted write.
+- By Coder (GPT-6.3 Astra)

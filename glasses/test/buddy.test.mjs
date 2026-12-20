@@ -43,14 +43,6 @@ test('draws only when v changes', async () => {
   assert.deepEqual(r.drawn, [[null, null], ['Buddy', 'Hi'], [null, null]]); // last: the end marker
 });
 
-test('redraw writes the shown screen again', async () => {
-  const r = rig({ answers: [st('a', 'reply', 'Hi')] });
-  await r.buddy.run();
-  r.drawn.length = 0;
-  await r.buddy.redraw();
-  assert.equal(r.drawn.length, 1);
-});
-
 test('a refused write is repeated, then tried again with the next poll', async () => {
   const once = rig({ answers: [st('a', 'reply', 'Hi')], drawFails: 1 });
   await once.buddy.run();
@@ -78,6 +70,8 @@ test('401 drops the token and asks to pair', async () => {
   await new Promise((s) => setTimeout(s, 10));
   assert.equal(r.saved.token, undefined);
   assert.deepEqual(r.drawn.at(-1), ['Buddy', 'Click to pair']);
+  await r.buddy.redraw();
+  assert.deepEqual(r.drawn, Array(2).fill(['Buddy', 'Click to pair']));
   void run; // waits for a pairing, like the page does
 });
 
@@ -298,23 +292,31 @@ async function live() {
   };
   let next;
   h.buddy = createBuddy({
-    base: 'http://x', sleep: async (ms) => { sleeps.push(ms); },
+    base: 'http://x', sleep: async (ms) => { sleeps.push(ms); await h.sleeping; },
     store: { get: async () => 'tok', set: async () => {}, remove: async () => {} },
-    draw: async (s, b) => {
-      await sdkDraw(display, (text) => { h.mirror = text; }, s, b);
-      drawn.push([s, b]);
+    draw: async (s, b, signal) => {
+      await sdkDraw(display, (text) => { h.mirror = text; }, s, b, signal);
+      if (!signal?.aborted) drawn.push([s, b]);
     },
     fetch: async (url, init = {}) => {
       if (init.method === 'POST') {
         h.auth = init.headers.Authorization;
+        h.postSignal = init.signal;
         posts.push(JSON.parse(init.body));
         return reply(200, h.onPost());
       }
       urls.push(url);
-      return new Promise((r) => { next = r; });
+      h.signal = init.signal;
+      return new Promise((resolve, reject) => {
+        next = resolve;
+        init.signal.addEventListener('abort', () => {
+          if (!h.ignoreAbort) reject(init.signal.reason);
+        });
+      });
     },
   });
   h.answer = async (res) => { next(res); await tick(); };
+  h.wake = async () => { await h.buddy.redraw(); await tick(); };
   h.hold = () => { let release; h.held = new Promise((r) => { release = r; }); return async () => { h.held = null; release(); await tick(); }; };
   h.clickV = async () => { const n = posts.length; await press(h.buddy); return posts.length > n ? posts.at(-1).v : null; };
   void h.buddy.run(); // the last poll is never answered
@@ -458,7 +460,8 @@ for (const [name, v] of [['idle', 'i'], ['last', 'l']]) {
   test(`after a redraw a click carries the page up until the ${name} screen is drawn`, async () => {
     const h = await live();
     await h.answer(page1());
-    await h.buddy.redraw();
+    await h.wake();
+    await h.answer(page1());
     const release = h.hold();
     await h.answer(nexts[name]);
     assert.equal(await h.clickV(), 'p1');
@@ -470,11 +473,13 @@ for (const [name, v] of [['idle', 'i'], ['last', 'l']]) {
 test('a click while a redraw is still writing carries the page up', async () => {
   const h = await live();
   await h.answer(page1());
+  await h.wake();
+  assert.equal(await h.clickV(), 'p1');
   const release = h.hold();
-  const redrawn = h.buddy.redraw();
+  await h.answer(page1());
   assert.equal(await h.clickV(), 'p1');
   await release();
-  await redrawn;
+  assert.deepEqual(h.calls.slice(2), h.calls.slice(0, 2));
 });
 
 for (const [name, v] of [['middle', 'p2'], ['last', 'l'], ['idle', 'i']]) {
@@ -495,9 +500,11 @@ test('after a failed redraw a click posts nothing until the next answer is drawn
   const h = await live();
   await h.answer(page1());
   h.fails = 3;
-  await h.buddy.redraw();
+  await h.wake();
+  await h.answer(page1());
   assert.equal(await h.clickV(), null);
-  await h.answer(page1()); // the poll in flight answers the same state
+  assert.equal(h.urls.at(-1), poll(''));
+  await h.answer(page1());
   assert.equal(await h.clickV(), 'p1');
 });
 
@@ -539,7 +546,136 @@ test('narration redraws without clicks and echoes the final version only after a
   assert.equal(h.urls.length, 4);
   await release();
   assert.equal(h.urls.at(-1), 'http://x/glasses/state?v=l&pages=1');
-  await h.buddy.redraw();
+  await h.wake();
+  let finish;
+  h.beforeWrite = ({ id }) => id === 2 && new Promise((r) => { finish = r; });
+  await h.answer(nexts.last);
+  assert.equal(h.urls.at(-1), poll(''));
+  finish();
+  await tick();
+  assert.equal(h.urls.at(-1), poll('l'));
   assert.deepEqual(h.drawn.slice(-2), Array(2).fill(['Buddy', '3/3 - end\nthree']));
   assert.deepEqual(h.posts, []);
+});
+
+test('simultaneous wakes cancel one long poll and restore even unchanged idle', async () => {
+  const h = await live();
+  await h.answer(nexts.idle);
+  const old = h.signal;
+  h.labels.set(2, box('stale'));
+  h.buddy.redraw();
+  await h.wake();
+  assert.equal(old.aborted, true);
+  assert.deepEqual(h.urls, [poll(''), poll('i'), poll('')]);
+  assert.deepEqual(h.sleeps, []);
+  assert.deepEqual(h.calls, blank);
+  await h.answer(nexts.idle);
+  assertBlank(h);
+  assert.deepEqual(h.calls, [...blank, ...blank]);
+  assert.equal(h.urls.at(-1), poll('i'));
+});
+
+test('a late pre-wake answer cannot restore an expired page or overwrite the fresh cursor', async () => {
+  const h = await live();
+  await h.answer(page1());
+  h.ignoreAbort = true;
+  await h.wake();
+  await h.answer(nexts.middle);
+  assert.deepEqual(h.urls, [poll(''), poll('p1'), poll('')]);
+  assert.equal(h.calls.length, 2);
+  await h.answer(nexts.idle);
+  assert.deepEqual(h.calls.slice(2), blank);
+  assertBlank(h);
+  assert.equal(h.urls.at(-1), poll('i'));
+});
+
+for (const phase of ['header', 'body', 'retry']) {
+  test(`wake during a reply ${phase} skips stale writes, mirror and echo`, async () => {
+    const h = await live();
+    await h.answer(nexts.idle);
+    let release;
+    const held = new Promise((r) => { release = r; });
+    if (phase === 'retry') {
+      h.fails = 1;
+      h.sleeping = held;
+    } else {
+      h.beforeWrite = ({ id }) => id === (phase === 'header' ? 1 : 2) && held;
+    }
+    await h.answer(st('a', 'reply', 'expired'));
+    await h.wake();
+    assert.equal(await h.clickV(), null);
+    release();
+    await tick();
+    assert.deepEqual(h.sleeps, phase === 'retry' ? [1000] : []);
+    assert.deepEqual(h.calls.slice(2), phase === 'body' ? [header('Buddy'), box('expired')] : [header('Buddy')]);
+    assert.equal(h.mirror, '');
+    assert.equal(await h.clickV(), null);
+    assert.deepEqual(h.urls, [poll(''), poll('i'), poll('')]);
+    await h.answer(nexts.idle);
+    assertBlank(h);
+    assert.equal(await h.clickV(), 'i');
+  });
+}
+
+test('a failed idle refresh retries with an empty cursor and restores clicks after both writes', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const h = await live();
+  await h.answer(nexts.idle);
+  await h.wake();
+  h.fails = 3;
+  await h.answer(nexts.idle);
+  assert.equal(await h.clickV(), null);
+  assert.deepEqual(h.sleeps, [1000, 1000]);
+  assert.deepEqual(h.urls, [poll(''), poll('i'), poll(''), poll('')]);
+  await h.answer(nexts.idle);
+  assertBlank(h);
+  assert.equal(await h.clickV(), 'i');
+});
+
+test('a real poll timeout backs off, and a local warning replays only until a phone view is selected', async (t) => {
+  let timeout;
+  t.mock.method(AbortSignal, 'timeout', (ms) => {
+    assert.equal(ms, 40000);
+    timeout = new AbortController();
+    return timeout.signal;
+  });
+  const h = await live();
+  timeout.abort();
+  await tick();
+  assert.deepEqual(h.sleeps, [2000]);
+  const pending = h.signal;
+  await h.wake();
+  assert.equal(pending.aborted, false);
+  assert.deepEqual(h.drawn, Array(2).fill(['Buddy', 'Buddy not reachable']));
+  h.fails = 3;
+  await h.answer(page1());
+  await h.wake();
+  assert.equal(h.drawn.length, 2);
+  await h.answer(nexts.idle);
+  assertBlank(h);
+});
+
+test('wake leaves a pending talk POST alone and cancels a late idle fallback', async () => {
+  const h = await live();
+  await h.answer(nexts.idle);
+  let finish;
+  h.onPost = () => new Promise((resolve) => { finish = resolve; });
+  const click = press(h.buddy);
+  await h.wake();
+  assert.equal(h.postSignal.aborted, false);
+  finish({ result: 'listening' });
+  await click;
+  await h.answer(st('l', 'listening'));
+  let reject;
+  h.beforeWrite = () => new Promise((_, fail) => { reject = fail; });
+  await h.answer(nexts.idle);
+  await h.wake();
+  reject({ code: 'INVALID_REQUEST' });
+  await tick();
+  assert.deepEqual(h.calls.slice(4), [blank[0]]);
+  assert.deepEqual(h.sleeps, []);
+  assert.equal(h.urls.at(-1), poll(''));
+  h.beforeWrite = null;
+  await h.answer(nexts.idle);
+  assertBlank(h);
 });

@@ -27,31 +27,35 @@ export const sdkStore = (s) => ({
   remove: (k) => s.remove(k),
 });
 
-export async function sdkDraw(display, say, status, body) {
+export async function sdkDraw(display, say, status, body, signal) {
   const idle = status === null;
   const header = { id: 1, x: 10, y: 10, width: 580, height: 60, border: 0, radius: 0, text: status ?? ' ' };
   const box = { id: 2, x: 10, y: 80, width: 580, height: 260, border: idle ? 0 : 1, radius: idle ? 0 : 8, text: body ?? ' ' };
   // The SDK rejects empty strings. Replace private text first, without clearing other labels.
   if (idle) say('');
   for (const label of idle ? [box, header] : [header, box]) {
+    if (signal?.aborted) return;
     try { await display.updateText(label); } catch (e) {
-      if (!idle || e?.code !== 'INVALID_REQUEST') throw e;
+      if (signal?.aborted || !idle || e?.code !== 'INVALID_REQUEST') throw e;
       console.warn('Buddy: blank label refused, using generic text');
       await display.updateText({ ...label, text: LABEL.idle[label.id - 1] });
     }
   }
-  if (!idle) say(status + ': ' + body);
+  if (!idle && !signal?.aborted) say(status + ': ' + body);
 }
 
 export function createBuddy({ base, fetch, draw, sleep, store, alive = () => true, onCode = () => {} }) {
   // drawnV is what the display holds: a state's v, '' for a message of our own, null when unknown (a failed write).
-  let token = null, v = '', drawnV = null, cur = null, msg = null, tries = 0, wake = null, pairing = false;
+  let token = null, v = '', drawnV = null, local = null, msg = null, tries = 0, wake = null, pairing = false;
+  let poll = null;
   let chain = Promise.resolve();
 
   // Both boxes, repeated up to twice (BUSY, RATE_LIMITED). True once both were written.
-  const write = async (status, body) => {
+  const write = async (status, body, signal) => {
     for (let i = 0; ; i++) {
-      try { await draw(status, body); return true; } catch {
+      if (signal?.aborted) return false;
+      try { await draw(status, body, signal); return true; } catch {
+        if (signal?.aborted || !alive()) return false;
         if (i === 2) {
           if (status === null) console.warn('Buddy: idle display write failed');
           return false;
@@ -60,12 +64,15 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
       }
     }
   };
-  const show = (status, body, ver = '') => {
-    cur = [status, body, ver];
+  const show = (status, body, ver = '', signal) => {
+    local = ver === '' ? [status, body] : null;
     return (chain = chain.then(async () => {
+      if (signal?.aborted) return false;
+      // A wake during this draw leaves a partial screen, even while the SDK call is still pending.
+      signal?.addEventListener('abort', () => { drawnV = null; });
       // The next-page status line may show before the write ends: a click made on it must not start a turn.
       if (ver.startsWith('p') && !drawnV?.startsWith('p')) drawnV = null;
-      const ok = await write(status, body);
+      const ok = await write(status, body, signal) && !signal?.aborted;
       drawnV = ok ? ver : null; // only here, when the write ends: until then the display holds the old one
       return ok;
     }));
@@ -79,7 +86,7 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
     const r = await fetch(base + path, {
       ...init,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
-      signal: AbortSignal.timeout(40000), // the poll answers within 25 s
+      signal: init.signal ?? AbortSignal.timeout(40000),
     });
     return { status: r.status, body: await r.json().catch(() => ({})) };
   };
@@ -95,9 +102,17 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
         continue;
       }
       let res;
-      const t = token;
-      try { res = await api('/glasses/state?v=' + encodeURIComponent(v) + '&pages=1'); } catch { res = null; }
-      if (token !== t) continue; // paired again meanwhile: this answer belongs to the old token
+      const t = token, fresh = v === '';
+      const request = poll = new AbortController();
+      // Wake can also interrupt the draw. The 40 s network timeout ends with the GET.
+      const timeout = AbortSignal.timeout(40000);
+      const abort = () => request.abort();
+      timeout.addEventListener('abort', abort);
+      try {
+        res = await api('/glasses/state?v=' + encodeURIComponent(v) + '&pages=1', { signal: request.signal });
+      } catch { res = null; } finally { timeout.removeEventListener('abort', abort); }
+      if (poll !== request || token !== t) continue; // wake or new pairing superseded this poll
+      if (request.signal.aborted) res = null;
       if (res && res.status === 401) { await lose(); continue; }
       if (res && res.status === 403 && res.body.error === 'off') { await says(OFF); await sleep(30000); continue; }
       if (!res || res.status !== 200) {
@@ -107,12 +122,18 @@ export function createBuddy({ base, fetch, draw, sleep, store, alive = () => tru
       }
       tries = 0; msg = null; v = res.body.v;
       // A failed write: forget v, so Buddy answers the next poll at once and the write is tried again.
-      if (v !== drawnV && !(await show(...screen(res.body), v))) v = '';
+      if ((fresh || v !== drawnV) && !(await show(...screen(res.body), v, request.signal))) v = '';
     }
   }
 
-  // Draw what is on the glasses again (the glasses reconnected or the page woke up).
-  const redraw = () => cur && show(...cur);
+  // Replay only local messages. A phone view may have expired, so request a fresh one in run().
+  const redraw = () => {
+    if (local) return show(...local);
+    const old = poll;
+    poll = null;
+    v = '';
+    old?.abort();
+  };
 
   async function pair() {
     if (pairing) return;
