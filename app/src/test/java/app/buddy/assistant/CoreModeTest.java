@@ -119,20 +119,28 @@ public class CoreModeTest {
         assertFalse(s.needsClose());
     }
 
-    @Test public void anUnclosedHoldIsNotReplaced() {
-        CoreMode.State s = new CoreMode.State(null);
-        assertTrue(s.mayHold("g"));
-        s.begin("g", "a", 0);
-        s.off();
-        s.closing();
-        s.closed(false);
-        assertEquals(ENTER, s.take(START, 1));
-        assertFalse("the Glasses chat changed", s.mayHold("new"));
-        assertTrue(s.mayHold("g"));
-        assertTrue(s.needsClose());
-        s.closing();
-        s.closed(true);
-        assertTrue(s.mayHold("new"));
+    @Test public void anUnclosedHoldIsNotReplaced() throws Exception {
+        java.lang.reflect.Field context = BuddyApp.class.getDeclaredField("ctx");
+        context.setAccessible(true);
+        Object previous = context.get(null);
+        try {
+            context.set(null, FakePrefs.context());
+            CoreMode.State s = new CoreMode.State(null);
+            assertTrue(s.mayHold("g"));
+            s.begin("g", "a", 0);
+            s.off();
+            s.closing();
+            s.closed(false);
+            assertEquals(ENTER, s.take(START, 1));
+            assertFalse("the Glasses chat changed", s.mayHold("new"));
+            assertTrue(s.mayHold("g"));
+            assertTrue(s.needsClose());
+            s.closing();
+            s.closed(true);
+            assertTrue(s.mayHold("new"));
+        } finally {
+            context.set(null, previous);
+        }
     }
 
     @Test public void noScreenWithoutTheHoldOnDisk() {

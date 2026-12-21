@@ -55,6 +55,7 @@ final class Events {
     /** The service started: from now on these events can start runs. */
     static void start(BuddyService svc) {
         if (receiver != null) return;
+        MemoPhone.start(svc);
         receiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent i) {
@@ -136,6 +137,7 @@ final class Events {
     }
 
     static void stop(Context c) {
+        MemoPhone.stop();
         try {
             if (receiver != null) c.unregisterReceiver(receiver);
         } catch (Exception ignored) {
@@ -200,6 +202,7 @@ final class Events {
     }
 
     private static void unlocked(Context c) {
+        MemoPhone.unlocked();
         fire(c, UNLOCK, null); // (the day's first, per chat: see fire)
     }
 

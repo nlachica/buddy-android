@@ -53,6 +53,7 @@ final class CoreMode {
      * the display is known to be gone, also across a restart. Any thread.
      */
     static boolean holds(String chat) {
+        if (MemoCollector.KEY.equals(chat)) return true;
         return chat != null && BuddyApp.context() != null && state().holds(chat);
     }
 
@@ -71,6 +72,7 @@ final class CoreMode {
     }
 
     static boolean hides(BuddyService svc, int display) {
+        if (MemoPhone.holding()) return true;
         if (!holding()) return false;
         List<AccessibilityWindowInfo> windows = svc.getWindowsOnAllDisplays().get(display);
         if (windows != null) for (AccessibilityWindowInfo w : windows) if (hides(w)) return true;
@@ -140,7 +142,7 @@ final class CoreMode {
 
         /** A hold still to be closed is not given up for another chat's. */
         boolean mayHold(String chat) {
-            return held == null || held.equals(chat);
+            return !MemoPhone.holding() && (held == null || held.equals(chat));
         }
 
         Route take(Command c, long now) {
@@ -305,6 +307,14 @@ final class CoreMode {
         }
 
         private void enter(GlassesLink.Reply r) {
+            // Admission through State.begin and trial acquisition must be mutually exclusive.
+            synchronized (MemoPhone.class) {
+                if (MemoPhone.holding()) say(r, app.getString(R.string.core_busy));
+                else enterIdle(r);
+            }
+        }
+
+        private void enterIdle(GlassesLink.Reply r) {
             if (!Background.setUp(app)) {
                 say(r, app.getString(R.string.core_err_setup));
                 return;
