@@ -14,6 +14,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.Socket;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -470,6 +472,48 @@ final class GlassesLink {
         }
     }
 
+    static final int RETRY_MS = 10000;
+
+    /** 065: one ask and its retries share the same reply from the start. Main thread only. */
+    static final class Shared implements Reply {
+        private final List<Reply> replies = new ArrayList<>();
+        private final List<String> history = new ArrayList<>();
+        private final String key;
+        private final long at;
+        private boolean ended;
+
+        Shared(Reply first, String key, long at) {
+            replies.add(first);
+            this.key = key;
+            this.at = at;
+        }
+
+        boolean join(Reply r, String key, long now) {
+            if (ended || now - at > RETRY_MS || key.isEmpty() || !this.key.equals(key)) return false;
+            for (String words : history) r.text(words);
+            replies.add(r);
+            return true;
+        }
+
+        @Override public void text(String words) {
+            if (ended) return;
+            history.add(words);
+            for (Reply r : replies) r.text(words);
+        }
+
+        @Override public void end() {
+            if (ended) return;
+            ended = true;
+            history.clear();
+            for (Reply r : replies) r.end();
+        }
+
+        @Override public boolean gone() {
+            for (Reply r : replies) if (!r.gone()) return false;
+            return true;
+        }
+    }
+
     enum Phrase { NONE, WORKING, CARD, QUESTION, HANDOVER }
     enum End { RUNNING, QUEUED, ANSWERED, NO_REPLY }
 
@@ -496,11 +540,117 @@ final class GlassesLink {
                 .replaceAll("\\s+", " ").trim() + " ";
     }
 
-    /**
-     * The option that words pick, or NONE (the user's own answer) or UNCLEAR (two or more named). A position counts only
-     * as the whole utterance: "in two weeks" is not the second option.
-     */
-    static int choice(List<String> options, String words) {
+    /** 065: keep contractions together and treat other punctuation as word boundaries. */
+    static List<String> words(String text) {
+        List<String> words = new ArrayList<>();
+        String lower = text.toLowerCase(Locale.ROOT).replace("'", "").replace("’", "");
+        for (String word : lower.split("[^\\p{L}\\p{N}]+")) {
+            if (!word.isEmpty()) words.add(word);
+        }
+        return words;
+    }
+
+    static String key(String text) {
+        return String.join(" ", words(text));
+    }
+
+    static final int ECHO_WORDS = 3, ECHO_MS = 60000, WORD_MS = 400;
+
+    /** Count each word once per occurrence, within one stretch of the reading. */
+    static boolean echo(List<String> heard, List<String> spoken) {
+        int n = heard.size(), window = n + n / 3 + 1;
+        if (n < ECHO_WORDS || spoken.size() * 10 < n * 7) return false;
+        Map<String, Integer> needed = new HashMap<>();
+        for (String word : heard) needed.merge(word, 1, Integer::sum);
+        int matches = 0;
+        for (int i = 0; i < spoken.size(); i++) {
+            if (i >= window) {
+                String old = spoken.get(i - window);
+                if (needed.containsKey(old) && needed.merge(old, 1, Integer::sum) > 0) matches--;
+            }
+            String word = spoken.get(i);
+            if (needed.containsKey(word) && needed.merge(word, -1, Integer::sum) >= 0) matches++;
+            if (matches * 10 >= n * 7) return true;
+        }
+        return false;
+    }
+
+    /** 065: recent glasses readings, each with its own estimated end. Main thread only. */
+    static final class Said {
+        private static final class Reading {
+            final List<String> words;
+            final long until;
+
+            Reading(String text, long now) {
+                words = words(text);
+                until = now + ECHO_MS + WORD_MS * Math.min(words.size(), 600);
+            }
+        }
+
+        private final List<Reading> readings = new ArrayList<>();
+
+        void add(String text, long now) {
+            readings.removeIf(r -> now > r.until);
+            readings.add(new Reading(text, now));
+        }
+
+        boolean heard(List<String> heard, long now) {
+            return heard(heard, now, null, null);
+        }
+
+        boolean heardAnswer(String text, long now, int pick, List<String> options, String template) {
+            if (pick < 0) return heard(words(text), now);
+            return alone(options, text) < 0 && heard(words(text), now, options.get(pick), template);
+        }
+
+        boolean heard(List<String> heard, long now, String label, String template) {
+            readings.removeIf(r -> now > r.until);
+            for (Reading r : readings) {
+                if (!echo(heard, r.words)) continue;
+                if (label == null || framed(heard, r.words, words(label), template)) return true;
+            }
+            return false;
+        }
+
+        /** A label in a sentence can be a real answer even when all its words were read out. */
+        private static boolean framed(List<String> heard, List<String> spoken, List<String> label, String template) {
+            if (label.isEmpty() || template == null) return false;
+            int question = template.indexOf("%1$s"), options = template.indexOf("%2$s");
+            if (question < 0 || options < question + 4) return false;
+            for (String part : new String[]{template.substring(0, question), template.substring(question + 4, options)}) {
+                List<String> marker = words(part);
+                if (!marker.isEmpty() && outside(heard, label, marker) && outside(spoken, label, marker)) return true;
+            }
+            return false;
+        }
+
+        private static boolean outside(List<String> text, List<String> label, List<String> marker) {
+            int at = Collections.indexOfSubList(text, label);
+            return at >= 0 && (Collections.indexOfSubList(text.subList(0, at), marker) >= 0
+                    || Collections.indexOfSubList(text.subList(at + label.size(), text.size()), marker) >= 0);
+        }
+    }
+
+    private static final Said SAID = new Said();
+    private static final Consumer<String> LOG = line -> Log.i("BuddyGlasses", line);
+
+    static void spoke(String words) {
+        SAID.add(words, SystemClock.elapsedRealtime());
+    }
+
+    static boolean echoed(List<String> heard, Reply r) {
+        return dropEcho(SAID.heard(heard, SystemClock.elapsedRealtime()), r, LOG);
+    }
+
+    static boolean dropEcho(boolean match, Reply r, Consumer<String> log) {
+        if (!match) return false;
+        log.accept("echo dropped");
+        r.end();
+        return true;
+    }
+
+    /** A whole label or position only: "in two weeks" is not the second option. */
+    static int alone(List<String> options, String words) {
         String heard = plain(words);
         int found = NONE; // the whole utterance: as written first ("5" beside "-5"), then without punctuation
         for (int i = 0; i < options.size(); i++) {
@@ -519,6 +669,14 @@ final class GlassesLink {
             if (heard.trim().matches("(the )?(" + POSITIONS[i] + ")( one| option)?|(number |option )?("
                     + NUMBERS[i] + ")")) return i;
         }
+        return NONE;
+    }
+
+    /** The option that words pick, or NONE (the user's own answer) or UNCLEAR (two or more named). */
+    static int choice(List<String> options, String words) {
+        int found = alone(options, words);
+        if (found != NONE) return found;
+        String heard = plain(words);
         for (int i = 0; i < options.size(); i++) {
             String option = plain(options.get(i));
             if (option.trim().isEmpty() || !heard.contains(option)) continue;
@@ -639,11 +797,13 @@ final class GlassesLink {
     /** Only ask enters from a socket thread. */
     private static final class Phone implements Asker {
         static final GlassesLink link = new GlassesLink(() -> Secrets.get(BuddyApp.context(), KEY),
-                new Phone(), line -> Log.i("BuddyGlasses", line), 30000);
+                new Phone(), LOG, 30000);
         private final Handler main = new Handler(Looper.getMainLooper());
         private final Context app = BuddyApp.context();
         /** By chat id: two chats can be answering at once, and each keeps its promise to notify. */
         private final Map<String, Turn> turns = new HashMap<>();
+        /** The first send may itself make the last-used chat busy, changing target() for its retry. */
+        private Turn latest;
 
         @Override public void ask(String text, Reply r) {
             main.post(() -> deliver(text, r));
@@ -656,7 +816,14 @@ final class GlassesLink {
                 return;
             }
             if (CoreMode.take(text, r)) return; // 054, before takesAnswer: in Core mode nothing answers another chat
-            if (takesAnswer(text, r)) return;
+            long now = SystemClock.elapsedRealtime();
+            if (takesAnswer(text, r, now)) return;
+            String key = key(text);
+            if (latest != null && latest.reply.join(r, key, now)) {
+                Log.i("BuddyGlasses", "retry joined");
+                return;
+            }
+            if (echoed(words(text), r)) return;
             ChatHub hub = ChatHub.get(app);
             Sessions.Session ses = target("last_used".equals(Prefs.glassesTarget(app)), hub.sessions.all,
                     id -> Triggers.keptChat(app, id), s -> Helper.live(app, s.id));
@@ -673,6 +840,10 @@ final class GlassesLink {
             }
             Log.i("BuddyGlasses", where);
             Turn before = turns.get(ses.id);
+            if (before != null && before.reply.join(r, key, now)) {
+                Log.i("BuddyGlasses", "retry joined");
+                return;
+            }
             if (before != null) hub.removeListener(before); // (this question is not a typed message that takes over)
             String refusal = hub.sendGlasses(ses, text);
             if (refusal != null) {
@@ -682,14 +853,15 @@ final class GlassesLink {
                 return;
             }
             if (before != null) before.release(); // a note to the running chat takes over its replies
-            Turn turn = new Turn(ses, r);
+            Turn turn = new Turn(ses, new Shared(r, key, now));
             turns.put(ses.id, turn);
+            latest = turn;
             turn.listen(hub);
             Voice.warm(app); // 050: start the engine now, not when the reply is there
         }
 
         /** 052: true when text answers the question a turn here just said; nothing goes to the chat then. */
-        private boolean takesAnswer(String text, Reply r) {
+        private boolean takesAnswer(String text, Reply r, long now) {
             Bubble b = BuddyService.get().bubble();
             Object q = b == null ? null : b.voiceCard();
             Sessions.Session ses = q == null ? null : b.pendingChat();
@@ -697,6 +869,12 @@ final class GlassesLink {
             List<String> options = before == null ? null : b.pendingOptions();
             int pick = answer(before == null ? null : before.asked, q, options, text);
             if (pick == NOT_ASKED) return false;
+            if (before.reply.join(r, key(text), now)) {
+                Log.i("BuddyGlasses", "retry joined");
+                return true;
+            }
+            if (dropEcho(SAID.heardAnswer(text, now, pick, options, app.getString(R.string.voice_card_question)),
+                    r, LOG)) return true;
             if (pick == UNCLEAR) { // text only: nothing spoken for MemoMind's microphone to hear
                 Log.i("BuddyGlasses", "answer unclear");
                 r.text(app.getString(R.string.memo_unclear, android.text.TextUtils.join(", ", options)));
@@ -714,11 +892,13 @@ final class GlassesLink {
             }
             String got = app.getString(R.string.memo_picked,
                     heard.length() > 80 ? heard.substring(0, 80) + "…" : heard); // so a mishearing is noticed
-            r.text(got);
+            Shared out = new Shared(r, key(text), now);
+            out.text(got);
             Voice.speak(app, got, true);
             before.release(); // its reply has ended: the rest of the run goes on this one
-            Turn turn = new Turn(ses, r);
+            Turn turn = new Turn(ses, out);
             turns.put(ses.id, turn);
+            latest = turn;
             turn.listen(ChatHub.get(app));
             return true;
         }
@@ -726,7 +906,7 @@ final class GlassesLink {
         /** One question in one chat, until its run ends. Main thread. */
         private final class Turn implements ChatHub.Listener, Runnable {
             private final Sessions.Session chat;
-            private final Reply reply;
+            private final Shared reply;
             private final long start = SystemClock.elapsedRealtime();
             private boolean said, answered, card, handed, done;
             /** 052: the question card this turn said (Bubble.voiceCard), and when. */
@@ -734,7 +914,7 @@ final class GlassesLink {
             private long askedAt;
             private PowerManager.WakeLock wake;
 
-            Turn(Sessions.Session chat, Reply reply) {
+            Turn(Sessions.Session chat, Shared reply) {
                 this.chat = chat;
                 this.reply = reply;
             }
@@ -851,6 +1031,7 @@ final class GlassesLink {
             void release() {
                 if (done) return;
                 done = true;
+                if (latest == this) latest = null;
                 if (!handed) reply.end();
                 main.removeCallbacks(this);
                 ChatHub.get(app).removeListener(this);

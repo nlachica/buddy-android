@@ -6,6 +6,7 @@ import static app.buddy.assistant.CoreMode.Outcome.*;
 import static app.buddy.assistant.CoreMode.Route.*;
 import static org.junit.Assert.*;
 
+import java.util.Collections;
 import org.junit.Test;
 
 public class CoreModeTest {
@@ -29,6 +30,78 @@ public class CoreModeTest {
         assertEquals(SAY_OFF, s.take(CoreMode.Command.EXIT, 0));
         assertEquals(ENTER, s.take(START, 0));
         assertFalse(s.on);
+    }
+
+    private static void replay(CoreMode.State s, String words, long now, CoreMode.Route expected) {
+        GlassesLink.Said said = new GlassesLink.Said();
+        said.add(words, now - 1);
+        assertEquals(expected, s.take(CoreMode.command(words), now));
+        GlassesLinkTest.checkDrop(said.heard(GlassesLink.words(words), now), true);
+    }
+
+    @Test public void theIdleAnnouncementCannotRestartItselfOrPreventCleanup() {
+        for (boolean timer : new boolean[]{true, false}) {
+            CoreMode.State s = new CoreMode.State(null);
+            s.end(s.begin("g", "start", 0), true, 0);
+            if (timer) {
+                assertTrue(s.expire(IDLE_MS));
+                s.expired = false; // the timer announced it
+            }
+            replay(s, "Core mode off.", IDLE_MS + 1, SAY_OFF);
+            assertEquals(!timer, s.expired);
+            s.expired = false;
+            assertFalse(s.on);
+            assertTrue(s.needsClose());
+            assertEquals(NORMAL, s.take(NONE, IDLE_MS + 2));
+            assertFalse(s.expired);
+        }
+    }
+
+    @Test public void echoesLeaveOffReadyAndBusyModesAloneAndShortExitStillWorks() {
+        CoreMode.State s = new CoreMode.State(null);
+        replay(s, "Core mode on", 1, ENTER);
+        assertFalse(s.on);
+        assertNull(s.held());
+        assertEquals(ENTER, s.take(CoreMode.command("start core"), 2));
+        s.end(s.begin("g", "start", 2), true, 3);
+        replay(s, "Core mode on", 4, SAY_ON);
+        replay(s, "Core mode off", 5, CoreMode.Route.EXIT);
+        assertTrue(s.on);
+        assertFalse(s.busy);
+        GlassesLinkTest.Recording pending = new GlassesLinkTest.Recording();
+        int op = s.begin("g", pending, 6);
+        replay(s, "The sky is blue", 7, BUSY);
+        replay(s, "Core mode off", 8, CoreMode.Route.EXIT);
+        assertTrue(s.current(op));
+        assertEquals(0, pending.ends);
+        assertFalse(s.needsClose());
+        GlassesLink.Said said = new GlassesLink.Said();
+        said.add("exit core", 8);
+        assertEquals(CoreMode.Route.EXIT, s.take(CoreMode.command("exit core"), 9));
+        GlassesLinkTest.checkDrop(said.heard(GlassesLink.words("exit core"), 9), false);
+        ((GlassesLink.Reply) s.off()).end();
+        assertEquals(1, pending.ends);
+        assertNull(s.off());
+        assertFalse(s.on);
+        assertFalse(s.current(op));
+    }
+
+    @Test public void aLongReadingCanEchoAfterTheCoreStreamEnds() {
+        CoreMode.State s = new CoreMode.State(null);
+        s.end(s.begin("g", "start", 0), true, 0);
+        String middle = "a small red kite flies high above the trees near the lake";
+        String side = String.join(" ", Collections.nCopies(94, "cloud"));
+        GlassesLink.Said said = new GlassesLink.Said();
+        said.add(side + " " + middle + " " + side, 0);
+        assertTrue(GlassesLink.askOver(30000, true));
+        assertEquals(TURN, s.take(CoreMode.command(middle), 45000));
+        GlassesLinkTest.checkDrop(said.heard(GlassesLink.words(middle), 45000), true);
+        assertFalse(s.busy);
+        assertEquals(0, s.lastAt);
+        String next = "Where is the nearest park?";
+        assertEquals(TURN, s.take(CoreMode.command(next), 46000));
+        GlassesLinkTest.checkDrop(said.heard(GlassesLink.words(next), 46000), false);
+        assertTrue(s.current(s.begin("g", "next", 46000)));
     }
 
     @Test public void whileStartingNothingGoesToBuddy() {

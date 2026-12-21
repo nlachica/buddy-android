@@ -273,34 +273,36 @@ final class CoreMode {
             Route route = s.take(c, SystemClock.elapsedRealtime());
             boolean expired = s.expired;
             s.expired = false;
-            switch (route) {
-                case NORMAL:
-                    if (expired) { // said once, on the way to Buddy as usual
-                        Log.i(TAG, "core off idle");
-                        r.text(app.getString(R.string.core_off));
-                        Voice.speak(app, app.getString(R.string.core_off), true);
-                    }
-                    break;
-                case ENTER:
-                    enter(r);
-                    break;
-                case TURN:
-                    run(s.held(), r, text);
-                    break;
-                case EXIT:
-                    GlassesLink.Reply cut = (GlassesLink.Reply) s.off();
-                    if (cut != null) {
-                        done();
-                        cut.end();
-                    }
-                    Log.i(TAG, "core off");
-                    say(r, app.getString(R.string.core_off));
-                    break;
-                case BUSY:
-                    say(r, app.getString(R.string.core_busy));
-                    break;
-                default:
-                    say(r, app.getString(route == Route.SAY_ON ? R.string.core_on : R.string.core_off));
+            if (route == Route.NORMAL || !GlassesLink.echoed(GlassesLink.words(text), r)) {
+                switch (route) {
+                    case NORMAL:
+                        if (expired) { // said once, on the way to Buddy as usual
+                            Log.i(TAG, "core off idle");
+                            r.text(app.getString(R.string.core_off));
+                            Voice.speak(app, app.getString(R.string.core_off), true);
+                        }
+                        break;
+                    case ENTER:
+                        enter(r);
+                        break;
+                    case TURN:
+                        run(s.held(), r, text);
+                        break;
+                    case EXIT:
+                        GlassesLink.Reply cut = (GlassesLink.Reply) s.off();
+                        if (cut != null) {
+                            done();
+                            cut.end();
+                        }
+                        Log.i(TAG, "core off");
+                        say(r, app.getString(R.string.core_off));
+                        break;
+                    case BUSY:
+                        say(r, app.getString(R.string.core_busy));
+                        break;
+                    default:
+                        say(r, app.getString(route == Route.SAY_ON ? R.string.core_on : R.string.core_off));
+                }
             }
             settleNow();
             return route != Route.NORMAL;
