@@ -536,6 +536,7 @@ final class Background {
                 // the hidden screen went dark with the phone's own: such a phone (a Pixel 6a, issue #91). Kept, so
                 // "Keep the screen on while it works" holds the screen for a background chat there, also locked
                 if (why.contains("sleeps and wakes")) {
+                    if (command.contains("\t" + MemoCollector.KEY + "\t")) throw new IOException("screen asleep");
                     Prefs.setBackgroundSharedPower(c);
                     why += ". With \"Keep the screen on while it works\" on for the chat (Chat options), Buddy keeps the "
                             + "screen on while the chat works, also while the phone is locked, so it doesn't go dark mid-task";

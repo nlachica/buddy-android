@@ -310,6 +310,7 @@ public class SetupActivity extends Screen implements Account.Listener, RemoteSes
                 appearanceSection();
                 break;
             default: // "about"
+                if ("about".equals(page)) MemoPhone.about(this, list, this::render);
                 aboutSection();
                 footer();
                 break;
