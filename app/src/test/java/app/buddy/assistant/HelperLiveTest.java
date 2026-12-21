@@ -34,6 +34,11 @@ public class HelperLiveTest {
         assertFalse("no file", Helper.live(pid));
         write(pid, new File("/proc/self").getCanonicalFile().getName() + "\n");
         assertTrue(Helper.live(pid));
+        String self = new File("/proc/self").getCanonicalFile().getName();
+        write(pid, self + " 0123456789abcdef\n");
+        assertTrue(Helper.live(pid));
+        write(pid, self + " broken\n");
+        assertFalse(Helper.live(pid));
         Process ended = new ProcessBuilder("sh", "-c", "echo $$").start();
         String gone = new BufferedReader(new InputStreamReader(ended.getInputStream())).readLine();
         ended.waitFor();

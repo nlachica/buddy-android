@@ -53,3 +53,6 @@
 - Options were duplicating the guards in the chat and bubble or sharing them in ChatActivity.
 - Both pickers use the same stale-agent check, model write and disabled effort set. A pending Default tap compares against the nullable queue value so it can replace an implicit choice with an explicit reset. The activity and bubble keep their own dismissal behavior.
 - By Coder (gpt-6.3-astra)
+
+## 2026-12-20 — Upstream 2.9.1
+Use upstream's busy-team agent picker with the fork's pending agent and model for display on the phone and web. Validate model choices against the pending agent and keep effort changes unavailable until the switch takes effect.

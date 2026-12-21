@@ -177,7 +177,7 @@ finish claude_term "$problem"
 
 # the run section killed (the process in the session's pid file): the wrapper still ends, and says done
 start_hang || echo "the stand-in agent did not start"
-kill -KILL "$(cat "$P")" 2>/dev/null
+kill -KILL "$(cut -d" " -f1 "$P")" 2>/dev/null
 problem=""
 gone "$w" 100 || { problem="the wrapper did not end"; kill -9 "$w" 2>/dev/null; }
 finish claude_runkill "$problem"
@@ -451,7 +451,7 @@ forget_run() {
   local code=$? left gone=""
   left=$(ls "$H/.pi/agent/sessions/p" "$H/.copilot/session-state" "$H/.vibe/logs/session/unified" \
     "$H/.vibe/logs/session/plugins/data" "$H/.local/share/muse/sessions/2026/12/02" 2>/dev/null \
-    | grep -c 'p-\|c-\|v-now\|v-old\|m-now')
+    | grep -Ec '^(1_p-now[.]jsonl|2_p-old[.]jsonl|c-now|c-old|v-now-1234|v-old-1234|m-now-1234)$')
   [ -d "$H/.vibe/logs/session/unified/v-other-99" ] || gone="$gone another-vibe-session-removed"
   [ -e "$C/$cid.jsonl" ] && gone="$gone claude-record"
   [ -e "$C/$cid" ] && gone="$gone claude-folder"
@@ -469,10 +469,12 @@ forget_run() {
   rm -rf "$H/.claude" "$X" "$H/keepme"
 }
 # A record that can't be removed (OpenCode's database busy) is said as it came, in forget-failed-<chat>, with exit 3;
-# the chat's folder goes all the same, and the next one's removals are still made.
+# the next one's removals are still made, and of the chat's folder only the files with the ids stay (the next try finds
+# the record by them).
 forget_fails() {
   local S=$H/.buddy/sessions/forgetbad F=$H/.buddy/forget-failed-forgetbad
-  mkdir -p "$S" "$H/.copilot/session-state/c-bad"
+  mkdir -p "$S/files" "$H/.copilot/session-state/c-bad"
+  echo x > "$S/files/big"
   printf 'ses_bad' > "$S/opencode-session"; printf 'c-bad' > "$S/copilot-session"
   printf '#!%s\necho "Error: database is locked" >&2\nexit 1\n' "$H/bin/bash" > "$H/.local/bin/opencode"
   chmod +x "$H/.local/bin/opencode"
@@ -480,10 +482,10 @@ forget_fails() {
   local code=$? said
   said=$(cat "$F" 2>/dev/null)
   n=$((n + 1))
-  if [ "$code" = 3 ] && [ "$said" = "Error: database is locked" ] && [ ! -d "$S" ] && [ ! -e "$H/.copilot/session-state/c-bad" ]
+  if [ "$code" = 3 ] && [ "$said" = "Error: database is locked" ] && [ -s "$S/opencode-session" ] && [ ! -e "$S/files" ] && [ ! -e "$H/.copilot/session-state/c-bad" ]
   then echo "ok   run forget-failed"
   else echo "FAIL run forget-failed: exit $code, said '$said'"; failed=$((failed + 1)); fi
-  rm -rf "$H/.local/bin/opencode" "$F" "$H/.copilot"
+  rm -rf "$H/.local/bin/opencode" "$F" "$H/.copilot" "$S"
 }
 for t in grep ls touch printf mkdir rm find timeout; do p=$(command -v "$t") && ln -sf "$p" "$H/bin/$t"; done
 forget_run
@@ -584,6 +586,10 @@ rm -rf "$H/.local/bin/opencode" "$H/.local/lib" "$H/oc-log" "$H/oc-calls" "$H/.b
 # OpenCode's database for backups, without its sign-ins (linux/opencode-db.js)
 n=$((n + 1))
 bash ./opencode-db.sh || failed=$((failed + 1))
+
+# linux/buddy-update: an npm agent's update beside the one in use, on a stand-in package (nothing downloaded)
+n=$((n + 1))
+bash ./update.sh || failed=$((failed + 1))
 
 # onphone-get's downloads (Parakeet's libraries and model), with a stand-in curl
 n=$((n + 1))

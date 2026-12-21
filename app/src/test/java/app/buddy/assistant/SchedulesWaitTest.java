@@ -417,7 +417,11 @@ public class SchedulesWaitTest {
         int gate = tools.indexOf("if (blocksTeamTool(caller, name))");
         assertTrue(gate > 0 && gate < tools.indexOf("Team.tool(svc,"));
         int done = hub.indexOf("case \"buddy_done\":");
-        int follow = hub.indexOf("leftover(ses, msg, -1)", done);
+        int follow = hub.indexOf("settleNotes(ses, handed)", done);
+        int settle = hub.indexOf("private void settleNotes(");
+        int posted = hub.indexOf("ses.followUpPosted = true", settle);
+        int post = hub.indexOf("main.post(", posted);
+        assertTrue(settle > 0 && posted > settle && post > posted && post < hub.indexOf("leftover(ses, msg, -1)", post));
         assertTrue(done > 0 && follow > done && follow < hub.indexOf("\n        changed();", done));
     }
 

@@ -229,3 +229,11 @@
 - Choice: `remote || phoneShellAsk && !takeApproval(...)`: a remote command always cards (and spends no approval). One line in
   upstream code, safe. Local behaviour unchanged.
   By: Orchestrator (claude-sonnet-5-5)
+
+## 2026-12-21 — Buddy 2.9.1 sync review
+
+The paired web chat received `bypass` but looked it up among the three selectable modes, showing
+“Approvals · undefined”. The chip and picker heading now use the phone’s Bypass label. Only Ask,
+Routine allowed and Always ask remain selectable. The server still rejects Bypass grants and requests
+phone confirmation for all three changes out of Bypass. Covered by `tools/web-permissions-test.cjs`
+and `tools/web-policy-test.sh`.

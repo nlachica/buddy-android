@@ -22,8 +22,12 @@ final class Helper {
             {"linux/codex-remote", "/root/bin/codex-remote", "700"}, // the Codex session (CodexRemote)
             {"linux/buddy-browser", "/root/bin/buddy-browser", "700"}, // the background browser (Browser)
             {"linux/buddy-copilot", "/root/bin/buddy-copilot", "755"}, // runs Copilot on Node (linked by Account.install)
+            {"linux/buddy-claude-notes", "/root/bin/buddy-claude-notes", "755"}, // the user's notes to Claude Code between steps
             {"linux/buddy-vibe", "/root/bin/buddy-vibe", "755"}, // installs and runs Mistral Vibe (linked by Account.install)
             {"linux/buddy-wake", "/root/bin/buddy-wake", "755"}, // fork 064: a background job wakes its chat (JobWake)
+            {"linux/buddy-hermes", "/root/bin/buddy-hermes", "755"}, // installs and runs Hermes (linked by Account.install)
+            {"linux/buddy-hermes.py", "/root/bin/buddy-hermes.py", "644"},
+            {"linux/buddy-update", "/root/bin/buddy-update", "700"}, // updates an npm agent beside the one in use (Account.update)
             {"linux/profile.sh", "/etc/profile.d/buddy.sh", "644"},
             {"linux/arecord", "/usr/local/bin/arecord", "755"},
             {"linux/asound-cards", "/etc/buddy/asound-cards", "644"},
@@ -113,6 +117,7 @@ final class Helper {
                 long t1 = android.os.SystemClock.elapsedRealtime();
                 writePermissions(app);
                 long t2 = android.os.SystemClock.elapsedRealtime();
+                if (args.length > 2 && "ask".equals(args[0]) && "hermes".equals(args[2])) HermesServer.start(app);
                 p = Linux.builder(app, cmd).start();
                 android.util.Log.i("BuddyRun", "sync " + (t1 - t0) + " ms, permissions " + (t2 - t1)
                         + " ms, start " + (android.os.SystemClock.elapsedRealtime() - t2) + " ms");
@@ -134,6 +139,8 @@ final class Helper {
                 android.util.Log.w("Buddy", "helper failed", e);
             } finally {
                 // only a helper that has really ended (or never started) is reported as gone
+                // (refused first: revoke forgets which token was the chat's before this one)
+                if (p != null && !p.isAlive() && p.exitValue() == BUSY) McpServer.refused(chat, runToken);
                 if (p == null || !p.isAlive()) McpServer.revoke(runToken);
                 if (gone != null && (p == null || !p.isAlive())) gone.accept(p == null ? -1 : p.exitValue());
             }
@@ -153,11 +160,11 @@ final class Helper {
         // Linux can write anything here and this is the main thread: no pipe to wait on, no endless file to read
         if (!pidFile.isFile()) return false;
         try (InputStream in = new java.io.FileInputStream(pidFile)) {
-            byte[] b = new byte[16]; // a pid and its line end fit with room to spare
+            byte[] b = new byte[32]; // pid, optional 16-digit run tag and newline
             int n = in.read(b);
             if (n <= 0 || n == b.length) return false;
-            String pid = new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8).trim();
-            return pid.matches("[0-9]+") && new File("/proc/" + pid).exists();
+            String line = new String(b, 0, n, java.nio.charset.StandardCharsets.UTF_8);
+            return line.matches("[0-9]+( [0-9a-f]{16})?\n?") && new File("/proc/" + line.trim().split(" ", 2)[0]).exists();
         } catch (IOException e) {
             return false;
         }
