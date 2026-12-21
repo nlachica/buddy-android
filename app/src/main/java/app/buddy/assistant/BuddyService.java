@@ -292,6 +292,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
     private long toastAt;
 
     private synchronized void noteToast(AccessibilityEvent event) {
+        if (MemoPhone.suppressToast(String.valueOf(event.getPackageName()))) return;
         if (!String.valueOf(event.getClassName()).contains("Toast") || getPackageName().contentEquals(String.valueOf(event.getPackageName()))) return;
         StringBuilder b = new StringBuilder();
         for (CharSequence c : event.getText()) if (c != null) b.append(b.length() > 0 ? " " : "").append(c);

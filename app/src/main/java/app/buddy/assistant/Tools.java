@@ -519,6 +519,15 @@ final class Tools {
     }
 
     JSONObject call(String name, JSONObject a) throws Exception {
+        if (!(phoneCall(name, a) || "notifications".equals(name)
+                || "reply_notification".equals(name) || "ask".equals(name) || "media".equals(name)))
+            return admitted(name, a);
+        if (!MemoPhone.enterTool()) return text("BUSY: The phone is in private use.");
+        try { return admitted(name, a); }
+        finally { MemoPhone.leaveTool(); }
+    }
+
+    private JSONObject admitted(String name, JSONObject a) throws Exception {
         Sessions.Session caller = ChatHub.get(svc).sessions.find(McpServer.CALLER_CHAT.get());
         if (blocksTeamTool(caller, name)) return text("BUSY: The team is working on an earlier task. "
                 + "Do this scheduled task yourself or tell the user what needs the team.");
@@ -536,6 +545,10 @@ final class Tools {
     }
 
     private JSONObject dispatch(String name, JSONObject a) throws Exception {
+        if (memoStatus(name, a)) {
+            try { return call0(name, a); }
+            catch (Exception ignored) { return text(MEMO_REFUSED); }
+        }
         // a team call's step shows as it comes in, whatever becomes of the call (also one that is refused): each
         // call is then one arrival and one report by its agent, and the two are told apart (see ChatHub.ownStep)
         if ("team".equals(name) || "team_change".equals(name)) {
@@ -639,15 +652,30 @@ final class Tools {
         return parent.isolated && Team.manual(hub.sessions.all, parent) ? Team.BUSY : null;
     }
 
+    private static final String MEMO_REFUSED = "Recorder status unavailable.";
+    private static boolean memoStatus(String name, JSONObject args) {
+        return "device_status".equals(name) && args != null && args.length() != 0;
+    }
+
     private JSONObject call0(String name, JSONObject a) throws Exception {
         DISPLAY.remove(); // this thread's last call may have been a background chat's
         USER_SCREEN.remove();
+        boolean memo = memoStatus(name, a);
         String revoked = svc.controlRevoked();
-        if (revoked != null && !"notify".equals(name)) return text(revoked);
+        if (revoked != null && !"notify".equals(name)) return text(memo ? MEMO_REFUSED : revoked);
         String stopped = stoppedNow();
-        if (stopped != null) return text(stopped); // the user stopped this session in Buddy
+        if (stopped != null) return text(memo ? MEMO_REFUSED : stopped);
         // off in Settings (Tools and connections → Tools): the agent listed its tools before the user turned this one off
-        if (!ToolSwitch.onForCaller(svc, name) && !Lite.MORE.equals(name)) return text(ToolSwitch.refusal(name));
+        if (!ToolSwitch.onForCaller(svc, name) && !Lite.MORE.equals(name)) return text(memo ? MEMO_REFUSED : ToolSwitch.refusal(name));
+        if (memo) {
+            ChatHub hub = ChatHub.get(svc);
+            Sessions.Session session = hub.sessions.find(McpServer.CALLER_CHAT.get());
+            if (session == null || !session.running || !session.parent.isEmpty() || "stopped".equals(session.outcome)) return text(MEMO_REFUSED);
+            boolean allowed = MemoRecorder.allowed(a.length(), a.opt("memo_recorder"), MemoPhone.ELIGIBLE,
+                    McpServer.CALLER_REMOTE.get() != null, session.running, !session.parent.isEmpty(),
+                    session.isolated, Triggers.outsideRun(session.id), hub.devFor(session.id));
+            return text(allowed ? MemoPhone.summary() : MEMO_REFUSED);
+        }
         // find and collect scroll: not with scrolling off
         if (("find".equals(name) || "collect".equals(name)) && !ToolSwitch.onForCaller(svc, "scroll"))
             return text(ToolSwitch.refusal("scroll"));
