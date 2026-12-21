@@ -678,6 +678,7 @@ const T = /*phone*/null || {
   "chat_approvals": "Approvals",
   "chat_approvals_ask": "Ask",
   "chat_approvals_ask_sum": "Each app follows its own setting in %1$s.",
+  "chat_approvals_bypass": "Bypass",
   "chat_approvals_routine": "Routine allowed",
   "chat_approvals_routine_sum": "Routine steps go ahead in every app, without a card. Each one is noted in the chat.",
   "chat_approvals_short": "How this chat asks before its agent acts · new chats start on Ask",
@@ -907,7 +908,7 @@ const T = /*phone*/null || {
   "settings_voice_sub": "Voice input and output, languages, live voice, reading replies aloud",
   "setup_accent": "Accent",
   "setup_agents_tap": "Let agents tap Buddy's screens",
-  "setup_agents_tap_info": "For testing Buddy with an agent (for example Claude Code in Termux with the phone tools). Agents can then use the Chats list, a chat and this Settings screen. Everything that decides what they may do stays yours: the bubble, approval cards, Linux tools, Chat options and schedules, and the screens for App permissions, keys, rules, skills, background mode and backup.",
+  "own_agents_tap_info": "Agents can use the Chats list, a chat and this Settings screen without a card for each tap. The parts that decide what they may do, and the screens for keys, computers, schedules and backup, show you an approval card for each action. Off, every tap in Buddy shows one. The bubble and approval cards are never theirs.",
   "setup_app_permissions": "App permissions",
   "setup_app_permissions_info": "Choose per app: Trust lets the agent work there without popups; Hard means Buddy itself asks you before Send, Pay, Delete…",
   "setup_appearance": "Appearance",
@@ -1548,11 +1549,15 @@ function aloud(text, button) {
   speechSynthesis.speak(u);
 }
 
+// Bypass can be current, but the web cannot grant it.
 const modes = {'':T.chat_approvals_ask, routine:T.chat_approvals_routine, strict:T.chat_approvals_strict};
+function approvalTitle(mode) {
+  return T.chat_approvals + ' · ' + (mode === 'bypass' ? T.chat_approvals_bypass : modes[mode]);
+}
 function pickApprovals() {
   const d = chatData;
   sheet((box, close) => {
-    box.append(el('h2', {}, T.chat_approvals), el('p', {}, T.chat_approvals_short));
+    box.append(el('h2', {}, approvalTitle(d.approvals)), el('p', {}, T.chat_approvals_short));
     for (const [mode, label] of Object.entries(modes)) {
       box.append(option(label, mode === d.approvals, () => {
         close();
@@ -1631,7 +1636,7 @@ function drawChat() {
   document.title = d && d.title ? d.title + ' · Buddy' : 'Buddy';
   const approval = $('approvals');
   approval.hidden = !d || d.approvals == null;
-  if (!approval.hidden) approval.replaceChildren(icon(I.shield_person,16), el('span',{class:'grow'},T.chat_approvals + ' · ' + modes[d.approvals]),icon(I.chev,16));
+  if (!approval.hidden) approval.replaceChildren(icon(I.shield_person,16), el('span',{class:'grow'},approvalTitle(d.approvals)),icon(I.chev,16));
   activity(d,d && d.activity);
   drawTeam(d);
   const now = JSON.stringify([open, chatData, shown, [...unfolded], open ? null : draft, editing && [editing.chat, editing.at]]);
@@ -3701,7 +3706,7 @@ function sample(path, body) {
         bubble:[toggle(T.setup_chat_bubble,T.setup_chat_bubble_info,true),toggle(T.setup_bubble_hide_in_app,T.setup_bubble_hide_in_app_info,true)],
         voice:[{title:T.setup_voice,info:T.settings_voice_sub},{title:'ElevenLabs',info:T.api_keys_key_hint}],
         safety:[{title:T.setup_rules,info:T.setup_rules_info},{title:T.setup_app_permissions,info:T.setup_app_permissions_info},
-          toggle(T.setup_agents_tap,T.setup_agents_tap_info,false)],
+          toggle(T.setup_agents_tap,T.own_agents_tap_info,false)],
         background:[{title:T.background_title,info:T.background_ready},toggle(T.background_mute,T.background_mute_info,true),
           toggle(T.background_shell_switch,T.background_shell_info,false)],
         tools:[{title:T.tools_title,info:T.tools_intro},{title:T.skills_title,info:T.skills_row_none},{title:T.mcp_title,info:T.mcp_row_none}],

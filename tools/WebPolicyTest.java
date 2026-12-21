@@ -8,6 +8,8 @@ public class WebPolicyTest {
                     throw new AssertionError(choices[i] + " to " + choices[j]);
             }
         }
+        for (String next : new String[]{"strict", "", "routine"})
+            check(WebPolicy.weaker("bypass", next, "strict", "", "routine"));
         check(WebPolicy.weaker("unknown", "trust", "smart", "hard", "trust"));
         check(WebPolicy.rule("ask", "now", 30, 30, 20, 20));
         check(WebPolicy.rule("countdown", "countdown", 30, 10, 20, 20));

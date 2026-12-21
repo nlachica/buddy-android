@@ -208,3 +208,10 @@ Rows here replace the earlier row on the same subject.
 - Choice: `java.net.URI`. It reads an IPv6 address strictly and never looks a name up, and `validHost` also runs on the
   main thread. The same check covers the Add a computer sheet and the web page. Zone ids (`%wlan0`) stay refused.
 - By: Coder (claude-sonnet-5-5), from review finding F2
+
+## 2026-12-21 — Buddy 2.9.1 sync review
+
+Web settings inherited descriptions claiming guarded screens were off limits. The tap switch and app
+permissions introduction now use `own_agents_tap_info` and `own_perms_modes_intro`, as on the phone.
+The web demo also uses the fork’s tap description. No guards changed. `tools/web-permissions-test.cjs`
+checks both resource bindings.

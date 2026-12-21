@@ -729,7 +729,7 @@ final class WebSettings {
                 Prefs.askNewApps(c), on -> Prefs.setAskNewApps(c, on), "false");
         toggle("dev", R.string.setup_dev_mode, R.string.setup_dev_mode_info, Prefs.devMode(c), on -> Prefs.setDevMode(c, on), "true");
         if (Linux.installed(c)) link(R.string.files_title, R.string.files_row_info, "files");
-        toggle("tap", R.string.setup_agents_tap, R.string.setup_agents_tap_info, Prefs.agentsTapBuddy(c), on -> Prefs.setAgentsTapBuddy(c, on), "true");
+        toggle("tap", R.string.setup_agents_tap, R.string.own_agents_tap_info, Prefs.agentsTapBuddy(c), on -> Prefs.setAgentsTapBuddy(c, on), "true");
         if (Prefs.devMode(c)) row(t(R.string.chat_linux_tools), t(R.string.setup_dev_mode_warning));
     }
 
@@ -746,7 +746,7 @@ final class WebSettings {
     }
 
     private void permissions() throws Exception {
-        row(t(R.string.perms_title), t(R.string.perms_modes_intro));
+        row(t(R.string.perms_title), t(R.string.own_perms_modes_intro));
         link(R.string.perms_button_rules, R.string.perms_rules_intro, "buttons");
         ArrayList<String[]> reviewers = new ArrayList<>();
         reviewers.add(new String[]{"same", t(R.string.perms_reviewer_same)});
