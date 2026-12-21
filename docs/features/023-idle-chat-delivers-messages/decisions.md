@@ -147,3 +147,6 @@
 - Choice: (a). The run id is the only extra state (`ses.runId` already exists); same-run failures still go to notes, so a
   refused send isn't retried into the input that refused it, and a retry gets the new run's id, so it can't loop.
 - By: Coder (claude-sonnet-5-5)
+
+## 2026-12-20 — Upstream 2.9.1
+Keep live input for eligible chats. Use upstream's note handoff and take-back tracking for queued messages. Settle text and message references together, mark a posted follow-up before notifying schedule listeners, and return stopped work to the draft. Rule and isolated runs cannot take the user's notes.

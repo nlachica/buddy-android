@@ -92,14 +92,14 @@ public class BypassTest {
         assertEquals("", Bypass.agentArg("bypass", "lead", null));
     }
 
-    /** 053: every launch of a chat's agent ends with the folder, the quick word's slot and the Bypass word, in that order. */
+    /** 053: every launch of a chat's agent ends with the folder, the quick word's slot, the Bypass word and the incognito flag. */
     @Test
     public void everyLaunchOfAChatsAgentPassesTheBypassWord() throws Exception {
         String hub = new String(Files.readAllBytes(new File("src/main/java/app/buddy/assistant/ChatHub.java").toPath()),
                 StandardCharsets.UTF_8);
         int launches = hub.split(Pattern.quote("\"ask\", ses.id, ses.backend"), -1).length - 1;
         Matcher m = Pattern.compile("(?s)\"ask\", ses\\.id, ses\\.backend(?:(?!\"ask\", ).)*?ses\\.folder, "
-                + "(?:sendingGlasses \\? \"quick\" : )?\"\", Bypass\\.agentArg\\(ses, sessions\\)\\);").matcher(hub);
+                + "(?:sendingGlasses \\? \"quick\" : )?\"\", Bypass\\.agentArg\\(ses, sessions\\), ses\\.incognito \\? \"incognito\" : \"\"\\);").matcher(hub);
         int told = 0;
         while (m.find()) told++;
         assertEquals(3, launches);

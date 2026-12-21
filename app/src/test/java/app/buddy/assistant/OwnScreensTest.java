@@ -325,7 +325,7 @@ public class OwnScreensTest {
         for (String f : naming("\\.(answerFromApp|pickFromApp)\\(")) {
             assertTrue(f, !f.endsWith("Activity") || f.equals("ChatActivity"));
         }
-        assertEquals("the message list and the working line", java.util.Arrays.asList("ChatActivity", "ChatActivity"),
+        assertEquals("the message list and the working line", java.util.Arrays.asList("ChatActivity", "WorkLine"),
                 naming("(?<![.\\w])unsearched\\(column\\("));
     }
 

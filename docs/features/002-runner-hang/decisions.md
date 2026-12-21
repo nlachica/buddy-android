@@ -214,3 +214,6 @@ code is gone, so later upstream merges don't conflict on it.
   needs run ownership changes in ChatHub that would make every upstream merge conflict. Tap Stop clears it. Revisit
   (or report upstream) if it is seen on the phone.
 - By: Orchestrator (claude-opus-5-5)
+
+## 2026-12-20 — Upstream 2.9.1
+Keep the wrapper's failure reporting and accept both legacy PID files and upstream's PID plus run tag. Stop targets the intended run. The kill fixture extracts the PID before sending SIGKILL. The deletion fixture counts exact record names so a temporary directory containing `c-` cannot count as a leftover record.

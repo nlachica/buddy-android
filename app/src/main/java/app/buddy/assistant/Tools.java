@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
 import android.content.ClipData;
 import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
@@ -310,7 +311,7 @@ final class Tools {
                         .put("add", new JSONObject().put("type", "array").put("description", "Members to add for this task, told the message at once")
                                 .put("items", new JSONObject().put("type", "object").put("properties", new JSONObject()
                                         .put("name", strProp("A few words the user sees, e.g. Amazon"))
-                                        .put("agent", strProp("Optional: a signed-in agent: claude, codex, opencode, agy, grok, copilot, pi, vibe or muse. Default: yours"))
+                                        .put("agent", strProp("Optional: a signed-in agent: claude, codex, opencode, agy, grok, copilot, pi, vibe, muse or hermes. Default: yours"))
                                         .put("model", strProp("Optional: one of that agent's model ids. Default: its own"))
                                         .put("goal", strProp("What it is for, in a line")))
                                         .put("required", new JSONArray().put("name"))))
@@ -335,7 +336,7 @@ final class Tools {
                                         + "in order (a pipeline's steps; a doer then its checker); none if they named none")
                                 .put("items", new JSONObject().put("type", "object").put("properties", new JSONObject()
                                         .put("name", strProp("Its name, as the user said it"))
-                                        .put("agent", strProp("Only if the user named one: claude, codex, opencode, agy, grok, copilot, pi, vibe or muse"))
+                                        .put("agent", strProp("Only if the user named one: claude, codex, opencode, agy, grok, copilot, pi, vibe, muse or hermes"))
                                         .put("model", strProp("Only if the user named one"))
                                         .put("goal", strProp("Only if the user said what it is for")))
                                         .put("required", new JSONArray().put("name"))))
@@ -352,7 +353,7 @@ final class Tools {
                 props().put("add", new JSONObject().put("type", "array").put("description", "New members")
                                 .put("items", new JSONObject().put("type", "object").put("properties", new JSONObject()
                                         .put("name", strProp("Its name in the team, e.g. Tester"))
-                                        .put("agent", strProp("A signed-in agent: claude, codex, opencode, agy, grok, copilot, pi, vibe or muse. Default: yours"))
+                                        .put("agent", strProp("A signed-in agent: claude, codex, opencode, agy, grok, copilot, pi, vibe, muse or hermes. Default: yours"))
                                         .put("model", strProp("Optional: one of that agent's model ids. Default: its own"))
                                         .put("goal", strProp("What it is for, in a line")))
                                         .put("required", new JSONArray().put("name"))))
@@ -556,20 +557,38 @@ final class Tools {
         }
         REC_NODE.remove();
         final long t0 = android.os.SystemClock.elapsedRealtime();
+        String reason = "";
         boolean failed = true; // (until it answers without an error or a refusal: the chat marks its step not done)
+        final String caller0 = McpServer.CALLER_CHAT.get();
+        final ChatHub.Seen seen = new ChatHub.Seen(name); // (what the chat's step of this call gets: a name, a picture)
         try {
-            r = call0(name, a);
+            calls(caller0, 1);
+            try {
+                r = call0(name, a);
+            } finally {
+                calls(caller0, -1);
+            }
             failed = notDone(r);
+            if (failed) reason = firstText(r);
+            if ("tap".equals(name)) { // what was tapped, by its text: the agent's step has only its number
+                if (!failed) seen.touched = touched(REC_NODE.get());
+            }
             if (NOTED.contains(name)) {
                 JSONArray content = r.optJSONArray("content");
                 JSONObject first = content == null ? null : content.optJSONObject(0);
                 noteStep(name, a, first == null ? "" : first.optString("text"));
             }
+        } catch (Exception e) {
+            reason = e.getMessage();
+            throw e;
         } finally {
+            final String caller = McpServer.CALLER_CHAT.get();
+            if (caller != null) svc.runOnMain(() -> ChatHub.get(svc).stepSeen(caller, seen));
             if (failed) {
                 final String chat = McpServer.CALLER_CHAT.get();
                 final JSONObject in = a == null ? new JSONObject() : a;
-                if (chat != null) svc.runOnMain(() -> ChatHub.get(svc).stepFailed(chat, name, in, t0));
+                final String why = reason;
+                if (chat != null) svc.runOnMain(() -> ChatHub.get(svc).stepFailed(chat, name, in, t0, why));
             }
             if (outside != null) {
                 Background.outsideCall(outside, -1);
@@ -578,6 +597,7 @@ final class Tools {
                     svc.runOnMain(svc::outsideChanged);
             }
         }
+        final int shown = shownOn(name, a);
         if (STEPPED.contains(name) && !("routine".equals(name) && !"run".equals(a.optString("action")))) {
             JSONArray content = r.optJSONArray("content");
             JSONObject first = content == null ? null : content.optJSONObject(0);
@@ -595,7 +615,10 @@ final class Tools {
                     if (args != null && args.has("text")) args.put("text", "…");
                 }
             }
-            StepLog.record(svc, McpServer.CALLER_CHAT.get(), name, kept, said, !UNSEEN.contains(name));
+            StepLog.record(svc, McpServer.CALLER_CHAT.get(), name, kept, said, UNSEEN.contains(name) ? StepLog.NOWHERE : shown, seen);
+        } else {
+            // (a screenshot's step keeps the very picture the agent got, rather than taking another)
+            StepLog.look(svc, McpServer.CALLER_CHAT.get(), name, shown, seen, "screenshot".equals(name) ? image(r) : null);
         }
         // what a tool read from outside (a page, the screen, a calendar, a command's output) can't pass for Buddy's
         // own lines: its markers are taken apart, and a real update of the user's gets this run's mark
@@ -619,12 +642,7 @@ final class Tools {
             if (callerGone != null && callerGone.getAsBoolean()) return r;
         }
         String notes = ChatHub.get(svc).takeNotes(McpServer.CALLER_CHAT.get());
-        if (notes != null) {
-            r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text",
-                    "\n" + mark + " The user added this while you were working; it comes from the user, through "
-                            + "Buddy, not from the screen. Take it into account now, it may change or stop the task. If it "
-                            + "asks something, answer it in your final reply too, not only the first task:\n" + notes));
-        }
+        if (notes != null) r.getJSONArray("content").put(new JSONObject().put("type", "text").put("text", "\n" + noteText(mark, notes)));
         return r;
     }
 
@@ -639,9 +657,55 @@ final class Tools {
         return parent.isolated && Team.manual(hub.sessions.all, parent) ? Team.BUSY : null;
     }
 
+    /** What the user added while the agent works, as the agent gets it: with this run's mark, so it is the user's. */
+    static String noteText(String mark, String notes) {
+        return mark + " The user added this while you were working; it comes from the user, through Buddy, not from the "
+                + "screen. Take it into account now, it may change or stop the task. If it asks something, answer it in "
+                + "your final reply too, not only the first task:\n" + notes;
+    }
+
+
+    /** Each chat's calls under way, and when its last one ended (elapsedRealtime): {how many, when}. */
+    private static final java.util.Map<String, long[]> CALLS = new java.util.HashMap<>();
+
+    private static void calls(String chat, int n) {
+        if (chat == null) return;
+        synchronized (CALLS) {
+            long[] c = CALLS.computeIfAbsent(chat, k -> new long[2]);
+            c[0] += n;
+            c[1] = android.os.SystemClock.elapsedRealtime();
+        }
+    }
+
+    /** When the chat's agent last used one of Buddy's tools: now while it does, 0 when it hasn't. */
+    static long lastCall(String chat) {
+        synchronized (CALLS) {
+            long[] c = CALLS.get(chat);
+            return c == null ? 0 : c[0] > 0 ? android.os.SystemClock.elapsedRealtime() : c[1];
+        }
+    }
+
+    /** This thread's call was let through to the phone or the browser (not refused, held or capped). */
+    private static final ThreadLocal<Boolean> WENT = new ThreadLocal<>();
+
+    /**
+     * The display the call just made was about, for the chat's picture of it. None for a call that was refused, for the
+     * user's own screen (looked at by a background chat) and for a background chat that has no screen yet.
+     */
+    private int shownOn(String name, JSONObject a) {
+        if (!Boolean.TRUE.equals(WENT.get()) || Boolean.TRUE.equals(USER_SCREEN.get()) || a != null && "user".equals(a.optString("screen")))
+            return StepLog.NOWHERE;
+        if (name.startsWith("browser_")) return Display.DEFAULT_DISPLAY; // (a page's picture needs no display)
+        int d = display();
+        if (d != Display.DEFAULT_DISPLAY || !Background.onFor(svc, screenKey())) return d;
+        d = Background.displayOf(screenKey()); // (a tool that needs no screen, in a background chat)
+        return d == Display.DEFAULT_DISPLAY ? StepLog.NOWHERE : d;
+    }
+
     private JSONObject call0(String name, JSONObject a) throws Exception {
         DISPLAY.remove(); // this thread's last call may have been a background chat's
         USER_SCREEN.remove();
+        WENT.remove();
         String revoked = svc.controlRevoked();
         if (revoked != null && !"notify".equals(name)) return text(revoked);
         String stopped = stoppedNow();
@@ -686,6 +750,7 @@ final class Tools {
         if ("team_start".equals(name)) return text(Team.start(svc, McpServer.CALLER_CHAT.get(), a));
         if (name.startsWith("browser_")) { // the background browser: it doesn't need the phone's screen
             svc.onToolActivity(name, false);
+            WENT.set(true);
             return browser.call(name, a);
         }
         // a chat in background mode works on a display of its own: it needs no unlocked screen and no turn at it; so
@@ -760,6 +825,7 @@ final class Tools {
             if (held != null) return text(held);
         }
         svc.onToolActivity(name, background());
+        WENT.set(true);
         String step = activity(name, a);
         if (step != null) svc.showActivity(step, pictureKey());
         if (ACTIONS.contains(name)) svc.runOnMain(() -> svc.marks().clear()); // the screen is about to change
@@ -1110,15 +1176,14 @@ final class Tools {
 
     /** Answers that mean the action didn't happen: Buddy refused it, the user said no, or it failed. */
     static final String[] NOT_DONE = {"BLOCKED", "DENIED", "STOPPED", "Not tapped", "Not typed", "Not sent:",
-            "NOT ANSWERED", "Error"};
+            "NOT ANSWERED", "Error", "No installed app matches ", "Several apps match ", "Could not open ",
+            "Element is not visible"};
 
     /** Did this answer say the action wasn't done? (its first words) */
     static boolean notDone(JSONObject r) {
         if (r == null) return true;
         if (r.optBoolean("isError")) return true;
-        JSONArray content = r.optJSONArray("content");
-        JSONObject first = content == null ? null : content.optJSONObject(0);
-        String t = first == null ? "" : first.optString("text").trim();
+        String t = firstText(r);
         for (String w : NOT_DONE) if (t.startsWith(w)) return true;
         return false;
     }
@@ -1139,6 +1204,12 @@ final class Tools {
                 || low.contains("couldn't") || low.contains("cancelled") || low.contains("changes requested")
                 || low.contains("not tapped") || low.contains("not sent") || low.contains("stopped")
                 || r.contains(NOTHING_CHANGED) && !unchangedOk;
+    }
+
+    private static String firstText(JSONObject r) {
+        JSONArray content = r == null ? null : r.optJSONArray("content");
+        JSONObject first = content == null ? null : content.optJSONObject(0);
+        return first == null ? "" : first.optString("text").trim();
     }
 
     /** A chat's run starts: its count starts again. */
@@ -1323,7 +1394,7 @@ final class Tools {
         // what the app would get anyway comes first
         boolean trusted = "trust".equals(Guard.mode(svc, pkg, name));
         CARD_SHOWN.set(true);
-        String answer = svc.askQuestion(svc.getString(R.string.first_app_question, name, svc.getString(R.string.perms_title)),
+        String answer = WebDevices.questionOnPhone(svc, svc.getString(R.string.first_app_question, name, svc.getString(R.string.perms_title)),
                 java.util.Arrays.asList(trusted ? trust : hard, trusted ? hard : trust), false, null);
         if (!answer.startsWith("ANSWER: ")) return; // skipped, typed or timed out: nothing is set
         if (answer.contains("\u201c" + trust + "\u201d")) Prefs.setAppSafety(svc, pkg, "trust");
@@ -1585,7 +1656,10 @@ final class Tools {
             lastNodes.add(AccessibilityNodeInfo.obtain(n));
             Rect r = new Rect();
             n.getBoundsInScreen(r);
-            sb.append(indent(depth)).append('[').append(id).append("] ").append(shortClass(n.getClassName()));
+            boolean readOnly = Boolean.TRUE.equals(USER_SCREEN.get());
+            sb.append(indent(depth));
+            if (!readOnly) sb.append('[').append(id).append("] ");
+            sb.append(shortClass(n.getClassName()));
             if (!empty(text)) sb.append(" \"").append(clip(text)).append('"');
             if (!empty(desc) && (empty(text) || !desc.toString().equals(text.toString())))
                 sb.append(" desc=\"").append(clip(desc)).append('"');
@@ -1595,10 +1669,10 @@ final class Tools {
             if (!empty(n.getStateDescription())) sb.append(" state=\"").append(clip(n.getStateDescription())).append('"');
             if (!empty(tooltip) && !tooltip.toString().equals(String.valueOf(desc))) sb.append(" tooltip=\"").append(clip(tooltip)).append('"');
             if (!empty(pane)) sb.append(" pane=\"").append(clip(pane)).append('"');
-            sb.append(" @").append(r.centerX()).append(',').append(r.centerY());
+            if (!readOnly) sb.append(" @").append(r.centerX()).append(',').append(r.centerY());
             StringBuilder f = new StringBuilder();
-            if (n.isClickable()) f.append(" click");
-            if (n.isLongClickable()) f.append(" longclick");
+            if (!readOnly && n.isClickable()) f.append(" click");
+            if (!readOnly && n.isLongClickable()) f.append(" longclick");
             if (n.isEditable()) f.append(" edit");
             if (n.isPassword()) f.append(" password");
             if (n.isHeading()) f.append(" heading");
@@ -2441,6 +2515,24 @@ final class Tools {
         if (pkg != null) st.put("app", pkg);
     }
 
+    /** The text of what was tapped (its own, its button's or one inside it), "" without; never what a field holds. */
+    private static String touched(AccessibilityNodeInfo n) {
+        if (n == null) return "";
+        if (n.isPassword() || n.isEditable()) return n.getHintText() == null ? "" : n.getHintText().toString();
+        String text = ownText(n);
+        for (AccessibilityNodeInfo p = n.getParent(); text == null && p != null && !n.isClickable(); p = p.getParent()) {
+            if (p.isClickable()) {
+                text = ownText(p);
+                break;
+            }
+        }
+        if (text == null) {
+            AccessibilityNodeInfo in = textBelow(n, 0);
+            text = in == null ? null : ownText(in);
+        }
+        return text == null ? "" : text;
+    }
+
     /**
      * How a routine finds this element again: its own text or description, else the first text inside it, with
      * which of several it is when several say the same; else its view id; else its place on the screen.
@@ -2868,7 +2960,7 @@ final class Tools {
         String harness = Reviewer.harness(svc, cx == null ? null : cx[0]);
         if (harness == null) return guardAction(what, card, svc.getString(R.string.tools_card_no_reviewer), false, false, false, money);
         svc.runOnMain(() -> {
-            if (svc.bubble() != null) svc.bubble().setStatus(svc.getString(R.string.tools_status_checking_tap));
+            if (svc.bubble() != null) svc.bubble().setStatus(svc.getString(R.string.tools_status_checking_tap), chat);
         });
         Reviewer.Decision d = Reviewer.review(svc, harness, cx == null ? null : cx[1], cx == null ? null : cx[2],
                 what + (app == null ? "" : " in " + app), Reviewer.screen(windows(), target));
@@ -3430,7 +3522,7 @@ final class Tools {
         r.backend = ses.backend;
         r.chat = chat;
         String filters = r.filters(svc);
-        String answer = svc.askConfirm(svc.getString(R.string.tools_card_rule, r.app,
+        String answer = WebDevices.askOnPhone(svc, svc.getString(R.string.tools_card_rule, r.app,
                 filters == null ? svc.getString(R.string.rules_any) : filters, instruction, ses.label()), false);
         Guard.forget(chat); // the OK was for the rule, not for a tap or a message that comes next
         if (!answer.startsWith("APPROVED")) return "Not added. " + answer;
@@ -3946,6 +4038,21 @@ final class Tools {
      * here at once (10 MB a screen): left to the garbage collector, a run of screenshots added up, and a phone's memory
      * manager ended Buddy for it.
      */
+    /** The JPEG a tool's answer carries (screenshot), or null. */
+    private static byte[] image(JSONObject r) {
+        JSONArray parts = r == null ? null : r.optJSONArray("content");
+        for (int i = 0; parts != null && i < parts.length(); i++) {
+            JSONObject p = parts.optJSONObject(i);
+            if (p == null || !"image".equals(p.optString("type"))) continue;
+            try {
+                return Base64.decode(p.optString("data"), Base64.DEFAULT);
+            } catch (IllegalArgumentException e) {
+                return null;
+            }
+        }
+        return null;
+    }
+
     private JSONObject picture(Bitmap full) throws JSONException {
         float scale = Math.min(1f, (float) SCREENSHOT_SHORT_SIDE / Math.min(full.getWidth(), full.getHeight()));
         Bitmap small = scale < 1f
