@@ -17,6 +17,7 @@ import java.net.Socket;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -423,6 +424,185 @@ public class GlassesLinkTest {
         assertTrue(asks.isEmpty());
     }
 
+    static final class Recording implements GlassesLink.Reply {
+        final List<String> texts = new ArrayList<>();
+        int ends;
+        boolean gone;
+
+        @Override public void text(String words) { texts.add(words); }
+        @Override public void end() { ends++; }
+        @Override public boolean gone() { return gone; }
+    }
+
+    @Test public void aRetryGetsProgressAndTheSameSingleReading() {
+        for (long now : new long[]{1400, 10000}) {
+            Recording first = new Recording(), retry = new Recording();
+            List<GlassesLink.Shared> sends = new ArrayList<>();
+            GlassesLink.Shared out = new GlassesLink.Shared(first, GlassesLink.key("Show the sky-map."), 0);
+            sends.add(out);
+            out.text("one");
+            String key = GlassesLink.key("  show the SKY MAP  ");
+            if (!out.join(retry, key, now)) sends.add(new GlassesLink.Shared(retry, key, now));
+            assertEquals(Arrays.asList("one"), retry.texts);
+            int readings = 0;
+            for (GlassesLink.Shared sent : sends) {
+                sent.text("two");
+                readings++;
+                sent.end();
+                sent.text("late");
+                sent.end();
+            }
+            assertEquals(1, sends.size());
+            assertEquals(1, readings);
+            assertEquals(Arrays.asList("one", "two"), first.texts);
+            assertEquals(first.texts, retry.texts);
+            assertEquals(1, first.ends);
+            assertEquals(1, retry.ends);
+        }
+    }
+
+    @Test public void aJoinDoesNotExtendTheWindowAndGoneNeedsEveryStream() {
+        Recording first = new Recording(), retry = new Recording(), late = new Recording();
+        GlassesLink.Shared out = new GlassesLink.Shared(first, "sky", 500);
+        first.gone = true;
+        assertTrue(out.gone());
+        out.text("one");
+        assertTrue(out.join(retry, "sky", 10500));
+        assertFalse(out.gone());
+        assertFalse(out.join(late, "sky", 10501));
+        retry.gone = true;
+        assertTrue(out.gone());
+        out.end();
+        assertEquals(1, first.ends);
+        assertEquals(1, retry.ends);
+        assertTrue(late.texts.isEmpty());
+        assertEquals(0, late.ends);
+    }
+
+    @Test public void emptyKeysNeverJoin() {
+        Recording retry = new Recording();
+        GlassesLink.Shared out = new GlassesLink.Shared(new Recording(), GlassesLink.key("?!"), 0);
+        assertFalse(out.join(retry, GlassesLink.key("..."), 1));
+        out.end();
+        assertEquals(0, retry.ends);
+    }
+
+    @Test public void aRetriedPickGetsTheAcknowledgementToo() {
+        Recording first = new Recording(), retry = new Recording();
+        GlassesLink.Shared out = new GlassesLink.Shared(first, GlassesLink.key("Yes."), 0);
+        out.text("Got it: Yes.");
+        assertTrue(out.join(retry, "yes", 1400));
+        out.text("Done.");
+        out.end();
+        assertEquals(Arrays.asList("Got it: Yes.", "Done."), first.texts);
+        assertEquals(first.texts, retry.texts);
+        assertEquals(1, first.ends);
+        assertEquals(1, retry.ends);
+    }
+
+    @Test public void aClosedQuestionCannotJoinButStillTakesAnAnswer() {
+        Recording next = new Recording();
+        GlassesLink.Shared out = new GlassesLink.Shared(new Recording(), "choose", 0);
+        Object card = new Object();
+        out.text("Red or blue?");
+        out.end();
+        assertFalse(out.join(next, "choose", 2000));
+        assertTrue(next.texts.isEmpty());
+        assertEquals(0, next.ends);
+        assertEquals(1, GlassesLink.answer(card, card, Arrays.asList("Red", "Blue"), "blue"));
+    }
+
+    /** Stand in for Phone's Android listeners and ChatHub, using the real target and join decisions. */
+    private static final class Chats {
+        final Sessions.Session last = new Sessions.Session("last", "claude");
+        final Map<String, GlassesLink.Shared> turns = new HashMap<>();
+        GlassesLink.Shared latest;
+        int sends;
+
+        Chats() {
+            last.usedAt = 1;
+        }
+
+        Recording ask(String text, long now) {
+            Recording r = new Recording();
+            String key = GlassesLink.key(text);
+            if (latest != null && latest.join(r, key, now)) return r;
+            Sessions.Session target = GlassesLink.target(true, Arrays.asList(last), id -> false, s -> false);
+            String id = target == null ? "glasses" : target.id;
+            GlassesLink.Shared before = turns.get(id);
+            if (before != null && before.join(r, key, now)) return r;
+            sends++;
+            if (before != null) before.end();
+            latest = new GlassesLink.Shared(r, key, now);
+            turns.put(id, latest);
+            return r;
+        }
+    }
+
+    @Test public void aBusyLastChatStillGetsItsRetry() {
+        Chats chats = new Chats();
+        Recording first = chats.ask("Blue", 0);
+        chats.last.running = true;
+        Recording retry = chats.ask("blue!", 1400);
+        assertEquals(1, chats.sends);
+        chats.turns.get("last").text("sky");
+        assertEquals(Arrays.asList("sky"), first.texts);
+        assertEquals(first.texts, retry.texts);
+    }
+
+    @Test public void aRetryAfterAnotherAskJoinsTheResolvedChat() {
+        Chats chats = new Chats();
+        chats.last.running = true;
+        Recording a = chats.ask("Blue", 0);
+        chats.last.running = false;
+        Recording b = chats.ask("Green", 4000);
+        chats.last.running = true;
+        Recording c = chats.ask("Blue", 6000);
+        assertEquals(2, chats.sends);
+        assertEquals(0, a.ends);
+        assertEquals(0, b.ends);
+        chats.turns.get("glasses").text("sky");
+        assertEquals(Arrays.asList("sky"), a.texts);
+        assertEquals(a.texts, c.texts);
+        assertTrue(b.texts.isEmpty());
+    }
+
+    @Test public void differentLateAndEndedAsksStartFresh() {
+        for (String reason : new String[]{"different", "late", "ended"}) {
+            Chats chats = new Chats();
+            Recording first = chats.ask("Blue", 0);
+            chats.latest.text("sky");
+            Recording retry = null;
+            if (reason.equals("late")) retry = chats.ask("Blue", 10000);
+            if (reason.equals("ended")) chats.latest.end();
+            Recording next = chats.ask(reason.equals("different") ? "Green" : "Blue", retry == null ? 1400 : 10001);
+            assertEquals(reason, 2, chats.sends);
+            assertEquals(1, first.ends);
+            if (retry != null) assertEquals(1, retry.ends);
+            assertEquals(0, next.ends);
+            chats.latest.text("new");
+            assertEquals(Arrays.asList("new"), next.texts);
+            assertEquals(Arrays.asList("sky"), first.texts);
+        }
+    }
+
+    @Test public void theSamePickInAnotherChatDoesNotStealTheReply() {
+        Recording a = new Recording(), b = new Recording(), retry = new Recording();
+        GlassesLink.Shared first = new GlassesLink.Shared(a, "yes", 0);
+        Object card = new Object();
+        assertEquals(0, GlassesLink.answer(card, card, Arrays.asList("Yes", "No"), "yes"));
+        GlassesLink.Shared second = new GlassesLink.Shared(b, "yes", 5000);
+        second.text("second");
+        assertTrue(second.join(retry, "yes", 6400));
+        first.text("first");
+        second.end();
+        assertEquals(Arrays.asList("first"), a.texts);
+        assertEquals(0, a.ends);
+        assertEquals(Arrays.asList("second"), b.texts);
+        assertEquals(b.texts, retry.texts);
+        assertEquals(1, retry.ends);
+    }
+
     @Test public void progressCardAndHandover() {
         assertEquals(GlassesLink.Phrase.NONE, GlassesLink.phrase(5000, false, false, false, false));
         assertEquals(GlassesLink.Phrase.WORKING, GlassesLink.phrase(6000, false, false, false, false));
@@ -454,6 +634,152 @@ public class GlassesLinkTest {
 
     private static int choice(String words, String... options) {
         return GlassesLink.choice(Arrays.asList(options), words);
+    }
+
+    @Test public void retryKeysIgnoreCaseSpacingAndPunctuation() {
+        assertEquals(Arrays.asList("thats", "île", "42", "東京"), GlassesLink.words("  That’s ÎLE…42—東京!"));
+        assertEquals("thats blue green", GlassesLink.key("That's  BLUE-\tgreen…"));
+        assertEquals(GlassesLink.key("That’s blue green"), GlassesLink.key("THAT'S BLUE-GREEN!"));
+        assertTrue(GlassesLink.words("").isEmpty());
+        assertEquals("", GlassesLink.key("  …!? ’ "));
+    }
+
+    private static boolean echo(String heard, String spoken) {
+        return GlassesLink.echo(GlassesLink.words(heard), GlassesLink.words(spoken));
+    }
+
+    @Test public void anEchoNeedsThreeWordsAndSeventyPercentOverlap() {
+        String reading = "I'll find the blue kite pattern and show the instructions.";
+        assertTrue(echo("I’ll find the new kite pattern…", reading));
+        assertFalse(echo("What's the weather tomorrow?", reading));
+        assertFalse(echo("Yeah.", "Yeah, the sky is clear."));
+        assertFalse(echo("kite pattern", reading));
+        assertFalse(echo("That's right", "That’s right, the sky is clear."));
+        String ten = "one two three four five six seven eight nine ten";
+        assertTrue(echo(ten, "one two three four five six seven"));
+        assertFalse(echo(ten, "one two three four five six other words"));
+        assertFalse(echo("blue blue kite", "blue kite pattern"));
+        assertTrue(echo("blue blue kite", "blue blue blue red green kite"));
+    }
+
+    @Test public void matchesMustBeCloseTogetherInOneReading() {
+        String gap = String.join(" ", Collections.nCopies(30, "cloud"));
+        assertFalse(echo("show the next map and zoom in", "show the next " + gap + " map and " + gap + " zoom in"));
+        assertTrue(echo("show the next map", gap + " show the next map " + gap));
+        GlassesLink.Said said = new GlassesLink.Said();
+        List<String> heard = GlassesLink.words("see the stars");
+        assertFalse(said.heard(heard, 0));
+        said.add("We can see", 1);
+        said.add("The stars shine", 2);
+        assertFalse(said.heard(heard, 3));
+        said.add("We can see the stars", 4);
+        assertTrue(said.heard(heard, 5));
+    }
+
+    @Test public void eachReadingExpiresOneMinuteAfterItsEstimatedDurationUpToFourMinutes() {
+        for (int size : new int[]{600, 900}) {
+            GlassesLink.Said said = new GlassesLink.Said();
+            said.add(String.join(" ", Collections.nCopies(size, "blue")), 0);
+            said.add("see the stars", 100);
+            assertTrue(said.heard(GlassesLink.words("see the stars"), 61300));
+            assertFalse(said.heard(GlassesLink.words("see the stars"), 61301));
+            assertTrue(said.heard(GlassesLink.words("blue blue blue"), 300000));
+            assertFalse(said.heard(GlassesLink.words("blue blue blue"), 300001));
+        }
+    }
+
+    private static final String QUESTION = "Buddy asks: %1$s Options: %2$s";
+
+    static void checkDrop(boolean match, boolean expected) {
+        Recording r = new Recording();
+        List<String> log = new ArrayList<>();
+        assertEquals(expected, GlassesLink.dropEcho(match, r, log::add));
+        assertEquals(expected ? 1 : 0, r.ends);
+        assertTrue(r.texts.isEmpty());
+        assertEquals(expected ? Arrays.asList("echo dropped") : Collections.emptyList(), log);
+    }
+
+    private static void card(String reading, List<String> options, String text, int expected, boolean drop) {
+        Object card = new Object();
+        GlassesLink.Said said = new GlassesLink.Said();
+        said.add(reading, 0);
+        int pick = GlassesLink.answer(card, card, options, text);
+        assertEquals(text, expected, pick);
+        checkDrop(said.heardAnswer(text, 1000, pick, options, QUESTION), drop);
+    }
+
+    @Test public void aCardKeepsGenuinePicksButDropsItsOwnQuestionAndClips() {
+        List<String> yes = Arrays.asList("Yes", "No");
+        String question = "Buddy asks: Send it? Options: Yes, No";
+        for (String text : new String[]{"Yes", "Yes please", "Yes, send it", "Options: Yes"}) {
+            card(question, yes, text, 0, false);
+        }
+        card(question, yes, "yes or no", GlassesLink.UNCLEAR, false);
+        card(question, yes, question, GlassesLink.UNCLEAR, true);
+        card(question, yes, "Buddy asks: Send it? Options: Yes", 0, true);
+        card(question, yes, "Buddy asks: Send it? Yes", 0, true);
+        List<String> send = Arrays.asList("Send now", "Cancel");
+        String action = "Buddy asks: Send the drawing? Options: Send now, Cancel";
+        card(action, send, "Options: Send now", 0, true);
+        card(action, send, "Send now", 0, false);
+        card(action, send, "Send now please", 0, false);
+        List<String> kite = Arrays.asList("Show the blue kite", "Cancel");
+        String show = "Buddy asks: Which action? Options: Show the blue kite, Cancel";
+        card(show, kite, "Show the blue kite", 0, false);
+        card(show, kite, "Show the blue kite please", 0, false);
+        String day = "Buddy asks: Keep the first one or the second one? Options: Monday, Tuesday";
+        card(day, Arrays.asList("Monday", "Tuesday"), "the second one", 1, false);
+        card(day, Arrays.asList("Monday", "Tuesday"), "Tuesday please", 1, false);
+    }
+
+    @Test public void typedAndUnclearEchoesNeedNoFraming() {
+        List<String> options = Arrays.asList("Yes", "No");
+        card("Draw a kite today", options, "draw a kite today", GlassesLink.TYPED, true);
+        card("Draw a kite today", options, "paint a cloud instead", GlassesLink.TYPED, false);
+        card("Yes and no", options, "yes and no", GlassesLink.UNCLEAR, true);
+    }
+
+    @Test public void eitherLocalizedPhraseCanIdentifyAClippedQuestion() {
+        GlassesLink.Said said = new GlassesLink.Said();
+        String template = "Buddy fragt: %1$s Optionen: %2$s";
+        String label = "Jetzt senden";
+        said.add("Buddy fragt: Senden? Optionen: Jetzt senden, Abbrechen", 0);
+        assertTrue(said.heard(GlassesLink.words("OPTIONEN, jetzt senden!"), 1, label, template));
+        assertTrue(said.heard(GlassesLink.words("Buddy fragt jetzt senden"), 1, label, template));
+        assertFalse(said.heard(GlassesLink.words("Jetzt senden bitte"), 1, label, template));
+        assertFalse(said.heard(GlassesLink.words("Optionen jetzt senden"), 1, label, QUESTION));
+    }
+
+    @Test public void framingMustBeOutsideTheLabelAndInTheMatchingReading() {
+        GlassesLink.Said said = new GlassesLink.Said();
+        String label = "Show the blue kite";
+        List<String> heard = GlassesLink.words("Options: " + label);
+        said.add(label, 0);
+        said.add("Options: Yes, No", 0);
+        assertTrue(said.heard(heard, 1));
+        assertFalse(said.heard(heard, 1, label, QUESTION));
+        said.add("Options: " + label, 2);
+        assertTrue(said.heard(heard, 3, label, QUESTION));
+        assertFalse(said.heard(heard, 3, label, "%1$s %2$s"));
+        assertFalse(said.heard(heard, 3, label, "Options: %2$s"));
+        assertFalse(said.heard(heard, 3, "Other", QUESTION));
+        assertFalse(said.heard(heard, 62003, label, QUESTION));
+        said.add("Buddy asks: Which action? Options: Show options now, Cancel", 63000);
+        assertFalse(said.heard(GlassesLink.words("Show options now please"), 63001, "Show options now", QUESTION));
+        said.add("Buddy asks: Yes", 63000);
+        assertFalse(said.heard(GlassesLink.words("Buddy Yes asks"), 63001, "Yes", QUESTION));
+    }
+
+    @Test public void onlyWholeLabelsAndPositionsCountAlone() {
+        List<String> days = Arrays.asList("Monday", "Tuesday", "Friday");
+        for (String second : new String[]{"Tuesday", "tuesday!", "the second one", "number two", "option 2"}) {
+            assertEquals(second, 1, GlassesLink.alone(days, second));
+        }
+        assertEquals(GlassesLink.NONE, GlassesLink.alone(days, "Tuesday please"));
+        assertEquals(GlassesLink.NONE, GlassesLink.alone(days, "in two weeks"));
+        assertEquals(0, GlassesLink.alone(Arrays.asList("Two", "One"), "two"));
+        assertEquals(1, GlassesLink.alone(Arrays.asList("-5", "5"), "5"));
+        assertEquals(GlassesLink.UNCLEAR, GlassesLink.alone(Arrays.asList("-5", "5"), "5."));
     }
 
     @Test public void aSpokenAnswerPicksAnOption() {
@@ -537,6 +863,79 @@ public class GlassesLinkTest {
 
     private static String source(String name) throws IOException {
         return new String(Files.readAllBytes(new File("src/main/java/app/buddy/assistant/" + name).toPath()), UTF_8);
+    }
+
+    private static void inOrder(String source, String... steps) {
+        int from = 0;
+        for (String step : steps) {
+            int at = source.indexOf(step, from);
+            assertTrue(step, at >= 0);
+            from = at + step.length();
+        }
+    }
+
+    @Test public void retriesReturnBeforeSendingSpeakingOrChangingCards() throws IOException {
+        String link = source("GlassesLink.java").replaceAll("\\s+", " ");
+        String deliver = link.substring(link.indexOf("private void deliver("), link.indexOf("private boolean takesAnswer("));
+        String joined = " { Log.i(\"BuddyGlasses\", \"retry joined\"); return; }";
+        inOrder(deliver, "if (CoreMode.take(text, r)) return;", "if (takesAnswer(text, r, now)) return;",
+                "String key = key(text);", "latest.reply.join(r, key, now))" + joined,
+                "if (echoed(words(text), r)) return;", "target(", "glassesChat(",
+                "Turn before = turns.get(ses.id);", "before.reply.join(r, key, now))" + joined,
+                "hub.removeListener(before)", "hub.sendGlasses(ses, text)", "if (refusal != null) {",
+                "hub.addListener(before)", "r.end(); return; }", "before.release();",
+                "new Turn(ses, new Shared(r, key, now))", "turns.put(ses.id, turn); latest = turn;", "turn.listen(");
+        assertEquals(deliver.indexOf("before.release()"), deliver.lastIndexOf("before.release()"));
+        String take = link.substring(link.indexOf("private boolean takesAnswer("), link.indexOf("private final class Turn "));
+        inOrder(take, "b.pendingChat()", "turns.get(ses.id)", "int pick = answer(", "if (pick == NOT_ASKED) return false;",
+                "before.reply.join(r, key(text), now)) { Log.i(\"BuddyGlasses\", \"retry joined\"); return true; }",
+                "if (dropEcho(SAID.heardAnswer(text, now, pick, options, app.getString(R.string.voice_card_question)), r, LOG)) return true;",
+                "if (pick == UNCLEAR)", "mark(ses.id, true)", "b.changeFromApp(", "b.pickFromApp(",
+                "Shared out = new Shared(r, key(text), now);", "out.text(got);", "Voice.speak(app, got, true);",
+                "before.release();", "new Turn(ses, out)", "turns.put(ses.id, turn); latest = turn;", "turn.listen(");
+        assertEquals(take.indexOf(".join(r,"), take.lastIndexOf(".join(r,"));
+        assertFalse(take.contains("r.text(got)"));
+        assertEquals(take.indexOf("out.text(got)"), take.lastIndexOf("out.text(got)"));
+        assertFalse(link.substring(link.indexOf("class Shared "), link.indexOf("enum Phrase ")).contains("Voice."));
+        inOrder(link, "void release() {", "if (latest == this) latest = null;", "if (!handed) reply.end();");
+    }
+
+    @Test public void coreGuardsEveryActionButAlwaysSettlesAndLetsNormalInputThrough() throws IOException {
+        String core = source("CoreMode.java").replaceAll("\\s+", " ");
+        String take = core.substring(core.indexOf("boolean take(Command c,"), core.indexOf("private void enter("));
+        inOrder(take, "Route route = s.take(c, SystemClock.elapsedRealtime()); boolean expired = s.expired; s.expired = false;",
+                "if (route == Route.NORMAL || !GlassesLink.echoed(GlassesLink.words(text), r)) { switch (route) {",
+                "case NORMAL: if (expired)", "r.text(app.getString(R.string.core_off));",
+                "Voice.speak(app, app.getString(R.string.core_off), true); } break;",
+                "case ENTER: enter(r);", "case TURN: run(s.held(), r, text);", "case EXIT:", "s.off();", "cut.end();",
+                "case BUSY: say(r,", "default: say(r, app.getString(route == Route.SAY_ON ? R.string.core_on : R.string.core_off));",
+                "} } settleNow(); return route != Route.NORMAL;");
+        assertEquals(take.indexOf("return "), take.lastIndexOf("return "));
+        inOrder(core, "if (MemoCollector.KEY.equals(chat)) return true;", "if (MemoPhone.holding()) return true;",
+                "boolean mayHold(String chat)", "return !MemoPhone.holding() &&", "private void enter(",
+                "synchronized (MemoPhone.class) { if (MemoPhone.holding()) say(r, app.getString(R.string.core_busy)); else enterIdle(r); }",
+                "private void enterIdle(", "!s.mayHold(ses.id)", "run(ses.id, r, null);", "private void run(",
+                "int op = s.begin(chat, r, at);");
+        assertTrue(source("MemoPhone.java").contains("holding() || CoreMode.holding()) return false;"));
+    }
+
+    @Test public void onlyAdmittedGlassesReadingsEnterTheEchoHistory() throws IOException {
+        String voice = source("Voice.java").replaceAll("\\s+", " ");
+        inOrder(voice, "static void speak(Context c, String text, boolean phoneVoice, Sessions.Msg reply) {",
+                "Looper.myLooper() != android.os.Looper.getMainLooper()", "ends.post(() -> speak(app, text, phoneVoice, reply)); return;",
+                "if (listening()) return; String clean = spoken(c, text); if (clean.isEmpty()) return;",
+                "lastSaid = text; if (phoneVoice) GlassesLink.spoke(clean); SpeechPause.begin(c); AudioRoute.use(c);",
+                "if (phoneVoice || AudioRoute.waiting(c)", "WatchVoice.speak(c, clean,");
+        assertEquals(voice.indexOf("GlassesLink.spoke("), voice.lastIndexOf("GlassesLink.spoke("));
+        String link = source("GlassesLink.java").replaceAll("\\s+", " ");
+        inOrder(link, "line -> Log.i(\"BuddyGlasses\", line)", "SAID.add(words, SystemClock.elapsedRealtime());",
+                "return dropEcho(SAID.heard(heard, SystemClock.elapsedRealtime()), r, LOG);",
+                "if (!match) return false; log.accept(\"echo dropped\"); r.end(); return true; }");
+        assertEquals(link.indexOf("echo dropped"), link.lastIndexOf("echo dropped"));
+        inOrder(link, "Voice.speak(app, got, true);", "Voice.speak(app, words, true, Glasses.tag(app, ses, msg));",
+                "Voice.speak(app, words, true);");
+        String coreOff = "Voice.speak(app, app.getString(R.string.core_off), true);";
+        inOrder(source("CoreMode.java"), coreOff, coreOff, "Voice.speak(app, words, true);");
     }
 
     /** Only the ask tool marks a voice question: never first use (Trust), the takeover reminder or the pairing code. */

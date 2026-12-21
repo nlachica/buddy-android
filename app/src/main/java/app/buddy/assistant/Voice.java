@@ -730,6 +730,7 @@ final class Voice {
         String clean = spoken(c, text);
         if (clean.isEmpty()) return;
         lastSaid = text;
+        if (phoneVoice) GlassesLink.spoke(clean);
         SpeechPause.begin(c);
         AudioRoute.use(c);
         // github build: every reading goes through ReadQueue, which decides watch or phone when it starts (016).
