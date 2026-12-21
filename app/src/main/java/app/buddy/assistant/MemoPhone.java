@@ -20,7 +20,7 @@ import static app.buddy.assistant.MemoCollector.*;
 
 /** Disabled by default. The dedicated trial has no intake or destination. */
 final class MemoPhone implements MemoCollector.Trial {
-    private static final int TRIAL_VERSION = -1;
+    private static final int TRIAL_VERSION = 563;
     static final boolean ELIGIBLE = !Flavor.FDROID && TRIAL_VERSION == BuildInfo.VERSION_CODE;
     private static boolean uncertain;
     private static int tools;
