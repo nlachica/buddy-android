@@ -29,8 +29,8 @@ final class ToolSwitch {
                     "find", "collect", "do_steps", "routine", "wait", "wait_for", "point_out"},
             {"apps", "open_app", "list_apps", "open_url", "share", "save_to_downloads", "install_apk",
                     "wait_for_install", "update_buddy"},
-            {"info", "device_status", "notifications", "reply_notification", "location", "calendar_events",
-                    "add_calendar_event", "media", "clipboard_read", "clipboard_write", "call_log", "sms_list"},
+            info("info", "device_status", "notifications", "reply_notification", "location", "calendar_events",
+                    "add_calendar_event", "media", "clipboard_read", "clipboard_write", "call_log", "sms_list"),
             {"quick", "set_alarm", "set_timer", "take_photo", "notify"},
             {"talk", "confirm", "ask"},
             {"browser", "browser_open", "browser_read", "browser_click", "browser_type", "browser_scroll",
@@ -38,6 +38,13 @@ final class ToolSwitch {
             {"schedule", "schedule_message", "list_scheduled", "cancel_scheduled", "add_notification_rule"},
             {"advanced", "team", "team_change", "team_start", "phone_shell", "run_on_computer"},
     };
+
+    static String[] info(String... tools) {
+        if (!MemoPhone.ELIGIBLE) return tools;
+        String[] group = Arrays.copyOf(tools, tools.length + 1);
+        group[tools.length] = MemoPhone.CHECK;
+        return group;
+    }
 
     private ToolSwitch() {
     }

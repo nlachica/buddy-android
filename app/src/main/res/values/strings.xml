@@ -2766,6 +2766,8 @@
     <string name="tool_wait_for_install_info">Waits until you\'ve installed or updated an app</string>
     <string name="tool_update_buddy">Update Buddy</string>
     <string name="tool_update_buddy_info">Checks for a new Buddy and opens its update</string>
+    <string name="tool_memo_recorder_check">Check MemoMind Recorder</string>
+    <string name="tool_memo_recorder_check_info">Request, cancel or check a read-only comparison of existing rows</string>
     <string name="tool_device_status">Phone status</string>
     <string name="tool_device_status_info">Battery, network, date and time, free storage</string>
     <string name="tool_notifications">Read notifications</string>

@@ -112,6 +112,9 @@ public class MemoRecorderDispatchTest {
             other.dev = other.running = true;
             hub.sessions.all.add(other);
             tools = new Tools(svc);
+            Field installed = BuddyService.class.getDeclaredField("tools");
+            installed.setAccessible(true);
+            installed.set(svc, tools);
             McpServer.CALLER_CHAT.set(CHAT);
             session.notes.add(NOTE);
             status("idle", "none", "none", "none");
@@ -120,7 +123,12 @@ public class MemoRecorderDispatchTest {
             ordinary();
             exclusion();
             recovery();
+            chat(other);
         } finally {
+            McpServer.revoke(token);
+            McpServer.forget(CHAT);
+            McpServer.forget(OTHER);
+            McpServer.CALLER_RUN.remove();
             McpServer.CALLER_CHAT.remove();
             McpServer.CALLER_REMOTE.remove();
             Triggers.recheckEnded(id -> !CHAT.equals(id));
@@ -340,4 +348,381 @@ public class MemoRecorderDispatchTest {
         assertTrue(phone.acquire()); // normal calls also left the count at zero
         phone.releaseHold(false);
     }
+    private String token;
+    private void begin(Sessions.Session caller) {
+        caller.running = true;
+        caller.outcome = null;
+        caller.runId++;
+        token = McpServer.grant(caller.id, false);
+        McpServer.CALLER_CHAT.set(caller.id);
+        McpServer.CALLER_RUN.set(token);
+    }
+    private void end(Sessions.Session caller, boolean handed) {
+        McpServer.revoke(token);
+        McpServer.CALLER_RUN.remove();
+        McpServer.CALLER_CHAT.remove();
+        caller.running = false;
+        MemoPhone.runEnded(caller, handed);
+    }
+
+    // Script Android observations. Exercise the registered phone's session, hold and storage paths.
+    private class ChatPhone extends MemoRecorderTest.Phone {
+        boolean interrupt;
+        String currentId;
+        ChatPhone() throws Exception {
+            super(MemoPhone.ELIGIBLE);
+            Field field = MemoPhone.class.getDeclaredField("collector");
+            field.setAccessible(true);
+            field.set(phone, driver);
+            driver.start();
+        }
+        public String conflict() {
+            String reason = phone.sessionConflict();
+            return reason != null ? reason : super.conflict();
+        }
+        public boolean ready() { return phone.ready(); }
+        public boolean held() { return phone.held(); }
+        public boolean acquire() { return phone.acquire() && super.acquire(); }
+        public void releaseHold(boolean reconciled) {
+            phone.releaseHold(reconciled);
+            super.releaseHold(reconciled);
+        }
+        public void consume() {
+            phone.consume();
+            super.consume();
+            if (currentId != null) {
+                String running = driver.status(CHAT, currentId, true);
+                assertTrue(running.endsWith("phase=running cancel=too_late"));
+                assertFalse(running.contains("result="));
+                assertTrue(driver.request(CHAT, 99, () -> false).endsWith("phase=running"));
+            }
+        }
+        public void report(String diagnostic, boolean spent) {
+            if (spent) assertFalse(phone.held());
+            phone.report(diagnostic, spent);
+            super.report(diagnostic, spent);
+        }
+        public void waitForPage() {
+            super.waitForPage();
+            if (interrupt) session.running = true;
+        }
+        public String call(String command) {
+            if (command.contains("\t")) assertEquals(MemoCollector.KEY, command.split("\t")[1]);
+            String answer = super.call(command);
+            return command.equals("list") ? CHAT + "=5" + (answer.isEmpty() ? "" : " " + answer) : answer;
+        }
+    }
+
+    private String call(JSONObject args) throws Exception {
+        int before = svc.activity;
+        JSONObject response = svc.callTool(MemoPhone.CHECK, args);
+        assertEquals(1, response.length());
+        JSONArray parts = response.getJSONArray("content");
+        assertEquals(1, parts.length());
+        JSONObject part = parts.getJSONObject(0);
+        assertEquals(2, part.length());
+        assertEquals("text", part.getString("type"));
+        String text = part.getString("text");
+        assertTrue(text.length() <= 2048);
+        assertFalse(text.contains("CANARY") || text.contains(NOTE) || text.contains("Device: "));
+        assertEquals(before, svc.activity);
+        assertEquals(Collections.singletonList(NOTE), session.notes);
+        return text;
+    }
+
+    private String action(String action, String id) throws Exception {
+        return call(new JSONObject().put("action", action).put("request_id", id));
+    }
+
+    private JSONObject listed() throws Exception {
+        JSONArray tools = svc.listTools();
+        JSONObject found = null;
+        for (int i = 0; i < tools.length(); i++) {
+            JSONObject tool = tools.getJSONObject(i);
+            if (MemoPhone.CHECK.equals(tool.getString("name"))) {
+                assertNull(found);
+                found = tool;
+            }
+        }
+        return found;
+    }
+
+    private void denied() throws Exception {
+        assertNull(listed());
+        assertEquals(REFUSED, action("request", null));
+    }
+
+    private void discovery() throws Exception {
+        int switches = 0;
+        for (String[] group : ToolSwitch.GROUPS) for (String tool : group)
+            if (MemoPhone.CHECK.equals(tool)) {
+                assertEquals("info", group[0]);
+                switches++;
+            }
+        assertEquals(MemoPhone.ELIGIBLE ? 1 : 0, switches);
+        if (!MemoPhone.ELIGIBLE) {
+            denied();
+            assertEquals(REFUSED, action("status", UUID.randomUUID().toString()));
+            return;
+        }
+        JSONObject schema = listed().getJSONObject("inputSchema");
+        assertEquals("object", schema.getString("type"));
+        assertFalse(schema.getBoolean("additionalProperties"));
+        assertEquals("[\"action\"]", schema.getJSONArray("required").toString());
+        JSONObject props = schema.getJSONObject("properties");
+        assertEquals(2, props.length());
+        assertEquals("string", props.getJSONObject("request_id").getString("type"));
+        assertEquals("string", props.getJSONObject("action").getString("type"));
+        assertEquals("[\"request\",\"status\",\"cancel\"]", props.getJSONObject("action").getJSONArray("enum").toString());
+        session.backend = "opencode";
+        session.lite = true;
+        assertNull(listed());
+        assertTrue(Lite.more(svc, new JSONObject().put("group", "info")).contains(MemoPhone.CHECK));
+        assertNotNull(listed());
+        Lite.CHANGED.remove();
+        session.lite = null;
+        session.backend = "codex";
+        for (String name : new String[]{MemoPhone.CHECK, "device_status"}) {
+            ToolSwitch.set(svc, name, false);
+            denied();
+            session.tools.put(name, true);
+            assertNotNull(listed());
+            ToolSwitch.set(svc, name, true);
+            session.tools.put(name, false);
+            denied();
+            session.tools.clear();
+        }
+        session.dev = false;
+        assertNull(listed());
+        assertEquals("This check requires Linux tools in this chat.", action("request", null));
+        assertEquals(REFUSED, call(new JSONObject()));
+        session.dev = true;
+        svc.revoked = true;
+        denied();
+        svc.revoked = false;
+        session.running = false;
+        denied();
+        session.running = true;
+        session.parent = OTHER;
+        denied();
+        session.parent = "";
+        session.isolated = true;
+        denied();
+        session.isolated = false;
+        session.outcome = "failed";
+        denied();
+        session.outcome = "stopped";
+        denied();
+        session.outcome = null;
+        McpServer.CALLER_REMOTE.set("remote");
+        denied();
+        McpServer.CALLER_REMOTE.remove();
+        Triggers.recheckStarted(CHAT);
+        denied();
+        Triggers.recheckEnded(id -> !CHAT.equals(id));
+        McpServer.CALLER_CHAT.remove();
+        denied();
+        McpServer.CALLER_CHAT.set(Lite.WARM_ID);
+        denied();
+        McpServer.CALLER_CHAT.set(OTHER);
+        denied();
+        McpServer.CALLER_CHAT.set(CHAT);
+        McpServer.CALLER_RUN.remove();
+        denied();
+        McpServer.CALLER_RUN.set(token);
+        String stale = token;
+        token = McpServer.grant(CHAT, false);
+        denied(); // the older grant is still mapped
+        McpServer.revoke(stale);
+        McpServer.CALLER_RUN.set(token);
+        McpServer.revoke(token);
+        denied();
+        token = McpServer.grant(CHAT, true);
+        McpServer.CALLER_RUN.set(token);
+        denied();
+        McpServer.revoke(token);
+        begin(session);
+        assertNotNull(listed());
+
+        assertEquals(REFUSED, call(null));
+        assertEquals(REFUSED, call(new JSONObject()));
+        assertEquals(REFUSED, call(SELECT));
+        assertEquals(REFUSED, action("request", UUID.randomUUID().toString()));
+        for (Object value : new Object[]{false, 1, JSONObject.NULL, "INPUT_CANARY", new JSONObject(), new JSONArray()}) {
+            assertEquals(REFUSED, call(new JSONObject().put("action", value)));
+            for (String action : new String[]{"status", "cancel"})
+                assertEquals(REFUSED, call(new JSONObject().put("action", action).put("request_id", value)));
+        }
+        for (String action : new String[]{"status", "cancel"}) {
+            assertEquals(REFUSED, action(action, null));
+            assertEquals(REFUSED, action(action, "0-0-0-0-0"));
+            assertEquals(REFUSED, call(new JSONObject().put("action", action)
+                    .put("request_id", UUID.randomUUID().toString()).put("extra", true)));
+        }
+        for (String key : new String[]{"memo_recorder", "display", "chat", "package", "gesture"})
+            assertEquals(REFUSED, call(new JSONObject().put("action", "request").put(key, "INPUT_CANARY")));
+        restricted(new JSONObject().put("memo_recorder", true).put("action", "request"), REFUSED);
+    }
+
+    private void chat(Sessions.Session other) throws Exception {
+        session.notes.add(NOTE);
+        ChatPhone p = new ChatPhone();
+        session.backend = "codex";
+        session.approvals = Bypass.MODE;
+        Prefs.setGlassesChat(svc, CHAT);
+        Prefs.setAppSafety(svc, MemoCollector.APP, "trust");
+        begin(session);
+        assertTrue(McpServer.currentCaller(CHAT));
+        assertFalse(McpServer.currentCaller(OTHER));
+        discovery();
+        assertNull(p.task);
+        if (!MemoPhone.ELIGIBLE) return;
+        assertEquals("phase=unavailable", action("request", null));
+        Prefs.setBackgroundPaired(svc, true);
+        assertEquals("phase=unavailable", action("request", null));
+        session.background = true;
+        session.approvals = "strict";
+        assertEquals("phase=unavailable", action("request", null));
+        session.approvals = Bypass.MODE;
+        Prefs.setAppSafety(svc, MemoCollector.APP, "hard");
+        assertEquals("phase=unavailable", action("request", null));
+        Prefs.setAppSafety(svc, MemoCollector.APP, "trust");
+        for (String tool : new String[]{"tap", "scroll", "open_app", "read_screen"}) {
+            session.tools.put(tool, false);
+            assertEquals("phase=unavailable", action("request", null));
+            session.tools.clear();
+        }
+        Rules.Rule rule = new Rules.Rule();
+        rule.pkg = MemoCollector.APP;
+        Rules.put(svc, rule);
+        Prefs.setRulesOn(svc, true);
+        assertEquals("phase=unavailable", action("request", null));
+        Rules.remove(svc, rule.id);
+        Sessions.Session collision = new Sessions.Session(MemoCollector.KEY, "claude");
+        ChatHub.get(svc).sessions.all.add(collision);
+        assertEquals("phase=unavailable", action("request", null));
+        ChatHub.get(svc).sessions.all.remove(collision);
+        assertNull(p.task);
+        assertTrue(p.trace.isEmpty());
+
+        for (String reason : new String[]{"stopped", "failed", "handoff", "revoked", "policy"}) {
+            String id = action("request", null).substring(11, 47);
+            session.outcome = reason.equals("stopped") || reason.equals("failed") ? reason : null;
+            end(session, reason.equals("handoff"));
+            if (reason.equals("revoked")) MemoPhone.controlTaken();
+            if (reason.equals("policy")) {
+                session.tools.put("scroll", false);
+                p.tick();
+            }
+            begin(session);
+            assertTrue(action("status", id).contains("phase=cancelled"));
+            session.tools.clear();
+            assertNull(p.task);
+            assertEquals(0, p.opens);
+        }
+
+        String cancelled = action("request", null).substring(11, 47);
+        session.tools.put("tap", false);
+        assertTrue(action("cancel", cancelled).contains("phase=cancelled"));
+        session.tools.clear();
+        assertNull(p.task);
+        String pending = action("request", null);
+        assertEquals("phase=unavailable", action("status", cancelled));
+        assertEquals("phase=unavailable", action("cancel", UUID.randomUUID().toString()));
+        status("pending", "current", RESULT, "none");
+        String id = pending.substring(11, 47);
+        p.currentId = id;
+        assertEquals(pending, action("request", null));
+        for (String word : new String[]{"finish this run", "90 seconds", "60 seconds", "30-second", "any chat", "status question"})
+            assertTrue(pending.contains(word));
+        assertFalse(action("status", id).contains("result="));
+        String foreign = McpServer.grant(OTHER, false);
+        McpServer.CALLER_CHAT.set(OTHER);
+        McpServer.CALLER_RUN.set(foreign);
+        assertEquals("phase=busy", action("request", null));
+        assertEquals("phase=unavailable", action("cancel", id));
+        assertEquals("phase=unavailable", action("status", id));
+        McpServer.revoke(foreign);
+        McpServer.CALLER_CHAT.set(CHAT);
+        McpServer.CALLER_RUN.set(token);
+        Runnable waiting = p.task;
+        MemoPhone.unlocked();
+        MemoPhone.runEnded(other, false);
+        assertSame(waiting, p.task);
+        assertEquals(300000, p.delay);
+        assertTrue(p.trace.isEmpty());
+        assertFalse(phone.manual(true));
+        end(session, false);
+        assertEquals(0, p.delay);
+        p.tick();
+        assertEquals(60000, p.delay);
+        assertEquals(0, p.opens);
+        other.running = false;
+        TakeOver.BUSY.add(CHAT);
+        try { assertEquals("busy", phone.sessionConflict()); }
+        finally { TakeOver.BUSY.remove(CHAT); }
+        Field live = bind(CodexLive.class, "ses", session);
+        assertEquals("busy", phone.sessionConflict());
+        live.set(null, null);
+        p.fault = "other"; // unreadable or MemoMind window until the normal delayed close
+        p.tick();
+        assertEquals(60000, p.delay);
+        assertEquals(0, p.opens);
+        p.fault = "";
+        p.tick();
+        assertEquals(1, p.opens);
+        assertEquals(1, p.closes);
+        assertEquals(2, p.script.opened);
+        assertNull(p.task);
+        begin(session);
+        String finished = action("status", id);
+        assertTrue(finished, finished.contains("phase=finished\nresult=repeatable_range "));
+        assertTrue(finished.contains(p.result));
+        assertTrue(MemoPhone.summary().contains(p.result));
+        assertTrue(action("cancel", id).contains("cancel=already_terminal"));
+        String same = action("request", null).substring(11, 47);
+        assertNotEquals(id, same);
+        assertEquals("phase=unavailable", action("status", id));
+        assertFalse(action("status", same).contains("result="));
+        p.currentId = same;
+        p.script = new MemoRecorderTest.Script();
+        p.launched = false;
+        end(session, false);
+        p.tick();
+        begin(session);
+        assertEquals(finished.replace(id, same), action("status", same));
+        end(session, false);
+
+        // A different caller cannot use the saved chat's permissions, or be blocked by its overrides.
+        begin(other);
+        assertEquals("phase=unavailable", action("status", id));
+        assertEquals("phase=unavailable", action("request", null));
+        other.background = true;
+        session.tools.put("tap", false);
+        p.currentId = null;
+        p.script = new MemoRecorderTest.Script();
+        p.launched = false;
+        p.interrupt = true;
+        String second = action("request", null).substring(11, 47);
+        assertNotEquals(id, second);
+        end(other, false);
+        p.tick();
+        assertEquals(3, p.opens);
+        assertEquals(3, p.closes);
+        assertNull(p.task);
+        begin(other);
+        assertTrue(action("status", second).contains("result=busy "));
+        assertEquals("phase=unavailable", action("status", same));
+        end(other, false);
+        session.running = false;
+        assertTrue(phone.manual(true));
+        p.tick(); // About returns to the saved chat, whose tap tool is still off
+        assertEquals(3, p.opens);
+        assertTrue(p.driver.pending());
+        p.driver.cancelRequest(p.driver.pendingGeneration());
+        begin(other);
+        assertTrue(action("status", second).contains("result=busy "));
+        end(other, false);
+    }
+
 }

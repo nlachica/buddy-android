@@ -374,7 +374,7 @@ public final class MemoRecorderTest {
             if (fault.equals("core")) return false;
             reconciliation = null;
             if (fault.equals("expire")) now += 300000;
-            if (fault.equals("cancel_pending")) driver.cancelRequest();
+            if (fault.equals("cancel_pending")) driver.cancelRequest(driver.pendingGeneration());
             return held = true;
         }
         public void releaseHold(boolean reconciled) {
@@ -551,7 +551,7 @@ public final class MemoRecorderTest {
         assert first.driver.request(true) && !first.driver.request(true);
         assert first.status().equals("state=pending attempt=none\nresult=none\nreconciliation=none");
         Runnable stale = first.task;
-        first.driver.cancelRequest();
+        first.driver.cancelRequest(first.driver.pendingGeneration());
         assert first.task == null && first.driver.request(true);
         stale.run();
         assert first.opens == 0;
@@ -594,6 +594,83 @@ public final class MemoRecorderTest {
         other.driver = new MemoCollector(other, true);
         other.driver.start();
         assert !other.driver.request(true) && other.result.equals("interrupted");
+    }
+
+    static String request(Phone p) {
+        p.driver.start();
+        String reply = p.driver.request("a", 7, () -> true);
+        assert reply.endsWith(" phase=pending reason=waiting") && !reply.contains("result=");
+        return UUID.fromString(reply.substring(11, 47)).toString();
+    }
+
+    static void receipts() {
+        Phone p = new Phone(true);
+        String id = request(p);
+        Runnable stale = p.task;
+        int generation = p.driver.pendingGeneration();
+        p.driver.unlocked();
+        p.driver.runEnded("a", 6, true);
+        p.driver.runEnded("b", 7, true);
+        assert stale == p.task && p.delay == 300000 && p.trace.isEmpty();
+        p.now = 299999;
+        assert p.driver.request("a", 8, () -> false).contains(id);
+        assert p.driver.request("b", 7, () -> true).equals("phase=busy");
+        assert p.driver.status("b", id, true).equals("phase=unavailable");
+        assert p.driver.status("a", "wrong", true).equals("phase=unavailable");
+        p.now++;
+        stale.run();
+        assert p.driver.status("a", id, false).endsWith("phase=expired") && p.task == null;
+        String next = request(p);
+        assert !id.equals(next) && p.driver.status("a", id, false).equals("phase=unavailable");
+        stale.run();
+        p.driver.cancelRequest(generation);
+        assert p.driver.pending();
+        p.driver.cancelRequest(p.driver.pendingGeneration());
+        assert p.driver.status("a", next, false).endsWith("phase=cancelled");
+        assert p.driver.request(true);
+        assert p.driver.status("a", next, true).contains("already_terminal") && p.driver.pending();
+        p.tick();
+        assert p.driver.status("a", next, false).endsWith("phase=cancelled");
+
+        for (String fault : new String[]{"cancel_pending", "expire", "consume", "finalize", "policy",
+                "control", "failed", "cancel", "restart", "playing", "close", "busy"}) {
+            Phone f = new Phone(true);
+            f.fault = fault;
+            String key = request(f);
+            Runnable late = f.task;
+            f.driver.runEnded("a", 7, !fault.equals("failed"));
+            f.driver.runEnded("a", 7, false); // repeated end cannot withdraw an already yielded grant
+            String phase = "cancelled";
+            switch (fault) {
+                case "control": f.driver.controlTaken(); break;
+                case "cancel": assert f.driver.status("a", key, true).endsWith("phase=cancelled"); break;
+                case "restart": f.driver.stop(); f.driver.start(); phase = "unavailable"; break;
+                case "expire": phase = "expired"; break;
+                case "consume": case "finalize": phase = "unavailable"; break;
+                case "playing": case "close": phase = "finished"; break;
+                case "busy":
+                    for (int n = 0; n < 4; n++) {
+                        f.tick();
+                        assert f.delay == 60000 && f.driver.status("a", key, false).endsWith("reason=busy");
+                    }
+                    f.fault = "";
+                    phase = "finished";
+            }
+            if (f.task != null) f.tick();
+            String snapshot = f.driver.status("a", key, false);
+            assert snapshot.contains("phase=" + phase) : fault + " " + snapshot;
+            assert snapshot.contains("result=") == phase.equals("finished");
+            assert f.opens == (phase.equals("finished") || fault.equals("finalize") ? 1 : 0);
+            if (fault.equals("playing")) assert snapshot.contains("result=media ");
+            if (fault.equals("close")) {
+                assert snapshot.endsWith("cleanup=ownership_unknown") && f.held;
+                f.opened = false;
+                f.tick();
+                assert !f.held;
+            }
+            late.run();
+            assert f.task == null && snapshot.equals(f.driver.status("a", key, false));
+        }
     }
 
     static void lifecycle() {
@@ -753,6 +830,7 @@ public final class MemoRecorderTest {
         discovery();
         readback();
         admission();
+        receipts();
         lifecycle();
         System.out.println("Recorder checks passed");
     }

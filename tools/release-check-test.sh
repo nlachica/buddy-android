@@ -59,6 +59,24 @@ run
 check "exit 0" 'test $rc = 0'
 check "ready: release now" 'has "RECOMMENDATION: ready: release now"'
 
+check "no Recorder source is fine" '! has "NOTE: MemoMind"'
+MP=${BI%/*}/MemoPhone.java
+echo "private static final int TRIAL_VERSION = -1;" >"$MP"
+commit inert
+run
+check "inert warns without blocking" 'test $rc = 0 && has "NOTE: MemoMind About and chat checks disabled"'
+run --quiet
+check "quiet remains one recommendation" 'test "$out" = "RECOMMENDATION: ready: release now"'
+echo "private static final int TRIAL_VERSION = 227;" >"$MP"
+commit selected
+sed -i 's/227/228/' "$BI"
+commit bumped
+echo "private static final int TRIAL_VERSION = 228;" >"$MP"
+run --json
+check "stale HEAD warns despite working tree" 'test $rc = 0 && has "\"memo_warning\":\"MemoMind"'
+run --json --commit HEAD^
+check "selected candidate ignores HEAD and working tree" 'test $rc = 0 && has "\"memo_warning\":\"\""'
+
 echo "# two ready PRs, newer upstream"
 setup
 printf '5\tfeat/a\tMERGEABLE\tfalse\tpass\tnlachica\n7\tfix/b\tMERGEABLE\tfalse\tpass\tnlachica\n' >"$STUB/prs"

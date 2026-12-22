@@ -34,6 +34,11 @@ To ship a change to Buddy's own code (github flavor only), from a chat with Linu
 2. In `BuildInfo.java` set `VERSION` to `<upstream>-fork.<n>` (e.g. `2.3.7-fork.2`) and `VERSION_CODE` to
    max(fork, upstream) + 1. Android only installs a higher code. `n` restarts at 1 on a new upstream version (the sync
    script sets it).
+   For the first GitHub release with chat checks and each release continuing the Recorder trial, set
+   `MemoPhone.TRIAL_VERSION` to that numeric code in the bump commit. To end the trial set it to `-1`.
+   Before tagging a trial release, run the [Recorder README](docs/features/066-memo-recorder-trial/README.md)
+   `--require-selected` check on a clean checkout of the exact tag candidate. Record the passing SHA and code
+   locally. Reselect and retest if the code changes.
 3. Commit, push, then `git tag v<VERSION>` and `git push origin v<VERSION>`. The `v*` tag makes CI build, sign (with the
    fork's key) and publish `buddy.apk` as a GitHub release. Watch it with `gh run watch`. Tag the commit you mean,
    and never mark a release as a prerelease: `releases/latest` skips those.
@@ -61,7 +66,8 @@ Where: a chat with Linux tools (if this chat has none, ask the user to turn them
    `helper-tests` step, `needs` and F-Droid-check lines, the fork notes in README/AGENTS/GUIDE; in docs keep upstream's
    text plus the fork's sentence). Commit with each conflict and its resolution in the message, and a line in an
    affected feature's `decisions.md`.
-3. **Review.** Codex reviews the whole merge, `git diff refs/remotes/upstream/tags/<tag> HEAD` (the fork's lines on
+3. **Review.** For a Recorder trial release, select the generated code as in Updating step 2 before merging
+   the sync PR (use a follow-up commit if the script already committed the bump). Codex reviews the whole merge, `git diff refs/remotes/upstream/tags/<tag> HEAD` (the fork's lines on
    upstream's base), plus the script's both-changed list and the merge message, against each fork feature's done-when
    (`docs/features/00*/brief.md`). Patch only real gaps, minimally, each recorded.
 4. **Stop rule.** A conflict needing feature-sized work (upstream removed or rewrote what a fork feature needs), or a
@@ -77,7 +83,8 @@ Where: a chat with Linux tools (if this chat has none, ask the user to turn them
    of the tag commands (the hook would otherwise block them). Exit 10 for a pipeline, worktree or
    pending CI: wait and tell Nicholas the recommendation in one line, unless he says "release now" (`RELEASE_CHECK_OK=1`).
    Then `sha=$(gh pr view <n> -R nlachica/buddy-android --json mergeCommit -q .mergeCommit.oid)`, `git fetch origin`,
-   `tools/upstream-sync.sh --release "$sha"`, run the tag command it prints, `gh run watch`. Never a prerelease. If
+   for a Recorder trial release run Updating step 2’s strict check at that merge SHA (fix forward before tagging
+   if selection was missed), then `tools/upstream-sync.sh --release "$sha"`, run the tag command it prints, `gh run watch`. Never a prerelease. If
    `--release` refuses, do the way out it prints (already tagged: "Already merged" with that tag; fix forward: a normal
    fork release from current main, checked with `--release` too). Once the sync PR is merged, never redo the upstream
    merge. Only if GitHub refuses the PR merge itself (main got a release first, both sides change BuildInfo): start

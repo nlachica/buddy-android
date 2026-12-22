@@ -238,16 +238,26 @@ if [ $head_has_main = 0 ]; then
   code=10
 fi
 
+# Compare the candidate's literals, even when tagging a revision other than HEAD.
+trial=$(git show "$csha:${BI%/*}/MemoPhone.java" 2>/dev/null | sed -n 's/.*TRIAL_VERSION = \([-0-9]*\);.*/\1/p')
+candidate=$(git show "$csha:$BI" 2>/dev/null | sed -n 's/.*VERSION_CODE = \([0-9]*\);.*/\1/p')
+memo_warning=
+if [ -n "$trial" ] && [ "$trial" != "$candidate" ]; then
+  memo_warning="MemoMind About and chat checks disabled. See AGENTS.md step 2 for trial selection."
+fi
+
 # ---------- output ----------
 if [ $json = 1 ]; then
   printf '{"exit":%s,"ready":%s,"recommendation":"%s","head_has_main":%s,"main":"%s","fork_version":"%s","upstream":{"latest":"%s","base":"%s","newer":%s},' \
     "$code" "$([ $code = 0 ] && echo true || echo false)" "$(js "$rec")" "$([ $head_has_main = 1 ] && echo true || echo false)" "$main7" "$(js "$base_ver")" "$(js "$up_tag")" "$(js "$base")" \
     "$([ $up_newer = 1 ] && echo true || echo false)"
+  printf '"memo_warning":"%s",' "$memo_warning"
   printf '"prs":[%s],"branches":[%s],"pipelines":[%s],"worktrees":[%s]}\n' "$j_prs" "$j_br" "$j_pp" "$j_wt"
 elif [ $quiet = 1 ]; then
   echo "RECOMMENDATION: $rec"
 else
   echo "Release check for $FORK (origin/main $main7, version $base_ver)"
+  [ -z "$memo_warning" ] || echo "NOTE: $memo_warning"
   echo
   echo "Open PRs ($npr):${t_prs:-  none}"
   echo

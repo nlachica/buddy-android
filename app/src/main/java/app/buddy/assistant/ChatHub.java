@@ -3454,6 +3454,7 @@ final class ChatHub {
                 }
             }, BACKGROUND_RELEASE_MS);
         }
+        MemoPhone.runEnded(ses, handed);
         if (ses.schedule == null && !handed) ses.allowed.clear(); // a scheduled chat keeps them for its next scheduled run
         // a team's leader ended its turn while members' answers to it came in: it carries on (see Team.carryOn)
         if ((ses.team != null || ses.isolated) && ses.parent.isEmpty()) Team.carryOnSoon(this, ses);
