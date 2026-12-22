@@ -20,11 +20,13 @@ import static app.buddy.assistant.MemoCollector.*;
 
 /** Disabled by default. The dedicated trial has no intake or destination. */
 final class MemoPhone implements MemoCollector.Trial {
-    private static final int TRIAL_VERSION = 563;
+    private static final int TRIAL_VERSION = -1;
     static final boolean ELIGIBLE = !Flavor.FDROID && TRIAL_VERSION == BuildInfo.VERSION_CODE;
     private static boolean uncertain;
     private static int tools;
+    static final String CHECK = "memo_recorder_check";
     private String chat;
+    private boolean requestedByChat;
     private long transition;
 
     private static android.content.SharedPreferences state() {
@@ -102,28 +104,112 @@ final class MemoPhone implements MemoCollector.Trial {
         }
     }
 
-    public String conflict() {
-        if (Triggers.locked(svc) || !svc.getSystemService(PowerManager.class).isInteractive()) return "locked";
+    private static boolean switches(BuddyService svc, Sessions.Session session) {
+        return ToolSwitch.on(svc, CHECK, session) && ToolSwitch.on(svc, "device_status", session);
+    }
+
+    static boolean offered(android.content.Context context, Sessions.Session session) {
+        return context instanceof BuddyService && caller((BuddyService)context, session)
+                && ChatHub.get(context).devFor(session.id);
+    }
+
+    private static boolean caller(BuddyService svc, Sessions.Session session) {
+        return session != null && !Lite.WARM_ID.equals(session.id) && session.outcome == null
+                && McpServer.currentCaller(session.id) && BuddyService.get() == svc && svc.controlRevoked() == null
+                && MemoRecorder.local(ELIGIBLE, McpServer.CALLER_REMOTE.get() != null, session.running,
+                        !session.parent.isEmpty(), session.isolated, Triggers.outsideRun(session.id))
+                && switches(svc, session);
+    }
+
+    static String check(BuddyService svc, String action, String id) {
+        MemoPhone phone = instance;
+        if (phone == null || phone.svc != svc) return null;
+        synchronized (phone.collector) {
+            ChatHub hub = ChatHub.get(svc);
+            Sessions.Session session = ToolSwitch.caller(svc);
+            if (instance != phone || !caller(svc, session)) return null;
+            if (!hub.devFor(session.id)) return "This check requires Linux tools in this chat.";
+            if ("request".equals(action)) {
+                int run = session.runId;
+                String reply = phone.collector.request(session.id, run, () -> {
+                    if (phone.policy(session.id, true) != null || !caller(svc, session) || session.runId != run)
+                        return false;
+                    phone.chat = session.id;
+                    phone.requestedByChat = true;
+                    return true;
+                });
+                if (reply.contains("phase=pending")) reply += "\nKeep the ID, finish this run and relay this warning. "
+                        + "After this run ends, allow about 90 seconds before asking for the result. The background screen "
+                        + "can take about 60 seconds to close and the check has a 30-second budget. A new message in any chat, "
+                        + "even a status question, can delay or stop the check. Other activity can delay the start until the request expires.";
+                return reply;
+            }
+            String reply = phone.collector.status(session.id, id, "cancel".equals(action));
+            if (!reply.startsWith("request_id=")) return reply;
+            synchronized (MemoPhone.class) {
+                return reply + "\nheld=" + holding() + " reconciliation="
+                        + MemoRecorder.recovery(state().getString("reconciliation", null));
+            }
+        }
+    }
+
+    static void runEnded(Sessions.Session session, boolean handed) {
+        MemoPhone phone = instance;
+        if (phone != null) phone.collector.runEnded(session.id, session.runId, !handed && session.outcome == null);
+    }
+    static void controlTaken() {
+        MemoPhone phone = instance;
+        if (phone != null) phone.collector.controlTaken();
+    }
+
+    private String policy(String id, boolean fromChat) {
         ChatHub hub = ChatHub.get(svc);
-        String id = Prefs.glassesChat(svc);
         Sessions.Session session = id == null ? null : hub.sessions.find(id);
-        if (session == null || !Background.on(svc, id) || (chat != null && !chat.equals(id))) return "no_chat";
-        if (!session.parent.isEmpty() || Helpers.lookOnly(svc, id) || Triggers.ruleRun(id)
-                || Triggers.outsideRun(id) || "strict".equals(hub.approvalsFor(id))
-                || !"trust".equals(Guard.mode(svc, APP, null))) return "policy";
+        if (session == null || !Background.on(svc, id)) return "no_chat";
+        if (fromChat && (!hub.devFor(id) || !switches(svc, session) || session.isolated)) return "policy";
+        if (!session.parent.isEmpty() || Helpers.lookOnly(svc, id) || Triggers.outsideRun(id)
+                || "strict".equals(hub.approvalsFor(id)) || !"trust".equals(Guard.mode(svc, APP, null))) return "policy";
         for (String tool : new String[]{"open_app", "read_screen", "tap", "scroll"})
             if (!ToolSwitch.on(svc, tool, session)) return "policy";
         if (Prefs.rulesOn(svc) && Rules.watches(svc, APP)) return "notification_rule";
         if (hub.sessions.find(KEY) != null || Background.hiddenChats().contains(KEY)) return "collision";
+        return null;
+    }
+
+    String sessionConflict() {
+        String id = requestedByChat ? chat : Prefs.glassesChat(svc);
+        if (chat != null && !chat.equals(id)) return "no_chat";
+        String reason = policy(id, requestedByChat);
+        if (reason != null) return reason;
+        ChatHub hub = ChatHub.get(svc);
+        Sessions.Session session = hub.sessions.find(id);
+        if (session == null) return "no_chat";
         if (session.running || session.isolated || hub.runningCount() != 0 || !Background.outsideActive().isEmpty()
                 || BuddyService.get() != svc || svc.paused() || svc.controlActive() || svc.controlRevoked() != null
-                || svc.bubble() == null || svc.bubble().confirming() || svc.autoPauser().callNow()
                 || CoreMode.holding() || CodexLive.on() || !TakeOver.BUSY.isEmpty() || TakeOver.active(id)
-                || Background.startBusy() || !present(Display.DEFAULT_DISPLAY)
-                || svc.getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL) return "busy";
+                || Background.startBusy()) return "busy";
         for (String key : Background.hiddenChats()) if (TakeOver.active(key)) return "busy";
         chat = id;
         return null;
+    }
+
+    public String conflict() {
+        if (Triggers.locked(svc) || !svc.getSystemService(PowerManager.class).isInteractive()) return "locked";
+        String reason = sessionConflict();
+        if (reason != null) return reason;
+        if (svc.bubble() == null || svc.bubble().confirming() || svc.autoPauser().callNow()
+                || !present(Display.DEFAULT_DISPLAY)
+                || svc.getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL) return "busy";
+        return null;
+    }
+
+    boolean manual(boolean local) {
+        synchronized (collector) {
+            if (!collector.request(local)) return false;
+            chat = null;
+            requestedByChat = false;
+            return true;
+        }
     }
 
     public Notices notices() {
@@ -290,15 +376,16 @@ final class MemoPhone implements MemoCollector.Trial {
     private static void button(SetupActivity activity, android.widget.LinearLayout list, Runnable render) {
         MemoPhone phone = instance;
         if (!ELIGIBLE || phone == null) return;
-        boolean cancel = phone.collector.pending();
+        int generation = phone.collector.pendingGeneration();
+        boolean cancel = generation != 0;
         android.widget.Button button = Ui.forbid(Ui.button(activity,
                 cancel ? "Cancel MemoMind check" : "Run one read-only MemoMind check", true));
         button.setEnabled(cancel || !holding() && phone.ready());
         button.setOnClickListener(view -> {
             boolean local = instance == phone && view.isShown() && activity.hasWindowFocus() && activity.getDisplay() != null
                     && activity.getDisplay().getDisplayId() == Display.DEFAULT_DISPLAY && !Triggers.locked(activity);
-            if (cancel && local) phone.collector.cancelRequest();
-            else if (!cancel) phone.collector.request(local);
+            if (cancel && local) phone.collector.cancelRequest(generation);
+            else if (!cancel) phone.manual(local);
             render.run();
         });
         list.addView(button);

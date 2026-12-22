@@ -48,19 +48,84 @@ final class MemoCollector {
         active = true;
         schedule();
     }
+    // Only the current generation can change a chat receipt. Manual work and recovery leave it intact.
+    private static final class Receipt {
+        final String owner, id = UUID.randomUUID().toString();
+        final int run, generation;
+        boolean waiting = true;
+        String phase = "pending", detail = "waiting";
+        Receipt(String owner, int run, int generation) {
+            this.owner = owner;
+            this.run = run;
+            this.generation = generation;
+        }
+        String snapshot() {
+            return "request_id=" + id + " phase=" + phase + (detail == null ? ""
+                    : ("finished".equals(phase) ? "\nresult=" : " reason=") + detail);
+        }
+    }
+    private Receipt receipt;
+    private boolean chatRequest() { return receipt != null && receipt.generation == epoch; }
+
     synchronized boolean pending() { return pendingUntil > phone.now(); }
+    synchronized int pendingGeneration() { return pending() ? epoch : 0; }
+
     synchronized boolean request(boolean local) {
-        if (!local || !eligible || !started || running || active || trial.held() || !trial.ready()) return false;
-        epoch++;
-        pendingUntil = phone.now() + 300000;
-        due = 0;
-        retry = 60000;
-        active = true;
-        schedule();
+        if (!local || !available()) return false;
+        begin(null, 0);
         return true;
     }
-    synchronized void cancelRequest() {
-        if (pendingUntil == 0) return;
+    private boolean available() {
+        return eligible && started && !running && !active && !trial.held() && trial.ready();
+    }
+    private void begin(String owner, int run) {
+        epoch++;
+        pendingUntil = phone.now() + 300000;
+        if (owner != null) receipt = new Receipt(owner, run, epoch);
+        due = owner == null ? 0 : pendingUntil;
+        retry = 60000;
+        again = false;
+        active = true;
+        schedule();
+    }
+    synchronized String request(String owner, int run, java.util.function.BooleanSupplier authorized) {
+        if (!started || !eligible) return "phase=unavailable";
+        if (active || running) {
+            if (chatRequest() && receipt.owner.equals(owner)
+                    && ("pending".equals(receipt.phase) || "running".equals(receipt.phase)))
+                return status(owner, receipt.id, false);
+            return "phase=busy";
+        }
+        if (!available() || !authorized.getAsBoolean()) return "phase=unavailable";
+        begin(owner, run);
+        return receipt.snapshot();
+    }
+    synchronized String status(String owner, String id, boolean cancel) {
+        if (receipt == null || !receipt.owner.equals(owner) || !receipt.id.equals(id)) return "phase=unavailable";
+        if ("pending".equals(receipt.phase)) {
+            if (!pending()) return "request_id=" + receipt.id + " phase=expired";
+            if (cancel) cancelRequest(epoch);
+        } else if (cancel) {
+            return receipt.snapshot() + ("running".equals(receipt.phase) ? " cancel=too_late" : " cancel=already_terminal");
+        }
+        return receipt.snapshot();
+    }
+    synchronized void runEnded(String owner, int run, boolean success) {
+        if (!chatRequest() || !receipt.waiting || !receipt.owner.equals(owner) || receipt.run != run) return;
+        if (!success || !pending()) { cancelRequest(epoch); return; }
+        receipt.waiting = false;
+        due = 0;
+        schedule();
+    }
+    synchronized void controlTaken() {
+        if (chatRequest()) cancelRequest(epoch);
+    }
+    synchronized void cancelRequest(int generation) {
+        if (epoch != generation || pendingUntil == 0) return;
+        if (chatRequest()) {
+            receipt.phase = pending() ? "cancelled" : "expired";
+            receipt.detail = null;
+        }
         pendingUntil = 0;
         epoch++;
         if (!running) {
@@ -70,13 +135,14 @@ final class MemoCollector {
     }
     synchronized void stop() {
         started = false;
+        receipt = null;
         pendingUntil = 0;
         active = false;
         epoch++;
         phone.cancel();
     }
     synchronized void unlocked() {
-        if (!active) return;
+        if (!active || chatRequest() && receipt.waiting) return;
         if (running) again = true;
         else {
             due = 0;
@@ -92,6 +158,7 @@ final class MemoCollector {
         synchronized (this) {
             if (!active || epoch != token || running) return;
             if (phone.now() < due) { schedule(); return; }
+            if (pendingUntil != 0 && !pending()) { cancelRequest(token); return; }
             running = true;
         }
         trialTick(token);
@@ -210,6 +277,10 @@ final class MemoCollector {
                 if (!started || !pending() || epoch != token) throw new MemoRecorder.Stop("cancelled");
                 pendingUntil = 0;
                 done = true;
+                if (chatRequest()) {
+                    receipt.phase = "running";
+                    receipt.detail = null;
+                }
                 trial.consume();
                 spent = true;
             }
@@ -268,25 +339,48 @@ final class MemoCollector {
                 pass.done = true;
                 cleanup += " cleanup=ownership_unknown";
             }
+            String report = null;
             try {
                 if (pass.reconciling) {
                     if (!pass.done) trial.reconciliation(pass.result.stop);
                 }
-                else if (pass.spent || !pass.done && epoch == token)
-                    trial.report(pass.result.report() + cleanup, pass.spent);
+                else if (pass.spent || !pass.done && epoch == token) {
+                    String value = pass.result.report() + cleanup;
+                    trial.report(value, pass.spent);
+                    if (MemoRecorder.valid(value)) report = value;
+                }
             } catch (RuntimeException ignored) {
                 pass.done = true;
             } finally {
                 synchronized (this) {
                     running = false;
-                    outcome = pass.result.stop;
+                    outcome = report == null ? "unavailable" : pass.result.stop;
                     boolean recovering = trial.held();
+                    if (chatRequest() && epoch == token && !pass.reconciling) {
+                        if (pass.spent && report != null) {
+                            receipt.phase = "finished";
+                            receipt.detail = report;
+                        } else if (pendingUntil != 0 && !pending()) {
+                            receipt.phase = "expired";
+                            receipt.detail = null;
+                        } else if (pass.done || recovering || report == null) {
+                            receipt.phase = "unavailable";
+                            receipt.detail = null;
+                            pass.done = true;
+                        } else {
+                            receipt.detail = outcome;
+                            if (Arrays.asList("no_chat", "policy", "notification_rule", "collision").contains(outcome)) {
+                                receipt.phase = "cancelled";
+                                pass.done = true;
+                            }
+                        }
+                    }
                     if (recovering || pass.done || !pending()) pendingUntil = 0;
                     active = started && (recovering || pendingUntil != 0);
                     if (active) {
                         due = phone.now() + (again ? 0 : retry);
                         if (!recovering) due = !again && "locked".equals(outcome) ? pendingUntil : Math.min(due, pendingUntil);
-                        retry = Math.min(INTERVAL, retry * 2);
+                        if (recovering || !chatRequest()) retry = Math.min(INTERVAL, retry * 2);
                         schedule();
                     }
                     again = false;

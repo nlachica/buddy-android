@@ -32,11 +32,11 @@ final class Lite {
             {"screen", "more screen tools: long press, screenshot, scroll until some text shows or gather a long list, "
                     + "several steps in one call, saved routines, open a link, list the apps, point something out to the user",
                     "long_press", "screenshot", "find", "collect", "do_steps", "routine", "wait", "open_url", "list_apps", "point_out"},
-            {"info", "the phone's status, its notifications (read them, reply to one), location, calendar events, "
+            ToolSwitch.info("info", "the phone's status, its notifications (read them, reply to one), location, calendar events, "
                     + "recent calls and SMS (when the user allowed them), what's playing, the clipboard",
                     "device_status", "notifications", "reply_notification", "location", "calendar_events", "call_log",
                     "sms_list", "media",
-                    "clipboard_read", "clipboard_write"},
+                    "clipboard_read", "clipboard_write"),
             {"quick", "set an alarm or a timer, add a calendar event, share something, take a photo",
                     "set_alarm", "set_timer", "add_calendar_event", "share", "take_photo"},
             {"browser", "the background browser, for web pages",
@@ -209,6 +209,7 @@ final class Lite {
         }
         for (String t : members) {
             if (!ToolSwitch.offered(c, t, ses)) continue;
+            if (MemoPhone.CHECK.equals(t) && !MemoPhone.offered(c, ses)) continue;
             if ("browser".equals(g[0]) || !t.startsWith("browser_")) {
                 names.append(names.length() > 0 ? ", " : "").append("phone_").append(t);
             }

@@ -448,6 +448,17 @@ final class Tools {
                         .put("timeout_s", intProp("Default 120, max 300")),
                 "package"));
         PhoneTools.list(t); // the clipboard, alarms, sharing, Downloads, status, camera, location
+        if (MemoPhone.ELIGIBLE && MemoPhone.offered(svc, ToolSwitch.caller(svc))) {
+            JSONObject check = tool(MemoPhone.CHECK,
+                    "Check existing MemoMind Recorder rows once, read-only. Requires Linux tools and background mode. "
+                            + "Use action=request alone, keep the returned ID and finish this run. "
+                            + "Use action=status or action=cancel with just request_id from this chat. "
+                            + "Only pending requests can be cancelled. A finished check can include a stop reason.",
+                    props().put("action", enumProp("request", "status", "cancel"))
+                            .put("request_id", strProp("ID returned by request, only for status and cancel")), "action");
+            check.getJSONObject("inputSchema").put("additionalProperties", false);
+            t.put(check);
+        }
         if (!Flavor.FDROID) SettingsTool.list(t); // this fork only: Buddy's own settings, each change on a card
         if (Browser.available(svc)) BrowserTools.list(t); // the background browser (Settings)
         return t;
@@ -546,7 +557,7 @@ final class Tools {
     }
 
     private JSONObject dispatch(String name, JSONObject a) throws Exception {
-        if (memoStatus(name, a)) {
+        if (memoRestricted(name, a)) {
             try { return call0(name, a); }
             catch (Exception ignored) { return text(MEMO_REFUSED); }
         }
@@ -716,21 +727,31 @@ final class Tools {
     }
 
     private static final String MEMO_REFUSED = "Recorder status unavailable.";
-    private static boolean memoStatus(String name, JSONObject args) {
-        return "device_status".equals(name) && args != null && args.length() != 0;
+    private static boolean memoRestricted(String name, JSONObject args) {
+        return MemoPhone.CHECK.equals(name) || "device_status".equals(name) && args != null && args.length() != 0;
     }
 
     private JSONObject call0(String name, JSONObject a) throws Exception {
         DISPLAY.remove(); // this thread's last call may have been a background chat's
         USER_SCREEN.remove();
         WENT.remove();
-        boolean memo = memoStatus(name, a);
+        boolean memo = memoRestricted(name, a);
         String revoked = svc.controlRevoked();
         if (revoked != null && !"notify".equals(name)) return text(memo ? MEMO_REFUSED : revoked);
         String stopped = stoppedNow();
         if (stopped != null) return text(memo ? MEMO_REFUSED : stopped);
         // off in Settings (Tools and connections → Tools): the agent listed its tools before the user turned this one off
         if (!ToolSwitch.onForCaller(svc, name) && !Lite.MORE.equals(name)) return text(memo ? MEMO_REFUSED : ToolSwitch.refusal(name));
+        if (MemoPhone.CHECK.equals(name)) {
+            if (!MemoPhone.ELIGIBLE || a == null) return text(MEMO_REFUSED);
+            Object action = a.opt("action"), id = a.opt("request_id");
+            if ("request".equals(action) ? a.length() != 1
+                    : !("cancel".equals(action) || "status".equals(action)) || a.length() != 2
+                    || !(id instanceof String) || !((String)id).matches("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"))
+                return text(MEMO_REFUSED);
+            String reply = MemoPhone.check(svc, (String)action, (String)id);
+            return text(reply == null || reply.length() > 2048 ? MEMO_REFUSED : reply);
+        }
         if (memo) {
             ChatHub hub = ChatHub.get(svc);
             Sessions.Session session = hub.sessions.find(McpServer.CALLER_CHAT.get());

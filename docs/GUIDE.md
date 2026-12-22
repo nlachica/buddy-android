@@ -164,6 +164,26 @@ No need to reimport 0.1.2. On wake or reconnect it asks Buddy for the current vi
 
 On the glasses, check that the header and all four corners disappear at idle, including after a reply expires or a note times out after 10 seconds. Try one click from blank and reconnect before and after expiry. Report any remaining prompt, outline or stale text.
 
+### Read-only MemoMind Recorder check
+
+On a GitHub build selected for the trial, ask a local Buddy chat to “Run the read-only MemoMind check.” Buddy reopens an existing Recorder entry on a separate private screen and compares the rows it can see. This may change where MemoMind opens next or mark an entry read. The check keeps counts and status codes. It does not record, replay or return transcript text. F-Droid has no trial controls.
+
+Use a top-level chat with **Linux tools** (developer mode) and paired **Background mode** on. Check these in the chat that actually answers, including **Glasses** if you use Hi Memo. The chat needs **Check MemoMind Recorder**, **Phone status**, open app, read screen, tap and scroll enabled, non-strict approvals and **Trust** for MemoMind. A notification rule watching MemoMind conflicts with the check. Bypass needs no extra card or About tap and still requires those permissions.
+
+The agent calls `memo_recorder_check` with exactly one of these argument sets. Replace `<id>` with the returned request ID.
+
+- `{"action":"request"}` queues one attempt. Keep the ID, tell the user it is pending and finish the run. Repeating a pending or running request in the same chat keeps its ID and deadline.
+- `{"action":"status","request_id":"<id>"}` reads that attempt in the same chat. Read the result and stop reason even when the phase says `finished`. A matching range only covers the rows observed.
+- `{"action":"cancel","request_id":"<id>"}` cancels while pending. Once the attempt starts, cancellation is too late.
+
+**After this run ends, allow about 90 seconds before asking for the result.** The background screen can take about 60 seconds to close and the check has a 30-second budget. A new message in any chat, even a status question, can delay or stop the check. Other activity can delay the start until the request expires.
+
+Buddy waits for the requesting run to end successfully, even if its helper stays active after replying. A stopped, failed or handed-off run cancels its request. Leave the phone awake, unlocked and idle. Calls, Core, Live, other work, possible recording or playback, missing notification access and uncertain screen ownership can defer or interrupt the check. A pending request expires five minutes after acceptance. A spent attempt never reopens automatically.
+
+**About** can still request a check using the saved Glasses chat or cancel pending work. `device_status({})` remains ordinary phone status. `device_status({"memo_recorder":true})` shows the same three lines as About on eligible builds. Both are passive. “Current” refers to the build and can describe an earlier attempt. Use the matching ID for a fresh result. Only the latest chat receipt survives in memory, until a new chat request is accepted or the service restarts.
+
+If cleanup is uncertain, Buddy can keep guarded tools and Core blocked across restarts. Leave the phone idle and check About after unlocking. Follow its recovery instructions if the hold persists. Chat cannot clear the hold.
+
 ### Hi Memo on MemoMind glasses
 
 With **Enable OpenClaw** on, every “Hi Memo” request goes to Buddy in place of Memo AI. This uses the MemoMind app on the same phone as Buddy (GitHub version). You can leave the separate glasses plugin above off.

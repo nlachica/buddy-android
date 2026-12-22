@@ -274,8 +274,13 @@ final class MemoRecorder {
 
     static boolean allowed(int fields, Object selector, boolean eligible, boolean remote, boolean running,
                            boolean helper, boolean isolated, boolean outside, boolean developer) {
-        return fields == 1 && Boolean.TRUE.equals(selector) && eligible && !remote && running
-                && !helper && !isolated && !outside && developer;
+        return fields == 1 && Boolean.TRUE.equals(selector) && developer
+                && local(eligible, remote, running, helper, isolated, outside);
+    }
+
+    static boolean local(boolean eligible, boolean remote, boolean running, boolean helper, boolean isolated, boolean outside) {
+        return eligible && !remote && running
+                && !helper && !isolated && !outside;
     }
 
     private static final String COUNT = "(0|[1-9][0-9]{0,4})";
@@ -325,10 +330,13 @@ final class MemoRecorder {
                 : attempt == version ? "current" : "previous";
         String observation = result == null && attempt == null ? "none" : "interrupted".equals(result) ? "interrupted"
                 : valid(result) ? result : "unavailable";
-        String reconciliation = recovery == null ? "none" : "ownership_unknown".equals(recovery)
-                || "reconciled".equals(recovery) ? recovery : "unavailable";
         return "state=" + (held ? "held" : pending ? "pending" : "idle") + " attempt=" + currency
-                + "\nresult=" + observation + "\nreconciliation=" + reconciliation;
+                + "\nresult=" + observation + "\nreconciliation=" + recovery(recovery);
+    }
+
+    static String recovery(String recovery) {
+        return recovery == null ? "none" : "ownership_unknown".equals(recovery)
+                || "reconciled".equals(recovery) ? recovery : "unavailable";
     }
 
     private final Screen screen;

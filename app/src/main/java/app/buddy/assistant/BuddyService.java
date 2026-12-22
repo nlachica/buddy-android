@@ -872,6 +872,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
         main.post(() -> {
             CodexLive.end(getString(R.string.live_ended_paused)); // the user took the phone back: no voice either
             revokedUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
+            MemoPhone.controlTaken();
             endPause(); // after revoking, so tool calls waiting in a pause get "stopped", not go ahead
             ChatHub.get(this).stopAll();
             control.end();
@@ -1035,6 +1036,7 @@ public class BuddyService extends AccessibilityService implements McpServer.Hand
     void stopPaused() {
         if (!paused) return;
         revokedUntil = android.os.SystemClock.elapsedRealtime() + 60_000;
+        MemoPhone.controlTaken();
         endPause();
     }
 

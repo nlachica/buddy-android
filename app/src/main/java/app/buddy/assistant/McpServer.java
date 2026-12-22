@@ -578,6 +578,12 @@ final class McpServer {
     /** The token of the run this call came from, or null for another session: an approval is that run's only. */
     static final ThreadLocal<String> CALLER_RUN = new ThreadLocal<>();
 
+    static boolean currentCaller(String chat) {
+        String token = CALLER_RUN.get();
+        return token != null && chat != null && chat.equals(CALLER_CHAT.get()) && chat.equals(RUNS.get(token))
+                && token.equals(LATEST.get(chat)) && !LIMITED.contains(token);
+    }
+
     /** Has this run (a CALLER_RUN) ended, or been stopped? */
     static boolean over(String run) {
         return run != null && !RUNS.containsKey(run);
